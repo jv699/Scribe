@@ -9,16 +9,21 @@ import {
   type Renderable,
 } from "@opentui/core";
 import { isAbsolute } from "node:path";
-import { makeCombobox } from "../components/combobox.ts";
 import { makeActionDialog } from "../components/action-dialog.ts";
 import { makeQuitGuard } from "../components/confirm-dialog.ts";
 import { makeModelCombobox } from "../components/model-combobox.ts";
-import { makeButton, tabWalk, TEXT_FIELD_KEYS } from "../components/ui.ts";
+import { makeBaseUrlCombobox, refuseKeyVar, showVerdict } from "../components/provider-fields.ts";
+import { makeButton, makeButtonRow, makeFormRows, makeTextField, tabWalk } from "../components/ui.ts";
 import { theme } from "../theme.ts";
 import { abbreviateHome, defaultConfigDir, expandHome, type Settings } from "../store/settings.ts";
-import { baseUrlProblem, checkProvider, keyVarProblem, looksLikeApiKey } from "../provider/check.ts";
-import { apiKeyFrom, DEFAULT_BASE_URL, listModelInfos } from "../provider/openai.ts";
-import { PROVIDER_PRESETS } from "../provider/presets.ts";
+import {
+  baseUrlProblem,
+  checkProvider,
+  keyVarProblem,
+  keyVarUnsetProblem,
+  type CheckState,
+} from "../provider/check.ts";
+import { DEFAULT_MODEL, listModelInfos, resolveProvider } from "../provider/openai.ts";
 import { DEFAULT_NAMES_KEY_ENV } from "../names/behind-the-name.ts";
 import type { Screen } from "./screen.ts";
 
@@ -78,10 +83,8 @@ export async function makeSettingsScreen(
 
   const hint = new TextRenderable(renderer, { content: "", fg: theme.textMuted, height: 1 });
 
-  // One label-beside-control row per setting, so the whole form fits a 24-row
-  // terminal. Earlier rows stack above later ones because a dropdown hangs
-  // below its field, over the rows that follow.
-  let rowCount = 0;
+  // One label-beside-control row per setting, so the whole form fits a 24-row terminal.
+  const addFormRow = makeFormRows(renderer, container, { labelWidth: LABEL_WIDTH });
   function addRow(
     label: string,
     control: Renderable,
@@ -89,13 +92,7 @@ export async function makeSettingsScreen(
     help: string,
     trailing?: Renderable,
   ): void {
-    const row = new BoxRenderable(renderer, { flexDirection: "row", width: "100%", zIndex: 100 - rowCount++ });
-    row.add(new TextRenderable(renderer, { content: label, fg: theme.textMuted, width: LABEL_WIDTH, flexShrink: 0 }));
-    const slot = new BoxRenderable(renderer, { flexGrow: 1, flexShrink: 1, flexBasis: 0 });
-    slot.add(control);
-    row.add(slot);
-    if (trailing) row.add(trailing);
-    container.add(row);
+    addFormRow(label, control, trailing);
     showHintFor(focusTarget, help);
   }
   function showHintFor(target: Renderable, help: string): void {
@@ -103,29 +100,14 @@ export async function makeSettingsScreen(
       if (!disposed) hint.content = help;
     });
   }
-  const field = (value: string, placeholder: string): InputRenderable =>
-    new InputRenderable(renderer, {
-      value,
-      placeholder,
-      width: "100%",
-      backgroundColor: theme.surfaceRaised,
-      focusedBackgroundColor: theme.surfaceActive,
-      keyBindings: TEXT_FIELD_KEYS,
-      placeholderColor: theme.textMuted,
-      marginBottom: 1,
-    });
   const addField = (label: string, value: string, placeholder: string, help: string): InputRenderable => {
-    const input = field(value, placeholder);
+    const input = makeTextField(renderer, { value, placeholder, marginBottom: 1 });
     addRow(label, input, input, help);
     return input;
   };
 
-  const baseUrlCombobox = makeCombobox(renderer, {
+  const baseUrlCombobox = makeBaseUrlCombobox(renderer, {
     value: options.settings.baseUrl ?? "",
-    placeholder: DEFAULT_BASE_URL,
-    maxRows: PROVIDER_PRESETS.length,
-    loadItems: () =>
-      PROVIDER_PRESETS.map((preset) => ({ value: preset.baseUrl, label: preset.name, description: preset.baseUrl })),
     onChange: () => {
       modelCombobox.invalidate();
       markCheckStale();
@@ -149,13 +131,8 @@ export async function makeSettingsScreen(
 
   const modelCombobox = makeModelCombobox(renderer, {
     value: options.settings.model ?? "",
-    placeholder: "gpt-4o-mini",
-    loadModels: () => {
-      return listModelInfos({
-        baseUrl: baseUrlInput.value.trim() || DEFAULT_BASE_URL,
-        apiKey: apiKeyFrom(keyInput.value),
-      });
-    },
+    placeholder: DEFAULT_MODEL,
+    loadModels: () => listModelInfos(resolveProvider({ baseUrl: baseUrlInput.value, apiKeyEnv: keyInput.value })),
     onError: (message) => {
       if (message === "") retractStatus("listing");
       else setStatus(message, "error", "listing");
@@ -230,13 +207,7 @@ export async function makeSettingsScreen(
   const saveButton = makeButton(renderer, { label: "Save", variant: "primary", onClick: () => void save() });
   const testButton = makeButton(renderer, { label: "Test connection", onClick: () => void checkConnection("manual") });
   const cancelButton = makeButton(renderer, { label: "Cancel", onClick: requestLeave });
-  const buttonRow = new BoxRenderable(renderer, { flexDirection: "row", flexShrink: 0 });
-  buttonRow.add(saveButton);
-  buttonRow.add(new BoxRenderable(renderer, { width: 2 }));
-  buttonRow.add(testButton);
-  buttonRow.add(new BoxRenderable(renderer, { width: 2 }));
-  buttonRow.add(cancelButton);
-  container.add(buttonRow);
+  container.add(makeButtonRow(renderer, [saveButton, testButton, cancelButton]));
   container.add(status);
   showHintFor(saveButton, HELP.save);
   showHintFor(testButton, HELP.test);
@@ -281,15 +252,12 @@ export async function makeSettingsScreen(
 
   /** A key variable's name, or null after refusing one that can't be saved or used. */
   function readKeyVar(input: InputRenderable = keyInput): string | null {
-    const name = input.value.trim();
-    const problem = keyVarProblem(name);
+    const problem = refuseKeyVar(input);
     if (problem) {
-      // Take a pasted key off the screen too; it would only be refused again.
-      if (looksLikeApiKey(name)) input.value = "";
       reject(input, problem);
       return null;
     }
-    return name;
+    return input.value.trim();
   }
 
   // A connection check sends the request a chat would make, with what is in
@@ -303,18 +271,15 @@ export async function makeSettingsScreen(
   let modelOnFocus = modelInput.value;
   const checkSubject = (): string => [baseUrlInput.value, keyInput.value, modelInput.value].join("\n");
 
-  function setCheckMark(content: string, fg: string): void {
-    if (!disposed) {
-      checkMark.content = content;
-      checkMark.fg = fg;
-    }
+  function setVerdict(state: CheckState): void {
+    if (!disposed) showVerdict(checkMark, state);
   }
 
   function markCheckStale(): void {
     // The edit buffer reports its starting text as a change; that edits nothing.
     if (checkSubject() === lastChecked) return;
     checkGeneration++;
-    setCheckMark("", theme.textMuted);
+    setVerdict("unchecked");
     retractStatus("check");
   }
 
@@ -323,9 +288,9 @@ export async function makeSettingsScreen(
     lastChecked = checkSubject();
     const mine = ++checkGeneration;
     // Whatever the last verdict was, it no longer stands; a refusal below leaves no verdict at all.
-    setCheckMark("", theme.textMuted);
+    setVerdict("unchecked");
     const fail = (message: string): void => {
-      setCheckMark("✗ failed", theme.danger);
+      setVerdict("failed");
       setStatus(message, "error", "check");
     };
 
@@ -347,17 +312,18 @@ export async function makeSettingsScreen(
         return;
       }
     }
-    if (apiKeyEnv && process.env[apiKeyEnv] === undefined) {
-      fail(`The environment variable ${apiKeyEnv} is not set. Export it, then restart Scribe.`);
+    const unset = keyVarUnsetProblem(apiKeyEnv);
+    if (unset) {
+      fail(unset);
       if (mode === "manual") keyInput.focus();
       return;
     }
 
-    setCheckMark("checking…", theme.textMuted);
+    setVerdict("checking");
     retractStatus("check");
     const failure = await checkProvider({ baseUrl, apiKeyEnv, model: modelInput.value });
     if (mine !== checkGeneration) return;
-    if (failure === null) setCheckMark("✓ connected", theme.success);
+    if (failure === null) setVerdict("ready");
     else fail(failure);
   }
 

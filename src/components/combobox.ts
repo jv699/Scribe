@@ -7,7 +7,7 @@ import {
   type RenderContext,
 } from "@opentui/core";
 import { theme } from "../theme.ts";
-import { TEXT_FIELD_KEYS } from "./ui.ts";
+import { makeTextField } from "./ui.ts";
 
 export interface ComboboxItem {
   /** Written into the field when the row is picked. */
@@ -76,15 +76,7 @@ export function makeCombobox(ctx: RenderContext, options: ComboboxOptions): Comb
     marginBottom: 1,
     zIndex: Z_CLOSED,
   });
-  const input = new InputRenderable(ctx, {
-    value: options.value ?? "",
-    placeholder: options.placeholder ?? "",
-    width: "100%",
-    backgroundColor: theme.surfaceRaised,
-    focusedBackgroundColor: theme.surfaceActive,
-    keyBindings: TEXT_FIELD_KEYS,
-    placeholderColor: theme.textMuted,
-  });
+  const input = makeTextField(ctx, { value: options.value ?? "", placeholder: options.placeholder ?? "" });
   node.add(input);
 
   const popup = new BoxRenderable(ctx, {

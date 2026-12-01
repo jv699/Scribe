@@ -5,7 +5,6 @@
  */
 import {
   BoxRenderable,
-  InputRenderable,
   InputRenderableEvents,
   ScrollBoxRenderable,
   TextRenderable,
@@ -13,16 +12,15 @@ import {
   type KeyEvent,
   type Renderable,
 } from "@opentui/core";
-import { makeCombobox } from "../components/combobox.ts";
 import { makeModelCombobox } from "../components/model-combobox.ts";
+import { makeBaseUrlCombobox, refuseKeyVar, showVerdict } from "../components/provider-fields.ts";
 import { makePrompt } from "../components/prompt.ts";
 import { makeTranscript, type TranscriptActivity } from "../components/transcript.ts";
-import { makeButton, tabWalk, TEXT_FIELD_KEYS } from "../components/ui.ts";
-import { formatDollars, formatDuration, formatTokenCount, truncate } from "../format.ts";
+import { makeButton, makeButtonRow, makeFormRows, makeTextField, tabWalk } from "../components/ui.ts";
+import { formatDollars, formatDuration, formatTokenCount, plural, truncate } from "../format.ts";
 import { createMarkdownSyntaxStyle } from "../markdown-style.ts";
-import { baseUrlProblem, keyVarProblem, looksLikeApiKey } from "../provider/check.ts";
-import { DEFAULT_BASE_URL, DEFAULT_MODEL } from "../provider/openai.ts";
-import { PROVIDER_PRESETS } from "../provider/presets.ts";
+import { baseUrlProblem } from "../provider/check.ts";
+import { DEFAULT_MODEL } from "../provider/openai.ts";
 import type { ChatMessage, ModelInfo } from "../provider/types.ts";
 import { isSettled, modelLabel, type BenchModel, type BenchRun, type RunActivity, type RunStatus } from "../bench/run.ts";
 import { theme } from "../theme.ts";
@@ -79,15 +77,6 @@ function title(renderer: CliRenderer, content: string): TextRenderable {
   return new TextRenderable(renderer, { content, fg: theme.accent, wrapMode: "none", truncate: true, flexShrink: 0 });
 }
 
-function buttonRow(renderer: CliRenderer, buttons: BoxRenderable[]): BoxRenderable {
-  const row = new BoxRenderable(renderer, { flexDirection: "row", flexShrink: 0 });
-  buttons.forEach((button, index) => {
-    if (index > 0) row.add(new BoxRenderable(renderer, { width: 2 }));
-    row.add(button);
-  });
-  return row;
-}
-
 // --- model form ---
 
 export interface ModelPaneOptions {
@@ -131,17 +120,7 @@ export function makeModelPane(renderer: CliRenderer, options: ModelPaneOptions):
     }),
   );
 
-  let rowCount = 0;
-  function addRow(label: string, control: Renderable, trailing?: Renderable): void {
-    // Earlier rows stack above later ones: a dropdown hangs over the rows below it.
-    const row = new BoxRenderable(renderer, { flexDirection: "row", width: "100%", zIndex: 100 - rowCount++ });
-    row.add(new TextRenderable(renderer, { content: label, fg: theme.textMuted, width: LABEL_WIDTH, flexShrink: 0 }));
-    const slot = new BoxRenderable(renderer, { flexGrow: 1, flexShrink: 1, flexBasis: 0, marginBottom: 1 });
-    slot.add(control);
-    row.add(slot);
-    if (trailing) row.add(trailing);
-    node.add(row);
-  }
+  const addRow = makeFormRows(renderer, node, { labelWidth: LABEL_WIDTH, slotMarginBottom: 1 });
 
   const edited = (): void => {
     if (disposed) return;
@@ -156,12 +135,8 @@ export function makeModelPane(renderer: CliRenderer, options: ModelPaneOptions):
     options.onEdit();
   };
 
-  const baseUrlCombobox = makeCombobox(renderer, {
+  const baseUrlCombobox = makeBaseUrlCombobox(renderer, {
     value: model.baseUrl,
-    placeholder: DEFAULT_BASE_URL,
-    maxRows: PROVIDER_PRESETS.length,
-    loadItems: () =>
-      PROVIDER_PRESETS.map((preset) => ({ value: preset.baseUrl, label: preset.name, description: preset.baseUrl })),
     onChange: () => {
       modelCombobox.invalidate();
       edited();
@@ -170,15 +145,7 @@ export function makeModelPane(renderer: CliRenderer, options: ModelPaneOptions):
   const baseUrlInput = baseUrlCombobox.input;
   addRow("Base URL", baseUrlCombobox.node);
 
-  const keyInput = new InputRenderable(renderer, {
-    value: model.apiKeyEnv,
-    placeholder: "OPENAI_API_KEY",
-    width: "100%",
-    backgroundColor: theme.surfaceRaised,
-    focusedBackgroundColor: theme.surfaceActive,
-    keyBindings: TEXT_FIELD_KEYS,
-    placeholderColor: theme.textMuted,
-  });
+  const keyInput = makeTextField(renderer, { value: model.apiKeyEnv, placeholder: "OPENAI_API_KEY" });
   keyInput.onContentChange = () => {
     modelCombobox.invalidate();
     edited();
@@ -215,10 +182,8 @@ export function makeModelPane(renderer: CliRenderer, options: ModelPaneOptions):
       baseUrlInput.focus();
       return;
     }
-    const keyProblem = keyVarProblem(keyInput.value);
+    const keyProblem = refuseKeyVar(keyInput);
     if (keyProblem) {
-      // A pasted key comes off the screen; it is never kept. A bad name stays to be fixed.
-      if (looksLikeApiKey(keyInput.value.trim())) keyInput.value = "";
       refusal = keyProblem;
       refresh();
       keyInput.focus();
@@ -240,7 +205,7 @@ export function makeModelPane(renderer: CliRenderer, options: ModelPaneOptions):
     const onShowResult = options.onShowResult;
     buttons.push(makeButton(renderer, { label: "View result", onClick: () => !disposed && onShowResult() }));
   }
-  node.add(buttonRow(renderer, buttons));
+  node.add(makeButtonRow(renderer, buttons));
   node.add(status);
 
   const focusChain: Renderable[] = [baseUrlInput, keyInput, modelInput, ...buttons];
@@ -254,18 +219,7 @@ export function makeModelPane(renderer: CliRenderer, options: ModelPaneOptions):
   function refresh(): void {
     if (disposed) return;
     removeButton.visible = options.canRemove();
-    if (model.check === "ready") {
-      checkMark.content = "✓ connected";
-      checkMark.fg = theme.success;
-    } else if (model.check === "checking") {
-      checkMark.content = "checking…";
-      checkMark.fg = theme.textMuted;
-    } else if (model.check === "failed") {
-      checkMark.content = "✗ failed";
-      checkMark.fg = theme.danger;
-    } else {
-      checkMark.content = "";
-    }
+    showVerdict(checkMark, model.check);
     // Derived on every refresh (the screen refreshes on each run delta), so
     // nothing written here can be wiped by an unrelated repaint.
     if (refusal) setStatus(refusal);
@@ -622,7 +576,7 @@ export function makeFlightDeck(renderer: CliRenderer, options: FlightDeckOptions
     const sum = totalCost(runs);
     total.visible = !running && sum.priced > 0;
     if (total.visible) {
-      const unpriced = sum.unpriced > 0 ? ` (plus ${sum.unpriced} model${sum.unpriced === 1 ? "" : "s"} without pricing)` : "";
+      const unpriced = sum.unpriced > 0 ? ` (plus ${plural(sum.unpriced, "model")} without pricing)` : "";
       total.content = `Total cost: ${formatDollars(sum.cost)}${unpriced}`;
     }
   }

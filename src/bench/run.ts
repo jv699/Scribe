@@ -7,9 +7,12 @@ import { buildBenchSystemPrompt } from "../agent/context.ts";
 import { toolsFor } from "../agent/agents.ts";
 import { makeNameService } from "../names/index.ts";
 import { log, logContent, logError } from "../log.ts";
-import { runAgent } from "../agent/loop.ts";
+import { dropUnfinishedAssistant, runAgent } from "../agent/loop.ts";
 import { toolLabel, toolPastLabel } from "../agent/tools/index.ts";
-import { apiKeyFrom, createOpenAIProvider, DEFAULT_BASE_URL, DEFAULT_MODEL, ProviderHttpError } from "../provider/openai.ts";
+import { errorMessage } from "../format.ts";
+import type { CheckState } from "../provider/check.ts";
+import { baseUrlOrDefault, createOpenAIProvider, modelOrDefault, ProviderHttpError, resolveProvider } from "../provider/openai.ts";
+import { tokenPrices, usageCost } from "../provider/pricing.ts";
 import type { ChatMessage, ChatProvider, ModelInfo, UsageInfo } from "../provider/types.ts";
 import { createBenchRunFolder, writeBenchResult } from "../store/bench.ts";
 import type { Settings } from "../store/settings.ts";
@@ -18,7 +21,7 @@ import { indexSources } from "../store/sources.ts";
 /** A model that hasn't answered in this long is stopped, so a stuck stream can't bill forever. */
 export const RUN_TIMEOUT_MS = 10 * 60_000;
 
-export type CheckState = "unchecked" | "checking" | "ready" | "failed";
+export type { CheckState };
 
 /** One lineup entry. Blank fields mean the same defaults a chat would use. */
 export interface BenchModel {
@@ -34,7 +37,7 @@ export interface BenchModel {
 }
 
 export function modelLabel(model: Pick<BenchModel, "model">): string {
-  return model.model.trim() || DEFAULT_MODEL;
+  return modelOrDefault(model.model);
 }
 
 export type RunStatus =
@@ -117,29 +120,28 @@ export interface StartBenchOptions {
 }
 
 export function providerFor(model: BenchModel): ChatProvider {
-  const apiKeyEnv = model.apiKeyEnv.trim();
-  return createOpenAIProvider({
-    baseUrl: model.baseUrl.trim() || DEFAULT_BASE_URL,
-    model: modelLabel(model),
-    apiKey: apiKeyFrom(apiKeyEnv),
-    ...(apiKeyEnv ? { apiKeyEnv } : {}),
-  });
+  return createOpenAIProvider(resolveProvider(model));
 }
+
+/** The usual rough estimate, for costing input before any provider has counted it. */
+const CHARS_PER_TOKEN = 4;
 
 /**
  * A floor, not a forecast: what each priced model's first request costs for
- * this much input (about 4 characters a token). Tool calls resend the whole
+ * this much input. Tool calls resend the whole
  * conversation, so a real run costs several times this.
  */
 export function minimumCost(model: BenchModel, inputChars: number): number | undefined {
   const price = model.info?.pricing?.promptPerToken;
-  return price === undefined ? undefined : (inputChars / 4) * price;
+  return price === undefined ? undefined : (inputChars / CHARS_PER_TOKEN) * price;
 }
 
 interface MutableRun extends BenchRun {
   start(provider: ChatProvider, systemPrompt: string, prompt: string, folder: string | null): Promise<void>;
   /** Settle a run that never started: cancelled, or failed while preparing. */
   abandon(reason?: string): void;
+  /** Add a line to the run's transcript and tell its views. */
+  note(text: string, tone: "muted" | "danger"): void;
 }
 
 function makeRun(model: BenchModel, settings: Settings, timeoutMs: number, now: () => number): MutableRun {
@@ -147,8 +149,7 @@ function makeRun(model: BenchModel, settings: Settings, timeoutMs: number, now: 
   const controller = new AbortController();
   const messages: ChatMessage[] = [];
   const timeline: TimelineEntry[] = [];
-  const pricing = model.info?.pricing;
-  const priced = pricing?.promptPerToken !== undefined && pricing.completionPerToken !== undefined;
+  const prices = tokenPrices(model.info);
   let status: RunStatus = "queued";
   let startedAt: number | null = null;
   let endedAt: number | null = null;
@@ -180,7 +181,7 @@ function makeRun(model: BenchModel, settings: Settings, timeoutMs: number, now: 
   function recordUsage(usage: UsageInfo): void {
     promptTokens += usage.promptTokens;
     completionTokens += usage.completionTokens;
-    if (priced) cost += usage.promptTokens * pricing.promptPerToken! + usage.completionTokens * pricing.completionPerToken!;
+    if (prices) cost += usageCost(prices, usage);
   }
 
   function settle(next: RunStatus): void {
@@ -219,7 +220,7 @@ function makeRun(model: BenchModel, settings: Settings, timeoutMs: number, now: 
       return completionTokens;
     },
     get cost() {
-      return priced ? cost : undefined;
+      return prices ? cost : undefined;
     },
     get toolCalls() {
       return toolCalls;
@@ -242,12 +243,17 @@ function makeRun(model: BenchModel, settings: Settings, timeoutMs: number, now: 
     },
     abandon(reason) {
       if (isSettled(status)) return;
-      if (reason === undefined) settle("cancelled");
-      else {
-        error = reason;
-        settle("failed");
-        timeline.push({ kind: "notice", text: reason, tone: "danger" });
+      if (reason === undefined) {
+        settle("cancelled");
+        notify();
+        return;
       }
+      error = reason;
+      settle("failed");
+      run.note(reason, "danger");
+    },
+    note(text, tone) {
+      timeline.push({ kind: "notice", text, tone });
       notify();
     },
     async start(provider, systemPrompt, prompt, folder) {
@@ -313,9 +319,7 @@ function makeRun(model: BenchModel, settings: Settings, timeoutMs: number, now: 
         answer = result.answer;
         settle("done");
       } catch (err) {
-        // Drop a placeholder that never received anything.
-        const last = messages[messages.length - 1];
-        if (last?.role === "assistant" && last.content === "" && !last.tool_calls?.length) messages.pop();
+        dropUnfinishedAssistant(messages);
         if (timedOut) {
           error = `Stopped after ${Math.round(timeoutMs / 60_000)} minutes without finishing.`;
           settle("timed-out");
@@ -323,7 +327,7 @@ function makeRun(model: BenchModel, settings: Settings, timeoutMs: number, now: 
           error = "Cancelled.";
           settle("cancelled");
         } else {
-          error = err instanceof Error ? err.message : String(err);
+          error = errorMessage(err);
           settle(err instanceof ProviderHttpError && err.status === 429 ? "rate-limited" : "failed");
         }
         timeline.push({ kind: "notice", text: error, tone: run.status === "cancelled" ? "muted" : "danger" });
@@ -336,23 +340,18 @@ function makeRun(model: BenchModel, settings: Settings, timeoutMs: number, now: 
       try {
         await writeBenchResult(folder, {
           model: modelLabel(model),
-          baseUrl: model.baseUrl.trim() || DEFAULT_BASE_URL,
+          baseUrl: baseUrlOrDefault(model.baseUrl),
           status: run.status,
           durationMs: (endedAt ?? now()) - startedAt,
           promptTokens,
           completionTokens,
-          ...(priced ? { cost } : {}),
+          ...(prices ? { cost } : {}),
           toolCalls,
           body: run.status === "done" ? answer : (error ?? ""),
         });
       } catch (err) {
         logError("bench.save-failed", err, { model: modelLabel(model) });
-        timeline.push({
-          kind: "notice",
-          text: `Couldn't save this result: ${err instanceof Error ? err.message : String(err)}`,
-          tone: "danger",
-        });
-        notify();
+        run.note(`Couldn't save this result: ${errorMessage(err)}`, "danger");
       }
     },
   };
@@ -397,7 +396,7 @@ export function startBench(options: StartBenchOptions): Bench {
       systemPrompt = await prepare();
     } catch (err) {
       // Nothing can run without the prompt; settle every run rather than leave them queued.
-      const reason = `Couldn't prepare the run: ${err instanceof Error ? err.message : String(err)}`;
+      const reason = `Couldn't prepare the run: ${errorMessage(err)}`;
       for (const run of runs) run.abandon(reason);
       return;
     }
@@ -405,17 +404,11 @@ export function startBench(options: StartBenchOptions): Bench {
     try {
       folder = await createBenchRunFolder(options.settings.benchDir, options.prompt, runs.length);
     } catch (err) {
-      folderError = err instanceof Error ? err.message : String(err);
+      folderError = errorMessage(err);
     }
     await Promise.all(
       runs.map(async (run) => {
-        if (folderError !== null) {
-          (run.timeline as TimelineEntry[]).push({
-            kind: "notice",
-            text: `Results won't be saved: ${folderError}`,
-            tone: "danger",
-          });
-        }
+        if (folderError !== null) run.note(`Results won't be saved: ${folderError}`, "danger");
         // Cancelled while preparing: no provider, no request.
         if (isSettled(run.status)) return;
         let provider: ChatProvider;
@@ -423,7 +416,7 @@ export function startBench(options: StartBenchOptions): Bench {
           provider = createProvider(run.model);
         } catch (err) {
           // One model's bad setup must not strand the others.
-          run.abandon(`Couldn't start: ${err instanceof Error ? err.message : String(err)}`);
+          run.abandon(`Couldn't start: ${errorMessage(err)}`);
           return;
         }
         await run.start(provider, systemPrompt, options.prompt, folder);

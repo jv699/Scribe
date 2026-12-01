@@ -6,14 +6,15 @@
  * Table runs the same export directly, without a model turn.
  */
 import { renderPlanPdf } from "../../pdf.ts";
-import { findOneshot, readOneshotMap, writeOneshotPdf, type SavedOneshot } from "../../store/oneshots.ts";
+import { errorMessage, plural } from "../../format.ts";
+import { readOneshotMap, writeOneshotPdf, type SavedOneshot } from "../../store/oneshots.ts";
 import { abbreviateHome } from "../../store/settings.ts";
+import { activePlan, PLAN_UNSAVED, planMissing, planTitle, type ActivePlan } from "./shared.ts";
 import type { ActiveOneshot, ToolSpec } from "./types.ts";
 
 export type PdfExport =
   | { ok: true; plan: SavedOneshot; path: string; pages: number; withMap: boolean }
-  | { ok: false; problem: "unsaved" }
-  | { ok: false; problem: "missing"; name: string };
+  | Extract<ActivePlan, { ok: false }>;
 
 /**
  * Renders the active plan as it is on disk (re-read, so edits made outside
@@ -21,13 +22,12 @@ export type PdfExport =
  * make is in the way.
  */
 export async function exportActivePdf(oneshotsDir: string, active: ActiveOneshot): Promise<PdfExport> {
-  const current = active.current;
-  if (!current) return { ok: false, problem: "unsaved" };
-  const plan = await findOneshot(oneshotsDir, current.slug);
-  if (!plan) return { ok: false, problem: "missing", name: current.displayName };
+  const found = await activePlan(oneshotsDir, active);
+  if (!found.ok) return found;
+  const { plan } = found;
   const map = await readOneshotMap(plan);
   const pdf = renderPlanPdf({
-    title: plan.data["title"] || plan.displayName,
+    title: planTitle(plan),
     body: plan.body,
     slug: plan.slug,
     ...(map ? { map } : {}),
@@ -39,8 +39,7 @@ export async function exportActivePdf(oneshotsDir: string, active: ActiveOneshot
 
 /** "3 pages, including the map" — shared wording for the tool and /pdf. */
 export function describePdf(result: Extract<PdfExport, { ok: true }>): string {
-  const pages = `${result.pages} ${result.pages === 1 ? "page" : "pages"}`;
-  return `${abbreviateHome(result.path)} (${pages}${result.withMap ? ", including the map" : ""})`;
+  return `${abbreviateHome(result.path)} (${plural(result.pages, "page")}${result.withMap ? ", including the map" : ""})`;
 }
 
 export const exportPdfTool: ToolSpec = {
@@ -67,12 +66,10 @@ export const exportPdfTool: ToolSpec = {
         try {
           result = await exportActivePdf(oneshotsDir, activeOneshot);
         } catch (error) {
-          return `(no PDF made: ${(error as Error).message})`;
+          return `(no PDF made: ${errorMessage(error)})`;
         }
         if (!result.ok) {
-          return result.problem === "unsaved"
-            ? "(no PDF made: save the plan with save_session, or open one with read_oneshot, first)"
-            : `(no PDF made: "${result.name}" is no longer in the one-shots folder)`;
+          return `(no PDF made: ${result.problem === "unsaved" ? PLAN_UNSAVED : planMissing(result.name)})`;
         }
         return `Saved a PDF of "${result.plan.displayName}" to ${describePdf(result)}. Tell the user where it is.`;
       },

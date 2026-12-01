@@ -11,7 +11,7 @@ import {
 import { makeSessionDialog } from "../components/session-dialog.ts";
 import { makeQuitGuard } from "../components/confirm-dialog.ts";
 import { enableSelectMouse, styleSelectFocus } from "../components/ui.ts";
-import { truncate } from "../format.ts";
+import { errorMessage, truncate } from "../format.ts";
 import { createSession, listSessions, type Session } from "../store/sessions.ts";
 import type { Campaign } from "../store/campaigns.ts";
 import { theme } from "../theme.ts";
@@ -360,7 +360,7 @@ export async function makeCampaignWorkspaceScreen(
       clearPendingChat(session.number, chatRequest);
       if (disposed || request !== activation) return;
       showAuxiliary(placeholder(
-        `Failed to open session: ${error instanceof Error ? error.message : String(error)}`,
+        `Failed to open session: ${errorMessage(error)}`,
         "error",
       ));
       focusSidebar("sessions");
@@ -462,7 +462,7 @@ export async function makeCampaignWorkspaceScreen(
           if (disposed) return;
           creating = false;
           status.fg = theme.danger;
-          status.content = `Failed to create: ${error instanceof Error ? error.message : String(error)}`;
+          status.content = `Failed to create: ${errorMessage(error)}`;
           focusSidebar("sessions");
         });
     },

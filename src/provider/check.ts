@@ -3,7 +3,9 @@
  * the Settings screen and ScribeBench's model entries, so both refuse the same
  * fields with the same words and both enforce "never store keys".
  */
-import { DEFAULT_BASE_URL, DEFAULT_MODEL, testConnection } from "./openai.ts";
+import { resolveProvider, testConnection, type ProviderFields } from "./openai.ts";
+
+export type { ProviderFields };
 
 export const CHECK_TIMEOUT_MS = 20_000;
 
@@ -38,14 +40,15 @@ export function keyVarProblem(apiKeyEnv: string): string | null {
   return null;
 }
 
-export interface ProviderFields {
-  /** Blank means DEFAULT_BASE_URL. */
-  baseUrl: string;
-  /** Blank means no key. */
-  apiKeyEnv: string;
-  /** Blank means DEFAULT_MODEL. */
-  model: string;
+/** Why a named key variable can't supply a key (it isn't set), or null. Blank names no variable. */
+export function keyVarUnsetProblem(apiKeyEnv: string): string | null {
+  const name = apiKeyEnv.trim();
+  if (name === "" || process.env[name] !== undefined) return null;
+  return `The environment variable ${name} is not set. Export it, then restart Scribe.`;
 }
+
+/** How far a provider's connection check has got. */
+export type CheckState = "unchecked" | "checking" | "ready" | "failed";
 
 /**
  * Prove the fields work together with one real (tiny) chat request, behind a
@@ -53,24 +56,15 @@ export interface ProviderFields {
  * refused field and an unset key variable are reported without a request.
  */
 export async function checkProvider(fields: ProviderFields, timeoutMs: number = CHECK_TIMEOUT_MS): Promise<string | null> {
-  const problem = baseUrlProblem(fields.baseUrl) ?? keyVarProblem(fields.apiKeyEnv);
+  const baseUrl = fields.baseUrl ?? "";
+  const apiKeyEnv = fields.apiKeyEnv ?? "";
+  const problem = baseUrlProblem(baseUrl) ?? keyVarProblem(apiKeyEnv) ?? keyVarUnsetProblem(apiKeyEnv);
   if (problem) return problem;
-  const apiKeyEnv = fields.apiKeyEnv.trim();
-  const apiKey = apiKeyEnv ? process.env[apiKeyEnv] : "";
-  if (apiKey === undefined) return `The environment variable ${apiKeyEnv} is not set. Export it, then restart Scribe.`;
 
   // Aborting on timeout ends the request too, rather than leaving it open (and billed) behind the verdict.
   const signal = AbortSignal.timeout(timeoutMs);
   try {
-    await testConnection(
-      {
-        baseUrl: fields.baseUrl.trim() || DEFAULT_BASE_URL,
-        model: fields.model.trim() || DEFAULT_MODEL,
-        apiKey,
-        ...(apiKeyEnv ? { apiKeyEnv } : {}),
-      },
-      signal,
-    );
+    await testConnection(resolveProvider(fields), signal);
     return null;
   } catch (error) {
     if (signal.aborted) return `No reply after ${timeoutMs / 1000} seconds. Check the base URL.`;

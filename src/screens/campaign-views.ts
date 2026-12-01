@@ -14,7 +14,8 @@ import {
   type Renderable,
 } from "@opentui/core";
 import { showConfirmDialog } from "../components/confirm-dialog.ts";
-import { enableSelectMouse, makeButton, tabWalk, TEXT_FIELD_KEYS } from "../components/ui.ts";
+import { enableSelectMouse, makeButton, makeButtonRow, makeTextField, tabWalk, TEXT_FIELD_KEYS } from "../components/ui.ts";
+import { plural } from "../format.ts";
 import { createMarkdownSyntaxStyle } from "../markdown-style.ts";
 import {
   type Campaign,
@@ -75,16 +76,7 @@ function label(renderer: CliRenderer, content: string): TextRenderable {
 }
 
 function input(renderer: CliRenderer, value: string, placeholder: string): InputRenderable {
-  return new InputRenderable(renderer, {
-    value,
-    placeholder,
-    width: "100%",
-    backgroundColor: theme.surfaceRaised,
-    focusedBackgroundColor: theme.surfaceActive,
-    keyBindings: TEXT_FIELD_KEYS,
-    placeholderColor: theme.textMuted,
-    marginBottom: 1,
-  });
+  return makeTextField(renderer, { value, placeholder, marginBottom: 1 });
 }
 
 function textarea(
@@ -105,15 +97,6 @@ function textarea(
     focusedTextColor: theme.text,
     marginBottom: 1,
   });
-}
-
-function buttonRow(renderer: CliRenderer, buttons: Renderable[]): BoxRenderable {
-  const row = new BoxRenderable(renderer, { flexDirection: "row", flexShrink: 0 });
-  buttons.forEach((button, index) => {
-    if (index > 0) row.add(new BoxRenderable(renderer, { width: 2 }));
-    row.add(button);
-  });
-  return row;
 }
 
 interface EditorLifecycleOptions {
@@ -252,7 +235,7 @@ export async function makeCharactersPane(
     box.add(title(renderer, "Characters"));
     box.add(
       new TextRenderable(renderer, {
-        content: characters.length === 0 ? "No party characters yet." : `${characters.length} party character${characters.length === 1 ? "" : "s"}`,
+        content: characters.length === 0 ? "No party characters yet." : plural(characters.length, "party character"),
         fg: theme.textMuted,
         marginBottom: 1,
       }),
@@ -289,7 +272,7 @@ export async function makeCharactersPane(
     let selected: Character | undefined;
     const editButton = makeButton(renderer, { label: "Edit", onClick: () => selected && renderEditor(selected) });
     const removeButton = makeButton(renderer, { label: "Remove", onClick: () => selected && confirmRemove(selected) });
-    box.add(buttonRow(renderer, [editButton, removeButton]));
+    box.add(makeButtonRow(renderer, [editButton, removeButton]));
     focusChain = [menu, editButton, removeButton];
     menu.on(RenderableEvents.FOCUSED, options.onInputFocus);
 
@@ -342,7 +325,7 @@ export async function makeCharactersPane(
       onClick: () => void saveCharacter(status),
     });
     const cancelButton = makeButton(renderer, { label: "Cancel", onClick: () => requestList() });
-    box.add(buttonRow(renderer, [saveButton, cancelButton]));
+    box.add(makeButtonRow(renderer, [saveButton, cancelButton]));
     focusChain = [nameInput, classInput, descriptionInput, saveButton, cancelButton];
     [nameInput, classInput, descriptionInput].forEach((field) => field.on(RenderableEvents.FOCUSED, options.onInputFocus));
     nameInput.on(InputRenderableEvents.ENTER, () => classInput?.focus());
@@ -474,7 +457,7 @@ export function makeStoryPane(renderer: CliRenderer, options: PaneOptions): Camp
       variant: "primary",
       onClick: renderEditor,
     });
-    box.add(buttonRow(renderer, [editButton]));
+    box.add(makeButtonRow(renderer, [editButton]));
     focusChain = [editButton];
     show(box);
     if (options.isActive()) editButton.focus();
@@ -494,7 +477,7 @@ export function makeStoryPane(renderer: CliRenderer, options: PaneOptions): Camp
       onClick: () => void save(status),
     });
     const cancelButton = makeButton(renderer, { label: "Cancel", onClick: () => requestLeave(renderStory) });
-    box.add(buttonRow(renderer, [saveButton, cancelButton]));
+    box.add(makeButtonRow(renderer, [saveButton, cancelButton]));
     focusChain = [editor, saveButton, cancelButton];
     editor.on(RenderableEvents.FOCUSED, options.onInputFocus);
     show(box);
@@ -594,7 +577,7 @@ export function makeCampaignSettingsPane(renderer: CliRenderer, options: PaneOpt
   root.add(status);
   const saveButton = makeButton(renderer, { label: "Save", variant: "primary", onClick: () => void save() });
   const cancelButton = makeButton(renderer, { label: "Cancel", onClick: () => requestLeave(options.onBack) });
-  root.add(buttonRow(renderer, [saveButton, cancelButton]));
+  root.add(makeButtonRow(renderer, [saveButton, cancelButton]));
   const focusChain: Renderable[] = [
     nameInput,
     systemInput,

@@ -9,7 +9,8 @@ import { makeChatScreen, type ChatLogStore } from "./screens/chat.ts";
 import type { Screen } from "./screens/screen.ts";
 import { loadSettings, saveSettings } from "./store/settings.ts";
 import { createCampaign, listCampaigns, loadCampaign, type Campaign } from "./store/campaigns.ts";
-import { apiKeyFrom, createProviderFromSettings, DEFAULT_BASE_URL, DEFAULT_MODEL, listModelInfos } from "./provider/openai.ts";
+import { createProviderFromSettings, listModelInfos, resolveProvider } from "./provider/openai.ts";
+import { errorMessage } from "./format.ts";
 import type { ChatProvider, ModelInfo } from "./provider/types.ts";
 import { toolsFor } from "./agent/agents.ts";
 import type { ActiveOneshot } from "./agent/tools/types.ts";
@@ -55,13 +56,14 @@ function logStart(): void {
   if (!logFile) return;
   const isSet = (name: string | undefined): boolean => !!name && !!process.env[name];
   const namesKeyEnv = settings.namesApiKeyEnv ?? DEFAULT_NAMES_KEY_ENV;
+  const provider = resolveProvider(settings);
   log("app.start", {
     version: VERSION,
     bun: Bun.version,
     platform: `${process.platform}-${process.arch}`,
     terminal: `${renderer.width}x${renderer.height}`,
-    baseUrl: settings.baseUrl ?? DEFAULT_BASE_URL,
-    model: settings.model ?? DEFAULT_MODEL,
+    baseUrl: provider.baseUrl,
+    model: provider.model,
     apiKeyEnv: settings.apiKeyEnv ?? null,
     apiKeySet: isSet(settings.apiKeyEnv),
     namesKeyEnv,
@@ -69,6 +71,7 @@ function logStart(): void {
     campaignsDir: settings.campaignsDir,
     oneshotsDir: settings.oneshotsDir,
     sourcesDir: settings.sourcesDir,
+    benchDir: settings.benchDir,
   });
   // OpenTUI already catches these and keeps the app running, where they
   // vanish with the screen. Record them only: debugging must not change
@@ -127,7 +130,7 @@ let pendingError: string | undefined;
 // Report failures in the menu: console output is hidden behind the alt screen.
 function navigate(fn: () => Promise<unknown>): void {
   void fn().catch((err: unknown) => {
-    pendingError = `Navigation failed: ${err instanceof Error ? err.message : String(err)}`;
+    pendingError = `Navigation failed: ${errorMessage(err)}`;
     void showMainMenu();
   });
 }
@@ -169,10 +172,7 @@ async function showSettingsScreen(): Promise<void> {
 /** Failed or unsupported metadata lookups leave the header showing the model ID. */
 async function fetchModelInfo(model: string): Promise<ModelInfo | undefined> {
   try {
-    const infos = await listModelInfos({
-      baseUrl: settings.baseUrl ?? DEFAULT_BASE_URL,
-      apiKey: apiKeyFrom(settings.apiKeyEnv),
-    });
+    const infos = await listModelInfos(resolveProvider(settings));
     return infos.find((info) => info.id === model);
   } catch {
     return undefined;
@@ -180,7 +180,7 @@ async function fetchModelInfo(model: string): Promise<ModelInfo | undefined> {
 }
 
 function makeChatOptions(): { provider: ChatProvider; model: string; modelInfo: Promise<ModelInfo | undefined> } {
-  const model = settings.model ?? DEFAULT_MODEL;
+  const { model } = resolveProvider(settings);
   return {
     provider: createProviderFromSettings(settings),
     model,

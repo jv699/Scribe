@@ -1,6 +1,5 @@
 import {
   BoxRenderable,
-  InputRenderable,
   InputRenderableEvents,
   TextareaRenderable,
   TextRenderable,
@@ -9,7 +8,7 @@ import {
 } from "@opentui/core";
 import { theme } from "../theme.ts";
 import { makeFormDialog } from "./form-dialog.ts";
-import { makeButton, TEXT_FIELD_KEYS } from "./ui.ts";
+import { makeButton, makeButtonRow, makeTextField, TEXT_FIELD_KEYS } from "./ui.ts";
 import type { NewCampaign } from "../store/campaigns.ts";
 
 export interface CampaignDialogOptions {
@@ -36,25 +35,10 @@ export function makeCampaignDialog(renderer: CliRenderer, options: CampaignDialo
     marginBottom: 1,
   });
 
-  const nameInput = new InputRenderable(renderer, {
-    placeholder: "The Sunken Crown",
-    maxLength: 40,
-    width: "100%",
-    backgroundColor: theme.surfaceRaised,
-    focusedBackgroundColor: theme.surfaceActive,
-    keyBindings: TEXT_FIELD_KEYS,
-    placeholderColor: theme.textMuted,
-    marginBottom: 1,
-  });
-
-  const systemInput = new InputRenderable(renderer, {
+  const nameInput = makeTextField(renderer, { placeholder: "The Sunken Crown", maxLength: 40, marginBottom: 1 });
+  const systemInput = makeTextField(renderer, {
     placeholder: "D&D 5e, Shadowdark, Mothership…",
     maxLength: 40,
-    width: "100%",
-    backgroundColor: theme.surfaceRaised,
-    focusedBackgroundColor: theme.surfaceActive,
-    keyBindings: TEXT_FIELD_KEYS,
-    placeholderColor: theme.textMuted,
     marginBottom: 1,
   });
 
@@ -74,10 +58,7 @@ export function makeCampaignDialog(renderer: CliRenderer, options: CampaignDialo
   const createButton = makeButton(renderer, { label: "Create", variant: "primary", onClick: submit });
   const cancelButton = makeButton(renderer, { label: "Cancel", onClick: cancel });
 
-  const buttonRow = new BoxRenderable(renderer, { flexDirection: "row" });
-  buttonRow.add(createButton);
-  buttonRow.add(new BoxRenderable(renderer, { width: 2 }));
-  buttonRow.add(cancelButton);
+  const buttonRow = makeButtonRow(renderer, [createButton, cancelButton]);
 
   // Labels stay put once typing hides the placeholders.
   const label = (content: string): TextRenderable => new TextRenderable(renderer, { content, fg: theme.textMuted });

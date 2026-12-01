@@ -36,17 +36,23 @@ export const DEFAULT_MODEL = "gpt-4o-mini";
 interface StreamChoice {
   delta?: {
     content?: string;
-    tool_calls?: {
-      index?: number;
-      id?: string;
-      function?: { name?: string; arguments?: string };
-    }[];
+    tool_calls?: (RawToolCall & { index?: number })[];
   };
 }
 
 interface RawToolCall {
   id?: string;
   function?: { name?: string; arguments?: string };
+}
+
+/** A provider's tool call (whole, or one streamed piece of it) as the loop's delta. */
+function toToolCallDelta(index: number, raw: RawToolCall): ToolCallDelta {
+  return {
+    index,
+    ...(raw.id !== undefined ? { id: raw.id } : {}),
+    ...(raw.function?.name !== undefined ? { name: raw.function.name } : {}),
+    ...(raw.function?.arguments !== undefined ? { arguments: raw.function.arguments } : {}),
+  };
 }
 
 interface RawUsage {
@@ -89,13 +95,7 @@ async function* streamSSE(response: Response): AsyncGenerator<ChatEvent> {
             const delta = json.choices?.[0]?.delta;
             if (delta?.content) yield { type: "text", delta: delta.content };
             for (const tc of delta?.tool_calls ?? []) {
-              const toolCall: ToolCallDelta = {
-                index: tc.index ?? 0,
-                ...(tc.id !== undefined ? { id: tc.id } : {}),
-                ...(tc.function?.name !== undefined ? { name: tc.function.name } : {}),
-                ...(tc.function?.arguments !== undefined ? { arguments: tc.function.arguments } : {}),
-              };
-              yield { type: "tool_call", toolCall };
+              yield { type: "tool_call", toolCall: toToolCallDelta(tc.index ?? 0, tc) };
             }
             // Providers may report usage on a final chunk without choices.
             if (json.usage) yield { type: "usage", usage: toUsageInfo(json.usage) };
@@ -216,13 +216,7 @@ export function createOpenAIProvider(options: OpenAIProviderOptions): ChatProvid
         const message = json.choices?.[0]?.message;
         if (message?.content) yield { type: "text", delta: message.content };
         for (const [index, tc] of (message?.tool_calls ?? []).entries()) {
-          const toolCall: ToolCallDelta = {
-            index,
-            ...(tc.id !== undefined ? { id: tc.id } : {}),
-            ...(tc.function?.name !== undefined ? { name: tc.function.name } : {}),
-            ...(tc.function?.arguments !== undefined ? { arguments: tc.function.arguments } : {}),
-          };
-          yield { type: "tool_call", toolCall };
+          yield { type: "tool_call", toolCall: toToolCallDelta(index, tc) };
         }
         if (json.usage) yield { type: "usage", usage: toUsageInfo(json.usage) };
       }
@@ -313,12 +307,39 @@ export function apiKeyFrom(apiKeyEnv: string | undefined): string {
   return name ? (process.env[name] ?? "") : "";
 }
 
+/** A provider as the user enters it: any field may be blank or missing. */
+export interface ProviderFields {
+  /** Blank means DEFAULT_BASE_URL. */
+  baseUrl?: string | undefined;
+  /** Blank means no key. */
+  apiKeyEnv?: string | undefined;
+  /** Blank means DEFAULT_MODEL. */
+  model?: string | undefined;
+}
+
+export function baseUrlOrDefault(baseUrl: string | undefined): string {
+  return baseUrl?.trim() || DEFAULT_BASE_URL;
+}
+
+export function modelOrDefault(model: string | undefined): string {
+  return model?.trim() || DEFAULT_MODEL;
+}
+
+/**
+ * What a request to these fields uses: the defaults for blank ones, and the
+ * key read out of its variable. The one place the defaults are applied, so
+ * Settings, chats, and ScribeBench can't disagree about what blank means.
+ */
+export function resolveProvider(fields: ProviderFields): OpenAIProviderOptions {
+  const apiKeyEnv = fields.apiKeyEnv?.trim() ?? "";
+  return {
+    baseUrl: baseUrlOrDefault(fields.baseUrl),
+    model: modelOrDefault(fields.model),
+    apiKey: apiKeyFrom(apiKeyEnv),
+    ...(apiKeyEnv ? { apiKeyEnv } : {}),
+  };
+}
+
 export function createProviderFromSettings(settings: Settings): ChatProvider {
-  const apiKey = apiKeyFrom(settings.apiKeyEnv);
-  return createOpenAIProvider({
-    baseUrl: settings.baseUrl ?? DEFAULT_BASE_URL,
-    model: settings.model ?? DEFAULT_MODEL,
-    apiKey,
-    ...(settings.apiKeyEnv ? { apiKeyEnv: settings.apiKeyEnv } : {}),
-  });
+  return createOpenAIProvider(resolveProvider(settings));
 }

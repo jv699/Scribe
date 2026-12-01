@@ -35,6 +35,10 @@ const DEFAULT_SETTINGS: Settings = {
   benchDir: join(homedir(), "Scribe", "Bench"),
 };
 
+const DIR_SETTINGS = ["campaignsDir", "oneshotsDir", "sourcesDir", "benchDir"] as const satisfies readonly (keyof Settings)[];
+/** Config-file paths to prompt files; `~` is expanded like the directories. */
+const PATH_SETTINGS = ["systemPromptOverride", "oneshotPromptOverride"] as const satisfies readonly (keyof Settings)[];
+
 const OPTIONAL_STRING_SETTINGS = [
   "baseUrl",
   "model",
@@ -50,11 +54,7 @@ function settingsFromJson(value: unknown): Settings {
   const raw = value as Record<string, unknown>;
   const settings: Settings = { ...DEFAULT_SETTINGS };
 
-  for (const key of ["campaignsDir", "oneshotsDir", "sourcesDir", "benchDir"] as const) {
-    const candidate = raw[key];
-    if (typeof candidate === "string" && candidate.trim() !== "") settings[key] = candidate;
-  }
-  for (const key of OPTIONAL_STRING_SETTINGS) {
+  for (const key of [...DIR_SETTINGS, ...OPTIONAL_STRING_SETTINGS]) {
     const candidate = raw[key];
     if (typeof candidate === "string" && candidate.trim() !== "") settings[key] = candidate;
   }
@@ -105,28 +105,31 @@ export async function loadSettings(configPath: string = defaultConfigPath()): Pr
     }
   }
 
-  settings.campaignsDir = expandHome(settings.campaignsDir);
-  settings.oneshotsDir = expandHome(settings.oneshotsDir);
-  settings.sourcesDir = expandHome(settings.sourcesDir);
-  if (settings.systemPromptOverride) settings.systemPromptOverride = expandHome(settings.systemPromptOverride);
-  if (settings.oneshotPromptOverride) settings.oneshotPromptOverride = expandHome(settings.oneshotPromptOverride);
-  settings.benchDir = expandHome(settings.benchDir);
-
-  if (raw === null) {
-    await mkdir(dirname(configPath), { recursive: true });
-    await writeFile(configPath, JSON.stringify(settings, null, 2) + "\n", "utf8");
+  for (const key of DIR_SETTINGS) settings[key] = expandHome(settings[key]);
+  for (const key of PATH_SETTINGS) {
+    const path = settings[key];
+    if (path) settings[key] = expandHome(path);
   }
-  await mkdir(settings.campaignsDir, { recursive: true });
-  await mkdir(settings.oneshotsDir, { recursive: true });
-  await mkdir(settings.sourcesDir, { recursive: true });
+
+  if (raw === null) await writeConfig(settings, configPath);
+  await ensureDirs(settings);
 
   return settings;
 }
 
-export async function saveSettings(settings: Settings, configPath: string = defaultConfigPath()): Promise<void> {
-  await mkdir(settings.campaignsDir, { recursive: true });
-  await mkdir(settings.oneshotsDir, { recursive: true });
-  await mkdir(settings.sourcesDir, { recursive: true });
+/** The folders the app expects to exist. Not the bench folder: its first run makes it. */
+async function ensureDirs(settings: Settings): Promise<void> {
+  for (const dir of [settings.campaignsDir, settings.oneshotsDir, settings.sourcesDir]) {
+    await mkdir(dir, { recursive: true });
+  }
+}
+
+async function writeConfig(settings: Settings, configPath: string): Promise<void> {
   await mkdir(dirname(configPath), { recursive: true });
   await writeFile(configPath, JSON.stringify(settings, null, 2) + "\n", "utf8");
+}
+
+export async function saveSettings(settings: Settings, configPath: string = defaultConfigPath()): Promise<void> {
+  await ensureDirs(settings);
+  await writeConfig(settings, configPath);
 }

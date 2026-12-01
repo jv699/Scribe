@@ -79,9 +79,9 @@ function syllabic(rand: Rand, s: Syllables, gender: Gendered): string {
   return capitalize(name.toLowerCase());
 }
 
-/** Two words run together: "Iron" + "fist" → "Ironfist". */
-function compound(rand: Rand, first: readonly string[], second: readonly string[]): string {
-  return capitalize((pick(rand, first) + pick(rand, second)).toLowerCase());
+/** One pick from each table, run together as a single word: "Iron" + "fist" → "Ironfist". */
+function joined(rand: Rand, ...tables: readonly (readonly string[])[]): string {
+  return capitalize(tables.map((table) => pick(rand, table)).join("").toLowerCase());
 }
 
 interface Style {
@@ -186,19 +186,19 @@ const common: Syllables = {
 
 /** A place name: the style's onset plus a place ending, e.g. "Sil" + "thel". */
 const placeFrom = (onsets: readonly string[], endings: readonly string[]) => (rand: Rand): string =>
-  capitalize((pick(rand, onsets) + pick(rand, endings)).toLowerCase());
+  joined(rand, onsets, endings);
 
 const STYLES: Record<StyleId, Style> = {
   elvish: makeStyle({
     syllables: elvish,
     surname: (rand) =>
-      capitalize((pick(rand, elvish.onsets) + pick(rand, elvish.middles) + pick(rand, ["thil", "lian", "oris", "venar", "dhel", "riel", "nore", "sar"])).toLowerCase()),
+      joined(rand, elvish.onsets, elvish.middles, ["thil", "lian", "oris", "venar", "dhel", "riel", "nore", "sar"]),
     place: placeFrom(elvish.onsets, ["thel", "ondel", "ias", "wyn", "aris", "ethel", "lune", "sael", "vanis", "orien"]),
   }),
   dwarvish: makeStyle({
     syllables: dwarvish,
     surname: (rand) =>
-      compound(
+      joined(
         rand,
         ["Iron", "Stone", "Copper", "Granite", "Deep", "Anvil", "Coal", "Flint", "Gold", "Hammer", "Oak", "Ember", "Silver", "Broad", "Black", "Bright", "Fire", "Rock", "Steel", "Grey"],
         ["beard", "fist", "hammer", "forge", "delve", "shield", "mantle", "helm", "brow", "hand", "axe", "vein", "born", "arm", "maul"],
@@ -208,7 +208,7 @@ const STYLES: Record<StyleId, Style> = {
   orcish: makeStyle({
     syllables: orcish,
     surname: (rand) =>
-      compound(
+      joined(
         rand,
         ["Skull", "Blood", "Bone", "Iron", "Black", "Gut", "Tusk", "Ash", "Red", "Broken", "Rot", "Grim"],
         ["splitter", "tooth", "eye", "maw", "hide", "fang", "crusher", "ripper", "gnaw", "scar", "fist", "howl"],
@@ -218,13 +218,13 @@ const STYLES: Record<StyleId, Style> = {
   halfling: makeStyle({
     syllables: halfling,
     surname: (rand) =>
-      compound(
+      joined(
         rand,
         ["Bramble", "Tea", "Under", "Good", "Thistle", "Apple", "Hill", "Honey", "Tall", "Brush", "Green", "Warm", "Tumble", "Barley", "Quick", "Bottle"],
         ["foot", "bottom", "hill", "leaf", "wood", "gather", "brook", "burrow", "barrel", "cask", "dew", "bank", "ward", "field", "worth"],
       ),
     place: (rand) =>
-      compound(
+      joined(
         rand,
         ["Bramble", "Thistle", "Apple", "Honey", "Barley", "Clover", "Mead", "Willow", "Puddle", "Mossy", "Bee", "Hazel"],
         ["bottom", "dale", "by", "combe", "ford", "green", "hollow", "wick", "stead", "ton"],
@@ -233,13 +233,13 @@ const STYLES: Record<StyleId, Style> = {
   infernal: makeStyle({
     syllables: infernal,
     surname: (rand) =>
-      capitalize((pick(rand, infernal.onsets) + pick(rand, ["moth", "vex", "raal", "thoth", "zul", "kesh", "ixis", "goroth"])).toLowerCase()),
+      joined(rand, infernal.onsets, ["moth", "vex", "raal", "thoth", "zul", "kesh", "ixis", "goroth"]),
     place: placeFrom(infernal.onsets, ["oth", "oroth", "ax", "umbra", "yss", "gath", "ekh", "ul", "zaal", "irex"]),
   }),
   draconic: makeStyle({
     syllables: draconic,
     surname: (rand) =>
-      capitalize((pick(rand, draconic.onsets) + pick(rand, ["thix", "vex", "ryn", "thar", "dakar", "ilith", "ashtor", "kesh"])).toLowerCase()),
+      joined(rand, draconic.onsets, ["thix", "vex", "ryn", "thar", "dakar", "ilith", "ashtor", "kesh"]),
     place: placeFrom(draconic.onsets, ["ath", "kar", "ox", "ruk", "thys", "vor", "ix", "enth", "yrion", "esh"]),
   }),
   norse: makeStyle({
@@ -255,7 +255,7 @@ const STYLES: Record<StyleId, Style> = {
   latin: makeStyle({
     syllables: latin,
     surname: (rand) =>
-      capitalize((pick(rand, latin.onsets) + pick(rand, ["ius", "inus", "ex", "icus", "ianus", "enus", "ellius", "onius"])).toLowerCase()),
+      joined(rand, latin.onsets, ["ius", "inus", "ex", "icus", "ianus", "enus", "ellius", "onius"]),
     place: placeFrom(latin.onsets, ["ium", "ia", "um", "entum", "ona", "aris", "ae", "ica", "acum"]),
   }),
   celtic: makeStyle({
@@ -269,14 +269,14 @@ const STYLES: Record<StyleId, Style> = {
   common: makeStyle({
     syllables: common,
     surname: (rand) =>
-      compound(
+      joined(
         rand,
         ["Ash", "Black", "Brook", "Cold", "Fair", "Hart", "Mill", "Thorn", "Wey", "Long", "Red", "Wood", "Gray", "Strong", "Hale"],
         ["well", "wood", "field", "ford", "more", "ley", "by", "wick", "ridge", "stone", "hollow", "mere", "bridge", "croft"],
       ),
     place: (rand) =>
       rand() < 0.5
-        ? compound(rand, ["Ash", "Thorn", "Elm", "Brook", "Stone", "Mill", "Oak", "Wester", "Kings", "High", "Cold", "Black"], ["ford", "bury", "ton", "wick", "mere", "stead", "hold", "gate", "field", "bridge"])
+        ? joined(rand, ["Ash", "Thorn", "Elm", "Brook", "Stone", "Mill", "Oak", "Wester", "Kings", "High", "Cold", "Black"], ["ford", "bury", "ton", "wick", "mere", "stead", "hold", "gate", "field", "bridge"])
         : placeFrom(common.onsets, ["ton", "bury", "ford", "wick", "mere", "stead", "hold", "gate"])(rand),
   }),
 };

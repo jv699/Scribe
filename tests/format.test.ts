@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { formatDollars, formatDuration, formatTokenCount, truncate } from "../src/format.ts";
+import { errorMessage, formatDollars, formatDuration, formatTokenCount, plural, truncate } from "../src/format.ts";
 
 describe("formatTokenCount", () => {
   test("leaves counts under 1000 alone", () => {
@@ -72,5 +72,21 @@ describe("truncate", () => {
     expect(truncate("Short", 10)).toBe("Short");
     expect(truncate("The Drowned Bell Tower", 12)).toBe("The Drowned…");
     expect(truncate("The Drowned Bell Tower", 12).length).toBeLessThanOrEqual(12);
+  });
+});
+
+describe("errorMessage", () => {
+  test("is an Error's message, or anything else as a string", () => {
+    expect(errorMessage(new Error("disk full"))).toBe("disk full");
+    expect(errorMessage("plain")).toBe("plain");
+    expect(errorMessage(undefined)).toBe("undefined");
+  });
+});
+
+describe("plural", () => {
+  test("adds an s to everything but one", () => {
+    expect(plural(1, "page")).toBe("1 page");
+    expect(plural(0, "page")).toBe("0 pages");
+    expect(plural(3, "running model")).toBe("3 running models");
   });
 });

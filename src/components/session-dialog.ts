@@ -1,6 +1,5 @@
 import {
   BoxRenderable,
-  InputRenderable,
   InputRenderableEvents,
   TextRenderable,
   type CliRenderer,
@@ -8,7 +7,7 @@ import {
 } from "@opentui/core";
 import { theme } from "../theme.ts";
 import { makeFormDialog } from "./form-dialog.ts";
-import { makeButton, TEXT_FIELD_KEYS } from "./ui.ts";
+import { makeButton, makeButtonRow, makeTextField } from "./ui.ts";
 
 export interface SessionDialogOptions {
   onSubmit: (title: string) => void;
@@ -30,26 +29,14 @@ export function makeSessionDialog(renderer: CliRenderer, options: SessionDialogO
 
   const title = new TextRenderable(renderer, { content: "New Session", fg: theme.accent, marginBottom: 1 });
 
-  const titleInput = new InputRenderable(renderer, {
-    placeholder: "Arrival at Saltmarsh",
-    maxLength: 60,
-    width: "100%",
-    backgroundColor: theme.surfaceRaised,
-    focusedBackgroundColor: theme.surfaceActive,
-    keyBindings: TEXT_FIELD_KEYS,
-    placeholderColor: theme.textMuted,
-    marginBottom: 1,
-  });
+  const titleInput = makeTextField(renderer, { placeholder: "Arrival at Saltmarsh", maxLength: 60, marginBottom: 1 });
 
   const hint = new TextRenderable(renderer, { content: "", fg: theme.danger, height: 1 });
 
   const createButton = makeButton(renderer, { label: "Create", variant: "primary", onClick: submit });
   const cancelButton = makeButton(renderer, { label: "Cancel", onClick: cancel });
 
-  const buttonRow = new BoxRenderable(renderer, { flexDirection: "row" });
-  buttonRow.add(createButton);
-  buttonRow.add(new BoxRenderable(renderer, { width: 2 }));
-  buttonRow.add(cancelButton);
+  const buttonRow = makeButtonRow(renderer, [createButton, cancelButton]);
 
   dialog.content.add(title);
   dialog.content.add(new TextRenderable(renderer, { content: "Title", fg: theme.textMuted }));

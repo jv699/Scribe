@@ -1,5 +1,7 @@
 import { loadCampaign, type Campaign } from "../../store/campaigns.ts";
+import { findOneshot, type SavedOneshot } from "../../store/oneshots.ts";
 import { listSessions, type Session } from "../../store/sessions.ts";
+import type { ActiveOneshot } from "./types.ts";
 
 export function stringArg(args: Record<string, unknown>, key: string): string {
   const value = args[key];
@@ -37,4 +39,34 @@ export async function findSession(campaignDir: string, number: number): Promise<
 
 export async function freshCampaign(campaign: Campaign): Promise<Campaign> {
   return (await loadCampaign(campaign.dir)) ?? campaign;
+}
+
+/** The Drafting Table's active plan, or why there isn't one to act on. */
+export type ActivePlan =
+  | { ok: true; plan: SavedOneshot }
+  | { ok: false; problem: "unsaved" }
+  | { ok: false; problem: "missing"; name: string };
+
+/**
+ * Re-reads the active plan from disk, so whatever acts on it (a map, a PDF)
+ * sees edits made outside the app and notices a plan deleted under it.
+ */
+export async function activePlan(oneshotsDir: string, active: ActiveOneshot): Promise<ActivePlan> {
+  const current = active.current;
+  if (!current) return { ok: false, problem: "unsaved" };
+  const plan = await findOneshot(oneshotsDir, current.slug);
+  return plan ? { ok: true, plan } : { ok: false, problem: "missing", name: current.displayName };
+}
+
+/** A plan's title for anything drawn or printed from it: its own, or its file's name. */
+export function planTitle(plan: SavedOneshot): string {
+  return plan.data["title"] || plan.displayName;
+}
+
+/** For tool results only: it names tools, which mean nothing to the user. */
+export const PLAN_UNSAVED = "save the plan with save_session, or open one with read_oneshot, first";
+
+/** For tool results and the user's command notices alike. */
+export function planMissing(name: string): string {
+  return `"${name}" is no longer in the one-shots folder`;
 }

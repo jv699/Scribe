@@ -92,10 +92,17 @@ export async function writeOneshot(saved: SavedOneshot, body: string): Promise<S
   return { ...saved, data: next.data, body: next.body };
 }
 
-/**
- * Write (or redraw) the plan's map file; `map` is the rendered page, fenced
- * here. Refuses to replace a file at that name that isn't this plan's map.
- */
+/** A file kept beside the plan under its slug: `<slug>.map.md`, `<slug>.pdf`. */
+function besidePlan(saved: SavedOneshot, suffix: string): string {
+  return join(dirname(saved.path), `${saved.slug}${suffix}`);
+}
+
+/** Replace one of the plan's companion files, which `readExisting` has shown is Scribe's own (or absent). */
+async function replaceBesidePlan(path: string, content: string | Uint8Array): Promise<string> {
+  if (!(await atomicReplaceRegularFile(path, content))) throw new Error("the one-shots folder is not a directory");
+  return path;
+}
+
 /**
  * What is at `path` before a write replaces it: its text, null when nothing
  * is there, or "" when it isn't a regular file (a symlink, a folder) — which
@@ -114,15 +121,18 @@ async function readExisting(path: string): Promise<string | null> {
   }
 }
 
+/**
+ * Write (or redraw) the plan's map file; `map` is the rendered page, fenced
+ * here. Refuses to replace a file at that name that isn't this plan's map.
+ */
 export async function writeOneshotMap(saved: SavedOneshot, title: string, map: string): Promise<string> {
-  const path = join(dirname(saved.path), `${saved.slug}${ONESHOT_MAP_SUFFIX}`);
+  const path = besidePlan(saved, ONESHOT_MAP_SUFFIX);
   const existing = await readExisting(path);
   if (existing !== null && !isOneshotMap(basename(path), parseFrontmatter(existing).data)) {
     throw new Error(`${basename(path)} already exists and isn't this plan's map; rename or move it to draw one`);
   }
   const content = serializeFrontmatter({ title, plan: saved.slug, updated: today() }, `\`\`\`text\n${map}\n\`\`\`\n`);
-  if (!(await atomicReplaceRegularFile(path, content))) throw new Error("the one-shots folder is not a directory");
-  return path;
+  return replaceBesidePlan(path, content);
 }
 
 /**
@@ -130,7 +140,7 @@ export async function writeOneshotMap(saved: SavedOneshot, title: string, map: s
  * marker): the fenced text `writeOneshotMap` wrote, or null.
  */
 export async function readOneshotMap(saved: SavedOneshot): Promise<string | null> {
-  const path = join(dirname(saved.path), `${saved.slug}${ONESHOT_MAP_SUFFIX}`);
+  const path = besidePlan(saved, ONESHOT_MAP_SUFFIX);
   let content: string;
   try {
     content = await readRegularFileNoFollow(path);
@@ -150,13 +160,12 @@ export async function readOneshotMap(saved: SavedOneshot): Promise<string | null
  * that name is refused rather than overwritten.
  */
 export async function writeOneshotPdf(saved: SavedOneshot, bytes: Uint8Array): Promise<string> {
-  const path = join(dirname(saved.path), `${saved.slug}.pdf`);
+  const path = besidePlan(saved, ".pdf");
   const existing = await readExisting(path);
   if (existing !== null && !isScribePlanPdf(existing, saved.slug)) {
     throw new Error(`${basename(path)} already exists and wasn't made by Scribe; rename or move it to export a PDF`);
   }
-  if (!(await atomicReplaceRegularFile(path, bytes))) throw new Error("the one-shots folder is not a directory");
-  return path;
+  return replaceBesidePlan(path, bytes);
 }
 
 export async function saveOneshot(dir: string, input: OneshotInput): Promise<string> {

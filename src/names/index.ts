@@ -62,8 +62,12 @@ export function makeNameService(options: NameServiceOptions = {}): NameService {
   const client = options.client !== undefined ? options.client : apiKey ? makeBehindTheNameClient({ apiKey }) : null;
   const used = new Set<string>();
 
-  function remember(names: string[]): string[] {
+  function exclude(names: Iterable<string>): void {
     for (const name of names) used.add(name.toLowerCase());
+  }
+
+  function remember(names: string[]): string[] {
+    exclude(names);
     return names;
   }
 
@@ -142,8 +146,6 @@ export function makeNameService(options: NameServiceOptions = {}): NameService {
       });
       return batch;
     },
-    exclude(names) {
-      for (const name of names) used.add(name.toLowerCase());
-    },
+    exclude,
   };
 }

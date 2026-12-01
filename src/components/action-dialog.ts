@@ -1,6 +1,6 @@
 import { BoxRenderable, type CliRenderer, type KeyEvent, type Renderable } from "@opentui/core";
 import { makeDialog } from "./dialog.ts";
-import { makeButton, tabWalk } from "./ui.ts";
+import { BUTTON_GAP, makeButton, tabWalk } from "./ui.ts";
 
 export interface ActionDialogOptions {
   width: number;
@@ -28,7 +28,7 @@ export function makeActionDialog(renderer: CliRenderer, options: ActionDialogOpt
       buttonRowAdded = true;
     }
     const button = makeButton(renderer, { label, variant, onClick: action });
-    if (buttons.length > 0) buttonRow.add(new BoxRenderable(renderer, { width: 2 }));
+    if (buttons.length > 0) buttonRow.add(new BoxRenderable(renderer, { width: BUTTON_GAP }));
     buttonRow.add(button);
     buttons.push(button);
     if (buttons.length === 1) button.focus();
