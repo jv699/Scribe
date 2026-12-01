@@ -504,3 +504,61 @@ describe("provider client", () => {
     });
   });
 });
+
+describe("imperfect replies", () => {
+  /** Serve `body` as the whole chat reply and collect its events, and the error it ended with. */
+  async function reply(body: string, type = "text/event-stream"): Promise<{ events: ChatEvent[]; error: unknown }> {
+    server = Bun.serve({ port: 0, fetch: () => new Response(body, { headers: { "content-type": type } }) });
+    const provider = createOpenAIProvider({ baseUrl: `http://localhost:${server.port}/v1`, model: "m", apiKey: "k" });
+    const events: ChatEvent[] = [];
+    try {
+      for await (const event of provider.streamChat([{ role: "user", content: "hi" }])) events.push(event);
+    } catch (error) {
+      return { events, error };
+    }
+    return { events, error: null };
+  }
+  const sse = (...payloads: unknown[]): string => payloads.map((p) => `data: ${JSON.stringify(p)}\n\n`).join("");
+  const text = (content: string) => ({ choices: [{ delta: { content } }] });
+  const calls = (...tool_calls: unknown[]) => ({ choices: [{ delta: { tool_calls } }] });
+  const indexes = (events: ChatEvent[]): number[] =>
+    events.flatMap((event) => (event.type === "tool_call" ? [event.toolCall.index] : []));
+
+  test("an error sent mid-stream ends the reply with that error", async () => {
+    const { events, error } = await reply(sse(text("Once"), { error: { code: 429, message: "slow down" }, choices: [] }));
+    expect(events).toEqual([{ type: "text", delta: "Once" }]);
+    expect(error).toBeInstanceOf(ProviderHttpError);
+    expect((error as ProviderHttpError).status).toBe(429);
+    expect((error as Error).message).toContain("slow down");
+  });
+
+  test("an error without an HTTP status is still an error, and a null one isn't", async () => {
+    const failed = await reply(sse({ error: "overloaded" }));
+    expect((failed.error as Error).message).toContain("overloaded");
+    server?.stop();
+    expect((await reply(sse({ ...text("fine"), error: null }))).error).toBeNull();
+  });
+
+  test("an error in a 200 JSON reply is an error", async () => {
+    const { error } = await reply(JSON.stringify({ error: { message: "no credits", code: 402 } }), "application/json");
+    expect((error as ProviderHttpError).status).toBe(402);
+  });
+
+  test("the last event counts without a blank line after it", async () => {
+    const { events } = await reply(`${sse(text("Hel"))}data: ${JSON.stringify(text("lo"))}\n`);
+    expect(events.map((event) => (event.type === "text" ? event.delta : ""))).toEqual(["Hel", "lo"]);
+  });
+
+  test("calls without an index are kept apart by id, across chunks and within one", async () => {
+    const a = { id: "a", function: { name: "one", arguments: "{}" } };
+    const b = { id: "b", function: { name: "two", arguments: "{" } };
+    expect(indexes((await reply(sse(calls(a, b), calls({ function: { arguments: "}" } })))).events)).toEqual([0, 1, 1]);
+    server?.stop();
+    expect(indexes((await reply(sse(calls(a), calls(b), calls(a)))).events)).toEqual([0, 1, 0]);
+  });
+
+  test("calls with neither index nor id are kept apart by name", async () => {
+    const call = (name: string) => ({ function: { name, arguments: "{}" } });
+    expect(indexes((await reply(sse(calls(call("one"), call("one"))))).events)).toEqual([0, 1]);
+  });
+});

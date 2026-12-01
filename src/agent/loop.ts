@@ -117,8 +117,7 @@ export async function runAgent(
 function logTool(call: ToolCall, result: string, ms: number, known: boolean): void {
   let argNames: string[] = [];
   try {
-    const parsed: unknown = parseArguments(call);
-    if (parsed && typeof parsed === "object") argNames = Object.keys(parsed);
+    argNames = Object.keys(parseArguments(call));
   } catch {
     argNames = ["(unparseable)"];
   }
@@ -173,16 +172,21 @@ async function streamTurn(
   }
 
   const toolCalls: ToolCall[] = [...acc.values()]
-    .filter((c) => c.id !== "" && c.name !== "")
-    .map((c) => ({ id: c.id, type: "function", function: { name: c.name, arguments: c.args } }));
+    .filter((c) => c.name !== "")
+    // Some local servers send no id. A made-up one must be unique in the whole
+    // conversation, because results are matched to calls by id.
+    .map((c) => ({ id: c.id || `call_${crypto.randomUUID()}`, type: "function", function: { name: c.name, arguments: c.args } }));
 
   return usage ? { content, toolCalls, usage } : { content, toolCalls };
 }
 
-/** A call's arguments as sent; models leave them empty for a tool that takes none. Throws on bad JSON. */
+/** A call's arguments; models send nothing, or `null`, for a tool that needs none. Throws on anything but an object. */
 function parseArguments(call: ToolCall): Record<string, unknown> {
   const text = call.function.arguments.trim();
-  return text === "" ? {} : (JSON.parse(text) as Record<string, unknown>);
+  const parsed: unknown = text === "" ? null : JSON.parse(text);
+  if (parsed === null) return {};
+  if (typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("the arguments must be a JSON object");
+  return parsed as Record<string, unknown>;
 }
 
 /** The ids of every call to `toolName` in a conversation, for finding that tool's results. */

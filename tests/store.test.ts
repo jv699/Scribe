@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, rm, readdir, rename, symlink, unlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, readdir, rename, symlink, unlink, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join, relative } from "node:path";
 
@@ -147,6 +147,20 @@ describe("settings", () => {
     await Bun.write(configPath, "{not json");
     const settings = await loadSettings(configPath);
     expect(settings.campaignsDir.endsWith("Scribe")).toBe(true);
+  });
+
+  test("a config that exists but can't be read is reported, not replaced", async () => {
+    // A symlink loop fails to read with something other than "missing", even for root.
+    const configPath = join(dir, "config.json");
+    await symlink(configPath, configPath);
+    await expect(loadSettings(configPath)).rejects.toThrow(/couldn't read .*ELOOP/);
+
+    const unreadable = join(dir, "unreadable.json");
+    await Bun.write(unreadable, '{"model":"mine"}');
+    await chmod(unreadable, 0o200);
+    if (process.getuid?.() !== 0) await expect(loadSettings(unreadable)).rejects.toThrow(/EACCES/);
+    await chmod(unreadable, 0o600);
+    expect(await readFile(unreadable, "utf8")).toBe('{"model":"mine"}');
   });
 
   test("saveSettings persists and round-trips", async () => {

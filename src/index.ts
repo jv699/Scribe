@@ -7,9 +7,9 @@ import { makeSettingsScreen } from "./screens/settings.ts";
 import { makeBenchScreen } from "./screens/bench.ts";
 import { makeChatScreen, type ChatLogStore } from "./screens/chat.ts";
 import type { Screen } from "./screens/screen.ts";
-import { loadSettings, saveSettings } from "./store/settings.ts";
+import { loadSettings, saveSettings, type Settings } from "./store/settings.ts";
 import { createCampaign, listCampaigns, loadCampaign, type Campaign } from "./store/campaigns.ts";
-import { createProviderFromSettings, listModelInfos, resolveProvider } from "./provider/openai.ts";
+import { createProviderFromSettings, hostOf, listModelInfos, resolveProvider } from "./provider/openai.ts";
 import { errorMessage } from "./format.ts";
 import type { ChatProvider, ModelInfo } from "./provider/types.ts";
 import { toolsFor } from "./agent/agents.ts";
@@ -40,6 +40,12 @@ const logFile = configureLogging({ level: logLevel, dir: logsDir() });
 // Said now, while the terminal is still ours to print to.
 if (logLevel !== "off" && !logFile) console.error(`Couldn't start the debug log in ${logsDir()}; continuing without it.`);
 
+// Before the renderer takes the terminal, so a failure can be read.
+let settings: Settings = await loadSettings().catch((error: unknown) => {
+  console.error(`Scribe couldn't start: ${errorMessage(error)}`);
+  process.exit(1);
+});
+
 const renderer = await createCliRenderer({
   // Chat requires a second Ctrl+C to quit; other screens quit immediately.
   exitOnCtrlC: false,
@@ -48,7 +54,6 @@ renderer.setBackgroundColor(theme.background);
 
 renderer.setTerminalTitle("Scribe");
 
-let settings = await loadSettings();
 logStart();
 
 /** What a bug report needs to know about this setup: names of key variables and whether they are set, never keys. */
@@ -62,7 +67,8 @@ function logStart(): void {
     bun: Bun.version,
     platform: `${process.platform}-${process.arch}`,
     terminal: `${renderer.width}x${renderer.height}`,
-    baseUrl: provider.baseUrl,
+    // Not the whole URL: its query or userinfo can hold a credential.
+    host: hostOf(provider.baseUrl),
     model: provider.model,
     apiKeyEnv: settings.apiKeyEnv ?? null,
     apiKeySet: isSet(settings.apiKeyEnv),

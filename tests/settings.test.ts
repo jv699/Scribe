@@ -1028,6 +1028,57 @@ describe("settings screen", () => {
       }
     });
 
+    test("undoing an edit brings the verdict back without another request", async () => {
+      const { server, chats, baseUrl } = serveProvider(["alpha-one"], ok);
+      try {
+        await open({ campaignsDir: "/tmp/x", oneshotsDir: "/tmp/o", sourcesDir: "/tmp/s", baseUrl });
+        await keys.pressKeys(["TAB", "TAB"], 20);
+        await keys.typeText("alpha", 5);
+        await wait();
+        keys.pressKey("TAB"); // picks, and checks
+        await wait();
+        await renderOnce();
+        expect(captureCharFrame()).toContain("✓ connected");
+
+        const model = settingsInputs()[2]!;
+        model.value = "alpha-onex";
+        await wait();
+        await renderOnce();
+        expect(captureCharFrame()).not.toContain("✓ connected");
+        model.value = "alpha-one";
+        await wait();
+        await renderOnce();
+        expect(captureCharFrame()).toContain("✓ connected");
+        expect(chats).toEqual(["alpha-one"]);
+      } finally {
+        server.stop();
+      }
+    });
+
+    test("an edit undone while a check is in flight still gets its verdict", async () => {
+      const { server, baseUrl } = serveProvider(["alpha-one"], async () => {
+        await Bun.sleep(200);
+        return ok();
+      });
+      try {
+        await open({ campaignsDir: "/tmp/x", oneshotsDir: "/tmp/o", sourcesDir: "/tmp/s", baseUrl });
+        await keys.pressKeys(["TAB", "TAB"], 20);
+        await keys.typeText("alpha", 5);
+        await wait();
+        keys.pressKey("TAB");
+        await wait(20);
+        const model = settingsInputs()[2]!;
+        model.value = "alpha-onex";
+        await wait(20);
+        model.value = "alpha-one";
+        await wait(350);
+        await renderOnce();
+        expect(captureCharFrame()).toContain("✓ connected");
+      } finally {
+        server.stop();
+      }
+    });
+
     test("a test refused before sending never leaves the mark stuck on checking", async () => {
       const { server, baseUrl } = serveProvider(["slow-model"], async () => {
         await Bun.sleep(150);

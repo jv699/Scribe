@@ -296,3 +296,40 @@ describe("what gets logged", () => {
     }
   });
 });
+
+test("credentials in a base URL are masked, and so is what errors quote of it", () => {
+  capture("verbose");
+  createOpenAIProvider({
+    baseUrl: "https://user:hunter2hunter2@proxy.example/v1?key=query-secret-1234",
+    model: "m",
+    apiKey: "",
+  });
+  log("x", { error: "Couldn't reach https://user:hunter2hunter2@proxy.example/v1?key=query-secret-1234." });
+  expect(lines.join("")).not.toContain("hunter2");
+  expect(lines.join("")).not.toContain("query-secret");
+  expect(lines.join("")).toContain("proxy.example");
+});
+
+test("an error in the middle of a reply is logged, its text only in verbose", async () => {
+  const server = Bun.serve({
+    port: 0,
+    fetch: () =>
+      new Response('data: {"error":{"code":429,"message":"quoted prompt"}}\n\n', {
+        headers: { "content-type": "text/event-stream" },
+      }),
+  });
+  try {
+    for (const level of ["debug", "verbose"] as const) {
+      lines = [];
+      capture(level);
+      const provider = createOpenAIProvider({ baseUrl: `http://localhost:${server.port}/v1`, model: "m", apiKey: "" });
+      await expect((async () => {
+        for await (const _ of provider.streamChat([{ role: "user", content: "hi" }]));
+      })()).rejects.toThrow("quoted prompt");
+      expect(event("chat.failed")).toMatchObject({ status: 429, midReply: true });
+      expect(lines.join("").includes("quoted prompt")).toBe(level === "verbose");
+    }
+  } finally {
+    server.stop();
+  }
+});

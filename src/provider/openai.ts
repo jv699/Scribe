@@ -8,6 +8,7 @@ import type {
   ToolCallDelta,
   UsageInfo,
 } from "./types.ts";
+import { errorMessage } from "../format.ts";
 import { log, logContent, logError, registerSecret, since } from "../log.ts";
 
 export interface OpenAIProviderOptions {
@@ -36,7 +37,7 @@ export const DEFAULT_MODEL = "gpt-4o-mini";
 interface StreamChoice {
   delta?: {
     content?: string;
-    tool_calls?: (RawToolCall & { index?: number })[];
+    tool_calls?: (RawToolCall & { index?: number | null })[];
   };
 }
 
@@ -69,41 +70,85 @@ function toUsageInfo(raw: RawUsage): UsageInfo {
   };
 }
 
+/**
+ * Which call each streamed piece belongs to. `index` says so when a provider
+ * sends it; without one, a new id (or, lacking ids too, a new name) starts a
+ * new call, and anything else continues the last.
+ */
+function makeCallIndexer(): (raw: RawToolCall & { index?: number | null }) => number {
+  const byId = new Map<string, number>();
+  let last = -1;
+  let highest = -1;
+  return (raw) => {
+    const known = raw.id ? byId.get(raw.id) : undefined;
+    const startsCall = raw.id ? known === undefined : !!raw.function?.name;
+    last = raw.index ?? known ?? (startsCall || last < 0 ? highest + 1 : last);
+    highest = Math.max(highest, last);
+    if (raw.id) byId.set(raw.id, last);
+    return last;
+  };
+}
+
+/** The `message` in an OpenAI-style `error` value, which some providers send as a bare string. */
+function errorText(error: unknown): string | null {
+  const text = typeof error === "string" ? error : (error as { message?: unknown } | null | undefined)?.message;
+  return typeof text === "string" && text !== "" ? text : null;
+}
+
+/** Throw the error a provider put in the body of a successful response, if it did. */
+function throwReportedError(error: unknown): void {
+  if (!error) return;
+  const message = `The provider reported an error: ${errorText(error) ?? "no reason given"}`;
+  // OpenRouter puts the status the request would have failed with in `code`.
+  const code = Number((error as { code?: unknown }).code);
+  if (Number.isInteger(code) && code >= 400 && code <= 599) throw new ProviderHttpError(message, code);
+  throw new Error(message);
+}
+
+/** One SSE event's chat events. Returns true at the end-of-stream marker. */
+function* parseSSE(event: string, indexOf: ReturnType<typeof makeCallIndexer>): Generator<ChatEvent, boolean> {
+  for (const line of event.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith("data:")) continue;
+    const payload = trimmed.slice(5).trim();
+    if (payload === "[DONE]") return true;
+    let json: { choices?: StreamChoice[]; usage?: RawUsage; error?: unknown } | null;
+    try {
+      json = JSON.parse(payload) as typeof json;
+    } catch {
+      continue; // Malformed keep-alives and partial lines.
+    }
+    const delta = json?.choices?.[0]?.delta;
+    if (delta?.content) yield { type: "text", delta: delta.content };
+    for (const tc of delta?.tool_calls ?? []) {
+      yield { type: "tool_call", toolCall: toToolCallDelta(indexOf(tc), tc) };
+    }
+    // Providers may report usage on a final chunk without choices.
+    if (json?.usage) yield { type: "usage", usage: toUsageInfo(json.usage) };
+    throwReportedError(json?.error);
+  }
+  return false;
+}
+
 async function* streamSSE(response: Response): AsyncGenerator<ChatEvent> {
   if (!response.body) return;
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
+  const indexOf = makeCallIndexer();
   let buffer = "";
 
   try {
     while (true) {
       const { done, value } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
+      buffer += done ? decoder.decode() : decoder.decode(value, { stream: true });
 
       const events = buffer.split(/\r?\n\r?\n/);
-      buffer = events.pop() ?? "";
-
+      // The last piece may be half an event, unless nothing more is coming.
+      buffer = done ? "" : (events.pop() ?? "");
       for (const event of events) {
-        for (const line of event.split(/\r?\n/)) {
-          const trimmed = line.trim();
-          if (!trimmed.startsWith("data:")) continue;
-          const payload = trimmed.slice(5).trim();
-          if (payload === "[DONE]") return;
-          try {
-            const json = JSON.parse(payload) as { choices?: StreamChoice[]; usage?: RawUsage };
-            const delta = json.choices?.[0]?.delta;
-            if (delta?.content) yield { type: "text", delta: delta.content };
-            for (const tc of delta?.tool_calls ?? []) {
-              yield { type: "tool_call", toolCall: toToolCallDelta(tc.index ?? 0, tc) };
-            }
-            // Providers may report usage on a final chunk without choices.
-            if (json.usage) yield { type: "usage", usage: toUsageInfo(json.usage) };
-          } catch {
-            // Ignore malformed keep-alives and partial lines.
-          }
-        }
+        if (yield* parseSSE(event, indexOf)) return;
       }
+      if (done) return;
     }
   } finally {
     // A consumer that stops early must not leave the response streaming.
@@ -121,10 +166,8 @@ async function errorDetail(response: Response): Promise<string> {
     const parsed = JSON.parse(text) as unknown;
     // Some compatibility layers wrap the error object in an array.
     const body = (Array.isArray(parsed) ? parsed[0] : parsed) as { error?: unknown; message?: unknown } | null;
-    const error = body?.error;
-    if (typeof error === "string" && error !== "") return error;
-    const message = (error as { message?: unknown } | null | undefined)?.message ?? body?.message;
-    if (typeof message === "string" && message !== "") return message;
+    const message = errorText(body?.error) ?? errorText(body?.message);
+    if (message !== null) return message;
   } catch {
     // Not JSON: fall through to the raw body.
   }
@@ -143,7 +186,7 @@ function authHint(options: OpenAIProviderOptions): string {
 }
 
 /** A base URL's host, for the log: enough to tell providers apart without the path. */
-function hostOf(baseUrl: string): string {
+export function hostOf(baseUrl: string): string {
   try {
     return new URL(baseUrl).host;
   } catch {
@@ -154,6 +197,8 @@ function hostOf(baseUrl: string): string {
 export function createOpenAIProvider(options: OpenAIProviderOptions): ChatProvider {
   const baseUrl = options.baseUrl.replace(/\/+$/, "");
   if (options.apiKey) registerSecret(options.apiKey);
+  // A base URL can carry credentials of its own, and errors quote it.
+  for (const part of [/\/\/([^/]+)@/, /\?(.+)$/]) registerSecret(part.exec(baseUrl)?.[1] ?? "");
 
   return {
     async *streamChat(messages: ChatMessage[], chatOptions?: ChatOptions): AsyncGenerator<ChatEvent> {
@@ -205,20 +250,37 @@ export function createOpenAIProvider(options: OpenAIProviderOptions): ChatProvid
 
       const streaming = response.headers.get("content-type")?.includes("text/event-stream") ?? false;
       log("chat.response", { ...where, status: response.status, streaming, ms: since(started) });
-      if (streaming) {
-        yield* streamSSE(response);
-      } else {
-        // Support older endpoints and proxies without SSE.
-        const json = (await response.json()) as {
-          choices?: { message?: { content?: string; tool_calls?: RawToolCall[] } }[];
-          usage?: RawUsage;
-        };
-        const message = json.choices?.[0]?.message;
-        if (message?.content) yield { type: "text", delta: message.content };
-        for (const [index, tc] of (message?.tool_calls ?? []).entries()) {
-          yield { type: "tool_call", toolCall: toToolCallDelta(index, tc) };
+      try {
+        if (streaming) {
+          yield* streamSSE(response);
+        } else {
+          // Support older endpoints and proxies without SSE.
+          const json = (await response.json()) as {
+            choices?: { message?: { content?: string; tool_calls?: RawToolCall[] } }[];
+            usage?: RawUsage;
+            error?: unknown;
+          };
+          const message = json.choices?.[0]?.message;
+          if (message?.content) yield { type: "text", delta: message.content };
+          for (const [index, tc] of (message?.tool_calls ?? []).entries()) {
+            yield { type: "tool_call", toolCall: toToolCallDelta(index, tc) };
+          }
+          if (json.usage) yield { type: "usage", usage: toUsageInfo(json.usage) };
+          throwReportedError(json.error);
         }
-        if (json.usage) yield { type: "usage", usage: toUsageInfo(json.usage) };
+      } catch (err) {
+        // A failure after the 200: the provider's own error, or a dropped connection.
+        if (!chatOptions?.signal?.aborted) {
+          const status = err instanceof ProviderHttpError ? err.status : response.status;
+          log("chat.failed", {
+            ...where,
+            status,
+            midReply: true,
+            ms: since(started),
+            ...(logContent() ? { detail: errorMessage(err) } : {}),
+          });
+        }
+        throw err;
       }
     },
   };

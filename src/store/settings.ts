@@ -1,6 +1,7 @@
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { errorMessage } from "../format.ts";
 
 export interface Settings {
   /** One folder per campaign. */
@@ -92,8 +93,11 @@ export async function loadSettings(configPath: string = defaultConfigPath()): Pr
   let raw: string | null = null;
   try {
     raw = await readFile(configPath, "utf8");
-  } catch {
-    // Missing file — fall through to defaults.
+  } catch (error) {
+    // Only a missing file is a first run: defaults written over a config that
+    // exists but can't be read would lose the user's settings.
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code !== "ENOENT") throw new Error(`couldn't read ${abbreviateHome(configPath)} (${code ?? errorMessage(error)})`);
   }
 
   let settings: Settings = { ...DEFAULT_SETTINGS };

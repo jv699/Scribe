@@ -110,7 +110,7 @@ export async function makeSettingsScreen(
     value: options.settings.baseUrl ?? "",
     onChange: () => {
       modelCombobox.invalidate();
-      markCheckStale();
+      onFieldsEdited();
     },
   });
   const baseUrlInput = baseUrlCombobox.input;
@@ -137,7 +137,7 @@ export async function makeSettingsScreen(
       if (message === "") retractStatus("listing");
       else setStatus(message, "error", "listing");
     },
-    onChange: () => markCheckStale(),
+    onChange: () => onFieldsEdited(),
     // Picking a model is the moment to find out whether it answers.
     onPick: () => void checkConnection("auto"),
   });
@@ -263,24 +263,33 @@ export async function makeSettingsScreen(
   // A connection check sends the request a chat would make, with what is in
   // the fields now, saved or not. Each one is a real (if tiny) model request,
   // so "auto" checks run only when a model is picked or an edited model field
-  // is left, never per keystroke. Any edit to the provider fields makes the
-  // last verdict stale, and a newer check supersedes an older one in flight.
+  // is left, never per keystroke. The verdict shows only while the fields
+  // hold what was checked: an edit hides it, undoing the edit brings it back,
+  // and a newer check supersedes an older one in flight.
   let checkGeneration = 0;
   // What the last check was about, so leaving the field after a pick doesn't repeat it.
   let lastChecked = "";
+  /** How the last check is going, or went. */
+  let outcome: { state: CheckState; message?: string } = { state: "unchecked" };
+  let outcomeShown = false;
   let modelOnFocus = modelInput.value;
   const checkSubject = (): string => [baseUrlInput.value, keyInput.value, modelInput.value].join("\n");
 
-  function setVerdict(state: CheckState): void {
-    if (!disposed) showVerdict(checkMark, state);
+  function showOutcome(): void {
+    if (disposed) return;
+    outcomeShown = checkSubject() === lastChecked;
+    showVerdict(checkMark, outcomeShown ? outcome.state : "unchecked");
+    if (outcomeShown && outcome.message !== undefined) setStatus(outcome.message, "error", "check");
+    else retractStatus("check");
+  }
+  function setOutcome(state: CheckState, message?: string): void {
+    outcome = message === undefined ? { state } : { state, message };
+    showOutcome();
   }
 
-  function markCheckStale(): void {
-    // The edit buffer reports its starting text as a change; that edits nothing.
-    if (checkSubject() === lastChecked) return;
-    checkGeneration++;
-    setVerdict("unchecked");
-    retractStatus("check");
+  /** The provider fields changed. The edit buffer reports its starting text as a change; that changes nothing. */
+  function onFieldsEdited(): void {
+    if ((checkSubject() === lastChecked) !== outcomeShown) showOutcome();
   }
 
   async function checkConnection(mode: "auto" | "manual"): Promise<void> {
@@ -288,11 +297,8 @@ export async function makeSettingsScreen(
     lastChecked = checkSubject();
     const mine = ++checkGeneration;
     // Whatever the last verdict was, it no longer stands; a refusal below leaves no verdict at all.
-    setVerdict("unchecked");
-    const fail = (message: string): void => {
-      setVerdict("failed");
-      setStatus(message, "error", "check");
-    };
+    setOutcome("unchecked");
+    const fail = (message: string): void => setOutcome("failed", message);
 
     let baseUrl: string | null;
     let apiKeyEnv: string | null;
@@ -319,11 +325,10 @@ export async function makeSettingsScreen(
       return;
     }
 
-    setVerdict("checking");
-    retractStatus("check");
+    setOutcome("checking");
     const failure = await checkProvider({ baseUrl, apiKeyEnv, model: modelInput.value });
     if (mine !== checkGeneration) return;
-    if (failure === null) setVerdict("ready");
+    if (failure === null) setOutcome("ready");
     else fail(failure);
   }
 
@@ -453,7 +458,7 @@ export async function makeSettingsScreen(
   }
   keyInput.onContentChange = () => {
     modelCombobox.invalidate();
-    markCheckStale();
+    onFieldsEdited();
   };
   // Leaving a model field that was typed into (rather than picked) checks it too.
   const onModelFocus = (): void => {
