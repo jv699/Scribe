@@ -6,6 +6,18 @@ layout and config format may still change between minor versions.
 
 ## Unreleased
 
+### Fixes
+
+- An error a provider sends partway through a reply is now shown, instead of
+  the reply just stopping. ScribeBench marks that run failed or rate limited.
+- Tool calls work with providers that leave out their index or id, or send
+  `null` for no arguments, and a reply's last piece is no longer lost when the
+  provider ends the stream abruptly.
+- A config file that exists but can't be read stops Scribe with a message
+  instead of being replaced with defaults.
+- Undoing an edit in Settings brings the connection check's result back.
+- The debug log no longer holds credentials that are part of a base URL.
+
 ### Debug logs
 
 - `scribe --debug` (or `SCRIBE_DEBUG=1`) writes a log of model requests,

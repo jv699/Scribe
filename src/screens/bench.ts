@@ -20,9 +20,10 @@ import {
 } from "../bench/run.ts";
 import { showConfirmDialog } from "../components/confirm-dialog.ts";
 import { enableSelectMouse, styleSelectFocus } from "../components/ui.ts";
-import { formatDollars, formatDuration, truncate } from "../format.ts";
+import { errorMessage, formatDollars, formatDuration, plural, truncate } from "../format.ts";
 import { checkProvider as checkProviderDefault, type ProviderFields } from "../provider/check.ts";
-import { apiKeyFrom, DEFAULT_BASE_URL, listModelInfos } from "../provider/openai.ts";
+import { listModelInfos, resolveProvider } from "../provider/openai.ts";
+import { tokenPrices } from "../provider/pricing.ts";
 import type { ModelInfo } from "../provider/types.ts";
 import { abbreviateHome, type Settings } from "../store/settings.ts";
 import { theme } from "../theme.ts";
@@ -55,7 +56,7 @@ export interface BenchScreenOptions {
 type Selection = { kind: "deck" } | { kind: "model"; id: number };
 
 function defaultLoadModels(baseUrl: string, apiKeyEnv: string): Promise<ModelInfo[]> {
-  return listModelInfos({ baseUrl: baseUrl.trim() || DEFAULT_BASE_URL, apiKey: apiKeyFrom(apiKeyEnv) });
+  return listModelInfos(resolveProvider({ baseUrl, apiKeyEnv }));
 }
 
 const CHECK_MARKS: Record<BenchModel["check"], string> = {
@@ -75,10 +76,10 @@ function runMark(run: BenchRun): string {
 
 /** "$0.15 in / $0.60 out per 1M", or "pricing unknown". */
 function priceLine(model: BenchModel): string {
-  const pricing = model.info?.pricing;
-  if (pricing?.promptPerToken === undefined || pricing.completionPerToken === undefined) return "pricing unknown";
+  const prices = tokenPrices(model.info);
+  if (!prices) return "pricing unknown";
   const perMillion = (perToken: number): string => formatDollars(perToken * 1_000_000);
-  return `${perMillion(pricing.promptPerToken)} in / ${perMillion(pricing.completionPerToken)} out per 1M`;
+  return `${perMillion(prices.promptPerToken)} in / ${perMillion(prices.completionPerToken)} out per 1M`;
 }
 
 export function benchConfirmBody(ready: readonly BenchModel[], inputChars: number, benchDir: string): string {
@@ -347,12 +348,12 @@ export async function makeBenchScreen(renderer: CliRenderer, options: BenchScree
       systemPrompt = await prepareBenchPrompt(settings);
     } catch (error) {
       modalOpen = false;
-      return deck?.refuse(`Couldn't prepare the run: ${error instanceof Error ? error.message : String(error)}`);
+      return deck?.refuse(`Couldn't prepare the run: ${errorMessage(error)}`);
     }
     if (disposed) return;
     showConfirmDialog(renderer, {
       width: 68,
-      title: `Run ${ready.length} model${ready.length === 1 ? "" : "s"} on this prompt?`,
+      title: `Run ${plural(ready.length, "model")} on this prompt?`,
       body: benchConfirmBody(ready, systemPrompt.length + prompt.length, settings.benchDir),
       confirmLabel: "Run",
       onConfirm: () => launch(prompt, systemPrompt, ready),
@@ -383,7 +384,7 @@ export async function makeBenchScreen(renderer: CliRenderer, options: BenchScree
     const count = running().length;
     modalOpen = true;
     showConfirmDialog(renderer, {
-      title: `Stop ${count} running model${count === 1 ? "" : "s"} and ${action}?`,
+      title: `Stop ${plural(count, "running model")} and ${action}?`,
       body,
       confirmLabel: `Stop and ${action}`,
       onConfirm: () => {

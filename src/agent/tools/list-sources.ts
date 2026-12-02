@@ -1,3 +1,4 @@
+import { plural } from "../../format.ts";
 import { indexSources, listSources } from "../../store/sources.ts";
 import { stringArg } from "./shared.ts";
 import type { ToolSpec } from "./types.ts";
@@ -42,7 +43,7 @@ export const listSourcesTool: ToolSpec = {
         for (const [groupSystem, group] of bySystem) {
           lines.push(`${groupSystem}:`);
           for (const doc of group) {
-            lines.push(`  [${doc.slug}] ${doc.title} — ${doc.pages} page${doc.pages === 1 ? "" : "s"}`);
+            lines.push(`  [${doc.slug}] ${doc.title} — ${plural(doc.pages, "page")}`);
           }
         }
         return lines.join("\n");

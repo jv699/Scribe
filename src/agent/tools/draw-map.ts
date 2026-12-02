@@ -16,23 +16,20 @@ import {
   parseMapSpec,
   renderMap,
 } from "../../map.ts";
-import { findOneshot, writeOneshotMap, type SavedOneshot } from "../../store/oneshots.ts";
+import { writeOneshotMap } from "../../store/oneshots.ts";
 import { abbreviateHome } from "../../store/settings.ts";
+import { activePlan, PLAN_UNSAVED, planMissing, planTitle, type ActivePlan } from "./shared.ts";
 import type { ActiveOneshot, ToolSpec } from "./types.ts";
 
-export type MapReadiness =
-  | { ok: true; plan: SavedOneshot }
-  | { ok: false; problem: "unsaved" }
-  | { ok: false; problem: "missing" | "no-schematic"; name: string };
+export type MapReadiness = ActivePlan | { ok: false; problem: "no-schematic"; name: string };
 
-/** Re-reads the active plan so the gate sees edits made outside the app. */
+/** The active plan, as long as it also carries the schematic a map is drawn from. */
 export async function mapReadiness(oneshotsDir: string, active: ActiveOneshot): Promise<MapReadiness> {
-  const current = active.current;
-  if (!current) return { ok: false, problem: "unsaved" };
-  const plan = await findOneshot(oneshotsDir, current.slug);
-  if (!plan) return { ok: false, problem: "missing", name: current.displayName };
-  if (!hasMapSchematic(plan.body)) return { ok: false, problem: "no-schematic", name: plan.displayName };
-  return { ok: true, plan };
+  const found = await activePlan(oneshotsDir, active);
+  if (found.ok && !hasMapSchematic(found.plan.body)) {
+    return { ok: false, problem: "no-schematic", name: found.plan.displayName };
+  }
+  return found;
 }
 
 function layoutProblems(errors: string[]): string {
@@ -102,15 +99,15 @@ export const drawMapTool: ToolSpec = {
         if (!readiness.ok) {
           switch (readiness.problem) {
             case "unsaved":
-              return "(no map drawn: save the plan with save_session, or open one with read_oneshot, first)";
+              return `(no map drawn: ${PLAN_UNSAVED})`;
             case "missing":
-              return `(no map drawn: "${readiness.name}" is no longer in the one-shots folder)`;
+              return `(no map drawn: ${planMissing(readiness.name)})`;
             case "no-schematic":
               return `(no map drawn: "${readiness.name}" has no "## Map" schematic yet; offer to add one first)`;
           }
         }
         const { plan } = readiness;
-        const spec = parseMapSpec(args, plan.data["title"] ?? plan.displayName);
+        const spec = parseMapSpec(args, planTitle(plan));
         if (!spec.ok) return layoutProblems(spec.errors);
         const page = renderMap(spec.value);
         if (!page.ok) return layoutProblems(page.errors);

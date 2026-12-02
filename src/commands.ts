@@ -5,9 +5,10 @@
  */
 import { mapReadiness } from "./agent/tools/draw-map.ts";
 import { describePdf, exportActivePdf } from "./agent/tools/export-pdf.ts";
+import { activePlan, planMissing } from "./agent/tools/shared.ts";
 import type { ActiveOneshot } from "./agent/tools/types.ts";
+import { errorMessage } from "./format.ts";
 import type { ChatCommand } from "./screens/chat.ts";
-import { findOneshot } from "./store/oneshots.ts";
 
 export const SAVE_REQUEST = "Save this plan.";
 export const MAP_REQUEST = "Draw the full-page map for this plan.";
@@ -38,8 +39,8 @@ export function oneshotCommands(oneshotsDir: string, active: ActiveOneshot): Cha
           return;
         }
         // Re-read so a plan deleted outside the app is saved afresh.
-        const saved = active.current && (await findOneshot(oneshotsDir, active.current.slug));
-        chat.send(saved ? saveUpdateRequest(saved.displayName) : SAVE_REQUEST);
+        const saved = await activePlan(oneshotsDir, active);
+        chat.send(saved.ok ? saveUpdateRequest(saved.plan.displayName) : SAVE_REQUEST);
       },
     },
     {
@@ -60,7 +61,7 @@ export function oneshotCommands(oneshotsDir: string, active: ActiveOneshot): Cha
             chat.notice("Save the plan first — /map draws from a saved plan's ## Map schematic.");
             return;
           case "missing":
-            chat.notice(`"${readiness.name}" is no longer in the one-shots folder.`, "danger");
+            chat.notice(`${planMissing(readiness.name)}.`, "danger");
             return;
           case "no-schematic":
             chat.notice(`"${readiness.name}" has no ## Map schematic yet — ask Scribe to add one, then try /map again.`);
@@ -83,10 +84,10 @@ export function oneshotCommands(oneshotsDir: string, active: ActiveOneshot): Cha
           } else if (result.problem === "unsaved") {
             chat.notice("Save the plan first — /pdf prints the saved plan.");
           } else {
-            chat.notice(`"${result.name}" is no longer in the one-shots folder.`, "danger");
+            chat.notice(`${planMissing(result.name)}.`, "danger");
           }
         } catch (error) {
-          chat.notice(`Couldn't save the PDF: ${(error as Error).message}`, "danger");
+          chat.notice(`Couldn't save the PDF: ${errorMessage(error)}`, "danger");
         }
       },
     },

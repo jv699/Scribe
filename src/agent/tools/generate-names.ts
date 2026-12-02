@@ -13,6 +13,7 @@
 import { cultureLabels, findCulture } from "../../names/cultures.ts";
 import type { NameGender, NameKind } from "../../names/generator.ts";
 import type { ChatMessage } from "../../provider/types.ts";
+import { toolCallIds } from "../loop.ts";
 import { boolArg, numberArg, stringArg } from "./shared.ts";
 import type { ToolSpec } from "./types.ts";
 
@@ -20,6 +21,9 @@ export const MAX_NAMES = 12;
 const DEFAULT_NAMES = 8;
 
 const labels = cultureLabels();
+/** The cultures on offer, for the tool's description and its "unknown culture" reply. */
+const FANTASY_STYLES = `Fantasy styles: ${labels.fantasy.join(", ")}`;
+const REAL_CULTURES = `Real and historical cultures: ${labels.real.join(", ")}`;
 
 function enumArg<T extends string>(args: Record<string, unknown>, key: string, values: readonly T[], fallback: T): T {
   const value = stringArg(args, key).trim().toLowerCase();
@@ -37,8 +41,7 @@ export const generateNamesTool: ToolSpec = {
       description:
         "Get a list of names for NPCs or places in a given culture or style, instead of inventing them yourself. " +
         "Ask for several at once and pick or adapt the ones that fit. Each call returns names not given out earlier in this chat. " +
-        `Fantasy styles: ${labels.fantasy.join(", ")}. ` +
-        `Real and historical cultures: ${labels.real.join(", ")}.`,
+        `${FANTASY_STYLES}. ${REAL_CULTURES}.`,
       parameters: {
         type: "object",
         properties: {
@@ -60,11 +63,7 @@ export const generateNamesTool: ToolSpec = {
         const asked = stringArg(args, "culture").trim();
         const culture = findCulture(asked);
         if (!culture) {
-          return (
-            `(unknown culture "${asked}"; pick the closest of these)\n` +
-            `Fantasy styles: ${labels.fantasy.join(", ")}\n` +
-            `Real and historical cultures: ${labels.real.join(", ")}`
-          );
+          return `(unknown culture "${asked}"; pick the closest of these)\n${FANTASY_STYLES}\n${REAL_CULTURES}`;
         }
 
         const countArg = numberArg(args, "count");
@@ -112,12 +111,7 @@ export const generateNamesTool: ToolSpec = {
  * result's "- " lines; notes in parentheses are not names.
  */
 export function namesInConversation(messages: readonly ChatMessage[]): string[] {
-  const callIds = new Set<string>();
-  for (const message of messages) {
-    for (const call of message.tool_calls ?? []) {
-      if (call.function.name === generateNamesTool.name) callIds.add(call.id);
-    }
-  }
+  const callIds = toolCallIds(messages, generateNamesTool.name);
   const names: string[] = [];
   for (const message of messages) {
     if (message.role !== "tool" || !message.tool_call_id || !callIds.has(message.tool_call_id)) continue;

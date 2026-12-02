@@ -1,4 +1,5 @@
 import type { ChatMessage, ChatProvider, ToolCall, ToolDefinition, UsageInfo } from "../provider/types.ts";
+import { errorMessage } from "../format.ts";
 import { log, logContent, since } from "../log.ts";
 
 export interface AgentTool {
@@ -116,8 +117,7 @@ export async function runAgent(
 function logTool(call: ToolCall, result: string, ms: number, known: boolean): void {
   let argNames: string[] = [];
   try {
-    const parsed = call.function.arguments.trim() === "" ? {} : (JSON.parse(call.function.arguments) as unknown);
-    if (parsed && typeof parsed === "object") argNames = Object.keys(parsed);
+    argNames = Object.keys(parseArguments(call));
   } catch {
     argNames = ["(unparseable)"];
   }
@@ -172,17 +172,47 @@ async function streamTurn(
   }
 
   const toolCalls: ToolCall[] = [...acc.values()]
-    .filter((c) => c.id !== "" && c.name !== "")
-    .map((c) => ({ id: c.id, type: "function", function: { name: c.name, arguments: c.args } }));
+    .filter((c) => c.name !== "")
+    // Some local servers send no id. A made-up one must be unique in the whole
+    // conversation, because results are matched to calls by id.
+    .map((c) => ({ id: c.id || `call_${crypto.randomUUID()}`, type: "function", function: { name: c.name, arguments: c.args } }));
 
   return usage ? { content, toolCalls, usage } : { content, toolCalls };
 }
 
+/** A call's arguments; models send nothing, or `null`, for a tool that needs none. Throws on anything but an object. */
+function parseArguments(call: ToolCall): Record<string, unknown> {
+  const text = call.function.arguments.trim();
+  const parsed: unknown = text === "" ? null : JSON.parse(text);
+  if (parsed === null) return {};
+  if (typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("the arguments must be a JSON object");
+  return parsed as Record<string, unknown>;
+}
+
+/** The ids of every call to `toolName` in a conversation, for finding that tool's results. */
+export function toolCallIds(messages: readonly ChatMessage[], toolName: string): Set<string> {
+  const ids = new Set<string>();
+  for (const message of messages) {
+    for (const call of message.tool_calls ?? []) {
+      if (call.function.name === toolName) ids.add(call.id);
+    }
+  }
+  return ids;
+}
+
+/**
+ * Drop the trailing assistant message of a turn that failed before producing
+ * anything: announced through `onMessage`, never filled in.
+ */
+export function dropUnfinishedAssistant(messages: ChatMessage[]): void {
+  const last = messages[messages.length - 1];
+  if (last?.role === "assistant" && last.content === "" && !last.tool_calls?.length) messages.pop();
+}
+
 async function runTool(tool: AgentTool, call: ToolCall): Promise<string> {
   try {
-    const args = call.function.arguments.trim() === "" ? {} : (JSON.parse(call.function.arguments) as Record<string, unknown>);
-    return String(await tool.execute(args));
+    return String(await tool.execute(parseArguments(call)));
   } catch (err) {
-    return `Tool error: ${err instanceof Error ? err.message : String(err)}`;
+    return `Tool error: ${errorMessage(err)}`;
   }
 }

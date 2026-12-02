@@ -1,5 +1,6 @@
 // Mentions insert plain-language references that the agent's tools can resolve.
 import type { CompletionItem, CompletionSource } from "./components/autocomplete.ts";
+import { plural } from "./format.ts";
 import { loadCampaign, type Campaign } from "./store/campaigns.ts";
 import { listOneshots } from "./store/oneshots.ts";
 import { listSessions } from "./store/sessions.ts";
@@ -15,7 +16,7 @@ export async function sourceItems(sourcesDir: string): Promise<CompletionItem[]>
   const docs = await listSources(sourcesDir);
   return docs.map((doc) => ({
     label: `@${doc.slug}`,
-    description: `${doc.system} · ${doc.pages} page${doc.pages === 1 ? "" : "s"}`,
+    description: `${doc.system} · ${plural(doc.pages, "page")}`,
     insert: `the "${doc.title}" source document`,
   }));
 }

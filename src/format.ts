@@ -23,3 +23,13 @@ export function truncate(text: string, max: number): string {
   if (text.length <= max) return text;
   return max <= 1 ? "…".slice(0, max) : `${text.slice(0, max - 1).trimEnd()}…`;
 }
+
+/** What went wrong, in words: an Error's message, or anything else thrown as a string. */
+export function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+/** "1 page", "3 pages": `count` with `noun`, pluralized by adding "s". */
+export function plural(count: number, noun: string): string {
+  return `${count} ${noun}${count === 1 ? "" : "s"}`;
+}

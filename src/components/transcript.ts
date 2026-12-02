@@ -10,6 +10,7 @@ import { formatDuration } from "../format.ts";
 import { makeAccentPanel } from "./ui.ts";
 import { makeShimmerText, type ShimmerText } from "./shimmer-text.ts";
 import { ASK_USER_TOOL_NAME, parseAskResult } from "../agent/ask.ts";
+import { toolCallIds } from "../agent/loop.ts";
 import type { ChatMessage } from "../provider/types.ts";
 
 export interface TranscriptOptions {
@@ -55,16 +56,9 @@ export function makeTranscript(renderer: CliRenderer, options: TranscriptOptions
 
   function askCallIds(messages: readonly ChatMessage[]): Set<string> {
     if (cachedAt === messages.length) return cachedAskIds;
-    const ids = new Set<string>();
-    for (const msg of messages) {
-      if (msg.role !== "assistant" || !msg.tool_calls) continue;
-      for (const call of msg.tool_calls) {
-        if (call.function.name === ASK_USER_TOOL_NAME) ids.add(call.id);
-      }
-    }
-    cachedAskIds = ids;
+    cachedAskIds = toolCallIds(messages, ASK_USER_TOOL_NAME);
     cachedAt = messages.length;
-    return ids;
+    return cachedAskIds;
   }
 
   /**

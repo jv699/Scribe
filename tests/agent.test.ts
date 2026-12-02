@@ -199,6 +199,40 @@ describe("agent loop", () => {
     expect(result.answer).toBe("done");
   });
 
+  test("a call without an id still runs, under an id of its own", async () => {
+    let turn = 0;
+    const provider: ChatProvider = {
+      async *streamChat() {
+        if (turn++ < 2) yield { type: "tool_call", toolCall: { index: 0, name: "echo", arguments: '{"word":"hi"}' } };
+        else yield text("done");
+      },
+    };
+    const result = await runAgent({ provider, tools: [echoTool] }, [{ role: "user", content: "go" }]);
+    const results = result.messages.filter((m) => m.role === "tool");
+    expect(results.map((m) => m.content)).toEqual(["echoed: hi", "echoed: hi"]);
+    const ids = result.messages.flatMap((m) => m.tool_calls ?? []).map((call) => call.id);
+    expect(results.map((m) => m.tool_call_id)).toEqual(ids);
+    expect(new Set(ids).size).toBe(2);
+  });
+
+  test("null arguments mean none, and other non-objects are refused", async () => {
+    async function run(args: string): Promise<string | undefined> {
+      let called = false;
+      const provider: ChatProvider = {
+        async *streamChat() {
+          if (called) yield text("done");
+          else yield toolCallDelta(0, "c", "echo", args);
+          called = true;
+        },
+      };
+      const result = await runAgent({ provider, tools: [echoTool] }, [{ role: "user", content: "go" }]);
+      return result.messages.find((m) => m.role === "tool")?.content;
+    }
+    expect(await run("null")).toBe("echoed: undefined");
+    expect(await run("[1]")).toContain("must be a JSON object");
+    expect(await run("3")).toContain("must be a JSON object");
+  });
+
   test("returns a plain text answer with no tool calls", async () => {
     const provider: ChatProvider = {
       async *streamChat() {

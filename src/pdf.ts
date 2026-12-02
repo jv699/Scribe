@@ -39,8 +39,11 @@ const HELVETICA_WIDTHS = [278,278,355,556,556,889,667,191,333,333,389,584,278,33
 // prettier-ignore
 const HELVETICA_BOLD_WIDTHS = [278,333,474,556,556,889,722,238,333,333,389,584,278,333,278,278,556,556,556,556,556,556,556,556,556,556,333,333,584,584,584,611,975,722,722,722,722,667,611,778,722,278,556,722,611,833,722,778,667,778,722,667,611,722,667,944,667,667,611,333,278,333,584,556,333,556,611,556,611,556,333,611,611,278,278,556,278,889,611,611,611,611,389,556,333,611,556,778,556,556,500,389,280,389,584,0,556,0,278,556,500,1000,556,556,333,1000,667,333,1000,0,611,0,0,278,278,500,500,350,556,1000,333,1000,556,333,944,0,500,556,278,333,556,556,556,556,280,556,333,737,370,556,584,333,737,333,400,584,333,333,333,611,556,278,333,333,365,556,834,834,834,611,722,722,722,722,722,722,1000,722,667,667,667,667,278,278,278,278,722,722,778,778,778,778,778,584,778,722,722,722,722,667,667,611,556,556,556,556,556,556,889,556,556,556,556,556,278,278,278,278,611,611,611,611,611,611,611,584,611,611,611,611,611,556,611,556];
 
+/** Every Courier glyph's advance, in ems. */
+const MONO_ADVANCE = 0.6;
+
 function glyphWidth(font: FontId, code: number): number {
-  if (font === "mono" || font === "monoBold") return 600;
+  if (font === "mono" || font === "monoBold") return MONO_ADVANCE * 1000;
   const table = font === "bold" || font === "boldItalic" ? HELVETICA_BOLD_WIDTHS : HELVETICA_WIDTHS;
   return table[code - 32] ?? 556;
 }
@@ -306,12 +309,17 @@ export function parseMarkdown(markdown: string): Block[] {
     return blocks;
   };
 
+  /** Text kept exactly as written: a code block, or raw HTML shown as one. */
+  const verbatim = (children: string) => add({ kind: "code", text: unmarkBreaks(children).replace(/\n$/, "") });
+  const cell = (children: string, align: TableRow["cells"][number]["align"] = "left") =>
+    `\x12${cells.push({ spans: toSpans(children), align }) - 1}\x13`;
+
   const root = Bun.markdown.render(source, {
     heading: (children, meta) => add({ kind: "heading", level: meta.level, spans: toSpans(children) }),
     paragraph: (children) => add({ kind: "paragraph", spans: toSpans(children) }),
     blockquote: (children) => add({ kind: "quote", blocks: blocksOf(children) }),
-    code: (children) => add({ kind: "code", text: unmarkBreaks(children).replace(/\n$/, "") }),
-    html: (children) => add({ kind: "code", text: unmarkBreaks(children).replace(/\n$/, "") }),
+    code: verbatim,
+    html: verbatim,
     hr: () => add({ kind: "rule" }),
     listItem: (children, meta) => {
       const index = items.push({ checked: meta.checked, blocks: blocksOf(children) }) - 1;
@@ -324,9 +332,9 @@ export function parseMarkdown(markdown: string): Block[] {
     th: (children, meta) => {
       // Cells render before their row, so the row learns it is a header here.
       inHead = true;
-      return `\x12${cells.push({ spans: toSpans(children), align: meta?.align ?? "left" }) - 1}\x13`;
+      return cell(children, meta?.align);
     },
-    td: (children, meta) => `\x12${cells.push({ spans: toSpans(children), align: meta?.align ?? "left" }) - 1}\x13`,
+    td: (children, meta) => cell(children, meta?.align),
     tr: (children) => {
       const rowCells = [...children.matchAll(/\x12(\d+)\x13/g)].map((match) => cells[Number(match[1])]!);
       const header = inHead;
@@ -361,6 +369,9 @@ const BODY_LEADING = 14;
 const CODE_SIZE = 9;
 const MIN_CODE_SIZE = 6;
 const TABLE_SIZE = 9.5;
+/** How far a list's content sits right of its marker's left edge, and a quote's right of its bar. */
+const listIndent = (ordered: boolean): number => (ordered ? 22 : 16);
+const QUOTE_INDENT = 14;
 const INK = 0.1;
 const MUTED = 0.45;
 const RULE = 0.7;
@@ -600,7 +611,7 @@ class Layout {
   }
 
   list(list: Extract<Block, { kind: "list" }>, x: number, width: number, tight: boolean): void {
-    const indent = list.ordered ? 22 : 16;
+    const indent = listIndent(list.ordered);
     list.items.forEach((item, index) => {
       if (index > 0) this.space(tight ? 2 : 3);
       // The marker goes wherever the item's first block will start.
@@ -642,10 +653,10 @@ class Layout {
       case "table":
         return measureTable(block.rows, width)?.keep ?? 0;
       case "quote":
-        return block.blocks[0] ? this.keepHeight(block.blocks[0], width - 14) : BODY_LEADING;
+        return block.blocks[0] ? this.keepHeight(block.blocks[0], width - QUOTE_INDENT) : BODY_LEADING;
       case "list": {
         const first = block.items[0]?.blocks[0];
-        return first ? this.keepHeight(first, width - (block.ordered ? 22 : 16)) : BODY_LEADING;
+        return first ? this.keepHeight(first, width - listIndent(block.ordered)) : BODY_LEADING;
       }
       default:
         return BODY_LEADING;
@@ -656,7 +667,7 @@ class Layout {
     // Render first, then draw the bar down every page the quote touched.
     const firstPage = this.pages.length - 1;
     const top = this.y;
-    this.blocksStyled(blocks, x + 14, width - 14);
+    this.blocksStyled(blocks, x + QUOTE_INDENT, width - QUOTE_INDENT);
     for (let index = firstPage; index < this.pages.length; index++) {
       const page = this.pages[index]!;
       const from = index === firstPage ? top : page.height - MARGIN;
@@ -752,9 +763,9 @@ function codeMetrics(text: string, width: number) {
   const lines = text.split("\n").map((line) => toWinAnsi(line));
   const longest = Math.max(1, ...lines.map((line) => line.length));
   // Shrink to keep diagrams intact; past the minimum, wrap.
-  const size = Math.max(MIN_CODE_SIZE, Math.min(CODE_SIZE, inner / (longest * 0.6)));
+  const size = Math.max(MIN_CODE_SIZE, Math.min(CODE_SIZE, inner / (longest * MONO_ADVANCE)));
   const leading = size * 1.25;
-  const perLine = Math.max(1, Math.floor(inner / (size * 0.6)));
+  const perLine = Math.max(1, Math.floor(inner / (size * MONO_ADVANCE)));
   const wrapped = lines.flatMap((line) => {
     if (line.length <= perLine) return [line];
     const parts: string[] = [];
@@ -860,11 +871,11 @@ function mapPage(map: string): Page {
   const leadingRatio = 1.15;
   const size = Math.min(
     14,
-    (page.width - 2 * margin) / (columns * 0.6),
+    (page.width - 2 * margin) / (columns * MONO_ADVANCE),
     (page.height - 2 * margin) / (Math.max(1, lines.length) * leadingRatio),
   );
   const leading = size * leadingRatio;
-  const left = (page.width - columns * size * 0.6) / 2;
+  const left = (page.width - columns * size * MONO_ADVANCE) / 2;
   let y = (page.height + lines.length * leading) / 2 - size;
   for (const line of lines) {
     drawText(page, left, y, "mono", size, line);

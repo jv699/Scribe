@@ -1,5 +1,6 @@
 import {
   BoxRenderable,
+  InputRenderable,
   RenderableEvents,
   TextRenderable,
   type CliRenderer,
@@ -17,6 +18,80 @@ import { theme } from "../theme.ts";
  * default "start of line" (Home still does that).
  */
 export const TEXT_FIELD_KEYS: KeyBinding[] = [{ name: "a", ctrl: true, action: "select-all" }];
+
+export interface TextFieldOptions {
+  value?: string;
+  placeholder?: string;
+  maxLength?: number;
+  /** Rows left below the field; none by default. */
+  marginBottom?: number;
+}
+
+/**
+ * The app's single-line text field: full width, on a raised surface that
+ * lightens when focused, with the shared key bindings and a placeholder in a
+ * theme colour. Every single-line field is built here so they can't drift.
+ */
+export function makeTextField(ctx: RenderContext, options: TextFieldOptions = {}): InputRenderable {
+  return new InputRenderable(ctx, {
+    ...(options.value !== undefined ? { value: options.value } : {}),
+    ...(options.placeholder !== undefined ? { placeholder: options.placeholder } : {}),
+    ...(options.maxLength !== undefined ? { maxLength: options.maxLength } : {}),
+    ...(options.marginBottom !== undefined ? { marginBottom: options.marginBottom } : {}),
+    width: "100%",
+    backgroundColor: theme.surfaceRaised,
+    focusedBackgroundColor: theme.surfaceActive,
+    keyBindings: TEXT_FIELD_KEYS,
+    placeholderColor: theme.textMuted,
+  });
+}
+
+/** Columns between neighbouring buttons. */
+export const BUTTON_GAP = 2;
+
+/** Buttons side by side with the standard gap. */
+export function makeButtonRow(ctx: RenderContext, buttons: readonly Renderable[]): BoxRenderable {
+  const row = new BoxRenderable(ctx, { flexDirection: "row", flexShrink: 0 });
+  buttons.forEach((button, index) => {
+    if (index > 0) row.add(new BoxRenderable(ctx, { width: BUTTON_GAP }));
+    row.add(button);
+  });
+  return row;
+}
+
+export interface FormRowsOptions {
+  labelWidth: number;
+  /** Rows left below each control's slot, for controls that carry no margin of their own. */
+  slotMarginBottom?: number;
+}
+
+/**
+ * Label-beside-control rows for a form, added to `parent` in order. Earlier
+ * rows stack above later ones, because a dropdown hangs below its field and
+ * must paint over the rows that follow. `trailing` sits after the control
+ * (a verdict beside the field it is about).
+ */
+export function makeFormRows(
+  ctx: RenderContext,
+  parent: BoxRenderable,
+  options: FormRowsOptions,
+): (label: string, control: Renderable, trailing?: Renderable) => void {
+  let rowCount = 0;
+  return (label, control, trailing) => {
+    const row = new BoxRenderable(ctx, { flexDirection: "row", width: "100%", zIndex: 100 - rowCount++ });
+    row.add(new TextRenderable(ctx, { content: label, fg: theme.textMuted, width: options.labelWidth, flexShrink: 0 }));
+    const slot = new BoxRenderable(ctx, {
+      flexGrow: 1,
+      flexShrink: 1,
+      flexBasis: 0,
+      ...(options.slotMarginBottom !== undefined ? { marginBottom: options.slotMarginBottom } : {}),
+    });
+    slot.add(control);
+    row.add(slot);
+    if (trailing) row.add(trailing);
+    parent.add(row);
+  };
+}
 
 export interface AccentPanelOptions {
   marginTop?: number;

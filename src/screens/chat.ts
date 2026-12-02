@@ -13,7 +13,7 @@ import { makePrompt } from "../components/prompt.ts";
 import { showConfirmDialog } from "../components/confirm-dialog.ts";
 import { makeAskWidget, type AskWidget } from "../components/ask-widget.ts";
 import { makeAutocomplete, type CompletionSource } from "../components/autocomplete.ts";
-import { runAgent, type AgentTool } from "../agent/loop.ts";
+import { dropUnfinishedAssistant, runAgent, type AgentTool } from "../agent/loop.ts";
 import { toolLabel, toolPastLabel } from "../agent/tools/index.ts";
 import {
   ASK_USER_TOOL_NAME,
@@ -21,8 +21,9 @@ import {
   type AskChannel,
   type AskQuestion,
 } from "../agent/ask.ts";
+import { tokenPrices, usageCost } from "../provider/pricing.ts";
 import type { ChatMessage, ChatProvider, ModelInfo, UsageInfo } from "../provider/types.ts";
-import { formatDollars, formatTokenCount } from "../format.ts";
+import { errorMessage, formatDollars, formatTokenCount } from "../format.ts";
 import type { Screen } from "./screen.ts";
 
 const DOUBLE_PRESS_MS = 750;
@@ -171,13 +172,10 @@ export async function makeChatScreen(renderer: CliRenderer, options: ChatScreenO
     fitHeader();
   }
 
-  // Estimated cost excludes provider discounts for cached context.
   function recordUsage(usage: UsageInfo): void {
     lastUsage = usage;
-    const pricing = modelInfo?.pricing;
-    if (pricing?.promptPerToken !== undefined && pricing.completionPerToken !== undefined) {
-      cumulativeCost += usage.promptTokens * pricing.promptPerToken + usage.completionTokens * pricing.completionPerToken;
-    }
+    const prices = tokenPrices(modelInfo);
+    if (prices) cumulativeCost += usageCost(prices, usage);
     updateModelHeader();
   }
 
@@ -300,12 +298,6 @@ export async function makeChatScreen(renderer: CliRenderer, options: ChatScreenO
     if (last?.role === "assistant" && !last.tool_calls) last.content += delta;
     else messages.push({ role: "assistant", content: delta });
     render();
-  }
-
-  /** Remove only the placeholder for a model turn that failed before producing anything. */
-  function dropUnfinishedAssistant(): void {
-    const last = messages[messages.length - 1];
-    if (last?.role === "assistant" && last.content === "" && !last.tool_calls?.length) messages.pop();
   }
 
   let askWidget: AskWidget | null = null;
@@ -462,7 +454,7 @@ export async function makeChatScreen(renderer: CliRenderer, options: ChatScreenO
     try {
       await command.run(commandContext);
     } catch (err) {
-      commandContext.notice(`/${command.name} failed: ${err instanceof Error ? err.message : String(err)}`, "danger");
+      commandContext.notice(`/${command.name} failed: ${errorMessage(err)}`, "danger");
     }
   }
 
@@ -535,7 +527,7 @@ export async function makeChatScreen(renderer: CliRenderer, options: ChatScreenO
       if (origin === "queue") restoreToPrompt(rest === null ? text : `${text}\n\n${rest}`);
       else if (rest !== null) restoreToPrompt(rest, origin === "prompt");
       transcript.addNotice(
-        `Couldn't prepare this turn: ${err instanceof Error ? err.message : String(err)}`,
+        `Couldn't prepare this turn: ${errorMessage(err)}`,
         "danger",
       );
       if (!options.isInputActive || options.isInputActive()) prompt.input.focus();
@@ -599,10 +591,10 @@ export async function makeChatScreen(renderer: CliRenderer, options: ChatScreenO
       }
     } catch (err) {
       failed = true;
-      dropUnfinishedAssistant();
+      dropUnfinishedAssistant(messages);
       if (disposed) return;
       endActivity();
-      transcript.addNotice(`Error: ${err instanceof Error ? err.message : String(err)}`, "danger");
+      transcript.addNotice(`Error: ${errorMessage(err)}`, "danger");
     } finally {
       if (!disposed) {
         endActivity();
@@ -679,7 +671,7 @@ export async function makeChatScreen(renderer: CliRenderer, options: ChatScreenO
     if (disposeRan) return;
     disposeRan = true;
     disposed = true;
-    dropUnfinishedAssistant();
+    dropUnfinishedAssistant(messages);
     disarmShortcut();
     // Detaching declines pending questions so the agent turn can finish.
     detachAsk?.();
