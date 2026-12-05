@@ -51,6 +51,14 @@ export interface AgentResult {
 
 const DEFAULT_MAX_ITERATIONS = 10;
 
+/** The run spent its model-driven turn budget (or the hard ceiling) without settling on an answer. */
+export class AgentLimitError extends Error {
+  constructor(readonly maxIterations: number) {
+    super(`Agent exceeded ${maxIterations} tool iterations`);
+    this.name = "AgentLimitError";
+  }
+}
+
 /** Absolute ceiling on all turns, including user-driven ones. */
 const HARD_MAX_ITERATIONS = 100;
 
@@ -115,7 +123,7 @@ export async function runAgent(
   }
 
   log("agent.limit", { maxIterations });
-  throw new Error(`Agent exceeded ${maxIterations} tool iterations`);
+  throw new AgentLimitError(maxIterations);
 }
 
 /**
