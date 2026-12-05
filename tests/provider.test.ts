@@ -40,6 +40,7 @@ type MockBehavior =
   | "json-tools"
   | "error"
   | "bad-request"
+  | "too-long"
   | "rate-limit"
   | "tools"
   | "models"
@@ -150,6 +151,10 @@ async function startServer(behavior: MockBehavior): Promise<string> {
       }
       if (behavior === "bad-request") {
         const message = "Unrecognized request argument supplied: reasoning_effort";
+        return new Response(JSON.stringify({ error: { message } }), { status: 400 });
+      }
+      if (behavior === "too-long") {
+        const message = "This model's maximum context length is 8192 tokens.";
         return new Response(JSON.stringify({ error: { message } }), { status: 400 });
       }
       if (behavior === "error") {
@@ -558,6 +563,28 @@ describe("reasoning effort", () => {
     const error = await drain(provider.streamChat(hi)).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(ProviderHttpError);
     expect((error as Error).message).not.toContain("/effort");
+  });
+
+  test("a 400 about something else is not blamed on effort", async () => {
+    const baseUrl = await startServer("too-long");
+    const provider = createOpenAIProvider({ baseUrl, model: "m", apiKey: "k" });
+    const error = await drain(provider.streamChat(hi, { reasoningEffort: "high" })).catch((e: unknown) => e);
+    expect((error as Error).message).toContain("maximum context length");
+    expect((error as Error).message).not.toContain("/effort");
+  });
+
+  test("a refusal sent inside a 200 reply gets the hint too, keeping its status", async () => {
+    const refusal = { error: { code: 400, message: "Reasoning is not supported for this model" }, choices: [] };
+    server = Bun.serve({
+      port: 0,
+      fetch: () =>
+        new Response(`data: ${JSON.stringify(refusal)}\n\n`, { headers: { "content-type": "text/event-stream" } }),
+    });
+    const provider = createOpenAIProvider({ baseUrl: `http://localhost:${server.port}/v1`, model: "m", apiKey: "k" });
+    const error = await drain(provider.streamChat(hi, { reasoningEffort: "low" })).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ProviderHttpError);
+    expect((error as ProviderHttpError).status).toBe(400);
+    expect((error as Error).message).toMatch(/not supported.*Reasoning effort is set to low.*\/effort/);
   });
 
   test("an auth failure is not blamed on effort", async () => {

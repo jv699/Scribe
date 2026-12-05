@@ -199,12 +199,14 @@ export function reasoningEffortFields(baseUrl: string, effort: ReasoningEffort):
 }
 
 /**
- * A model without reasoning rejects the effort field with a 400 (or 422), in
- * words that rarely say so. The hint names the setting the user can change.
+ * A model without reasoning rejects the effort field with a 400 (or 422). The
+ * hint names the setting the user can change — but only when the provider's
+ * words are about it, so a context overflow or a bad tool schema isn't blamed
+ * on effort.
  */
-function effortHint(status: number, effort: ReasoningEffort | undefined): string {
-  if (!effort || (status !== 400 && status !== 422)) return "";
-  return ` Reasoning effort is set to ${effort}, which not every model accepts; /effort in a chat sets it back to Default.`;
+function effortHint(status: number, effort: ReasoningEffort | undefined, detail: string): string {
+  if (!effort || (status !== 400 && status !== 422) || !/reason|effort/i.test(detail)) return "";
+  return ` Reasoning effort is set to ${effort}, which this model may not accept; /effort in a chat sets it back to Default.`;
 }
 
 /** A base URL's host, for the log: enough to tell providers apart without the path. */
@@ -274,7 +276,7 @@ export function createOpenAIProvider(options: OpenAIProviderOptions): ChatProvid
         if (response.status === 401 || response.status === 403) {
           throw new ProviderHttpError(`${authHint(options)} ${failure}`, response.status);
         }
-        throw new ProviderHttpError(failure + effortHint(response.status, effort), response.status);
+        throw new ProviderHttpError(failure + effortHint(response.status, effort, failure), response.status);
       }
 
       const streaming = response.headers.get("content-type")?.includes("text/event-stream") ?? false;
@@ -309,6 +311,9 @@ export function createOpenAIProvider(options: OpenAIProviderOptions): ChatProvid
             ...(logContent() ? { detail: errorMessage(err) } : {}),
           });
         }
+        // Some providers refuse the effort field inside a 200 reply instead.
+        const hint = err instanceof ProviderHttpError ? effortHint(err.status, effort, err.message) : "";
+        if (hint) throw new ProviderHttpError(errorMessage(err) + hint, (err as ProviderHttpError).status);
         throw err;
       }
     },

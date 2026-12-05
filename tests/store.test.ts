@@ -4,7 +4,7 @@ import { homedir, tmpdir } from "node:os";
 import { join, relative } from "node:path";
 
 import { parseFrontmatter, serializeFrontmatter, updateFrontmatterFile } from "../src/store/frontmatter.ts";
-import { loadSettings, saveSettings } from "../src/store/settings.ts";
+import { loadSettings, saveReasoningEffort, saveSettings } from "../src/store/settings.ts";
 import {
   createCampaign,
   listCampaigns,
@@ -191,6 +191,30 @@ describe("settings", () => {
     await saveSettings(dirs, configPath);
     expect(JSON.parse(await readFile(configPath, "utf8"))).not.toHaveProperty("reasoningEffort");
     expect((await loadSettings(configPath)).reasoningEffort).toBeUndefined();
+  });
+
+  test("/effort's save changes only that key, leaving the rest of the file as it is on disk", async () => {
+    const configPath = join(dir, "config.json");
+    // A hand edit made while Scribe runs, ~ paths, and a key this version doesn't know.
+    const onDisk = { campaignsDir: "~/Elsewhere", model: "edited-by-hand", futureSetting: [1, 2] };
+    await Bun.write(configPath, JSON.stringify(onDisk));
+
+    await saveReasoningEffort("medium", configPath);
+    expect(JSON.parse(await readFile(configPath, "utf8"))).toEqual({ ...onDisk, reasoningEffort: "medium" });
+
+    await saveReasoningEffort(undefined, configPath);
+    expect(JSON.parse(await readFile(configPath, "utf8"))).toEqual(onDisk);
+    // No folders are made for it, so an unreachable data folder can't make it fail.
+    expect(await readdir(dir)).toEqual(["config.json"]);
+  });
+
+  test("/effort's save refuses a corrupt config rather than replacing it", async () => {
+    const configPath = join(dir, "config.json");
+    for (const corrupt of ['{"model": "mine",}', "[1]", "null"]) {
+      await Bun.write(configPath, corrupt);
+      await expect(saveReasoningEffort("high", configPath)).rejects.toThrow(/isn't valid JSON/);
+      expect(await readFile(configPath, "utf8")).toBe(corrupt);
+    }
   });
 
   test("an unknown reasoning effort in a hand-edited config reads as unset", async () => {

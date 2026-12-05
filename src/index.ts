@@ -7,7 +7,7 @@ import { makeSettingsScreen } from "./screens/settings.ts";
 import { makeBenchScreen } from "./screens/bench.ts";
 import { makeChatScreen, type ChatEffort, type ChatLogStore } from "./screens/chat.ts";
 import type { Screen } from "./screens/screen.ts";
-import { loadSettings, saveSettings, type Settings } from "./store/settings.ts";
+import { loadSettings, saveReasoningEffort, saveSettings, type Settings } from "./store/settings.ts";
 import { createCampaign, listCampaigns, loadCampaign, type Campaign } from "./store/campaigns.ts";
 import { createProviderFromSettings, hostOf, listModelInfos, resolveProvider } from "./provider/openai.ts";
 import { errorMessage } from "./format.ts";
@@ -190,10 +190,11 @@ async function fetchModelInfo(model: string): Promise<ModelInfo | undefined> {
 const reasoningEffort: ChatEffort = {
   get: () => settings.reasoningEffort,
   set: async (effort) => {
+    // Only this key is written: the rest of the file stays as it is on disk.
+    await saveReasoningEffort(effort);
     const next: Settings = { ...settings };
     if (effort) next.reasoningEffort = effort;
     else delete next.reasoningEffort;
-    await saveSettings(next);
     settings = next;
   },
 };

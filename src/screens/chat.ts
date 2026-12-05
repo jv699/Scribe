@@ -450,16 +450,22 @@ export async function makeChatScreen(renderer: CliRenderer, options: ChatScreenO
 
   function chooseEffort(effort: ChatEffort): void {
     modalOpen = true;
+    let applying: Promise<void> = Promise.resolve();
     showEffortDialog(renderer, {
       current: effort.get(),
-      onPick: (picked) => void applyEffort(effort, picked),
-      onClose: () => {
-        modalOpen = false;
-        prompt.input.focus();
+      onPick: (picked) => {
+        applying = applyEffort(effort, picked);
       },
+      // The prompt waits for the save, so nothing is sent at the old level after a pick.
+      onClose: () =>
+        void applying.then(() => {
+          modalOpen = false;
+          if (!disposed) prompt.input.focus();
+        }),
     });
   }
 
+  /** Never rejects: a failed save is a notice. */
   async function applyEffort(effort: ChatEffort, picked: ReasoningEffort | undefined): Promise<void> {
     if (picked === effort.get()) return;
     try {

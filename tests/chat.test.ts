@@ -1969,6 +1969,37 @@ describe("reasoning effort", () => {
     expect(provider.efforts).toEqual([undefined]);
   });
 
+  test("nothing is sent at the old level while a pick is still saving", async () => {
+    const provider = recordingProvider();
+    let value: ReasoningEffort | undefined = "medium";
+    let finishSave = (): void => {};
+    await openWith(provider, {
+      get: () => value,
+      set: (next) =>
+        new Promise<void>((resolve) => {
+          finishSave = () => {
+            value = next;
+            resolve();
+          };
+        }),
+    });
+    await runEffortCommand();
+    keys.pressTab(); // [High]
+    keys.pressEnter();
+    await wait(50);
+
+    // The save is still going: the prompt doesn't have the keyboard yet.
+    await keys.typeText("too soon", 5);
+    keys.pressEnter();
+    await wait(50);
+    expect(provider.efforts).toEqual([]);
+
+    finishSave();
+    await wait(50);
+    await say("hello");
+    expect(provider.efforts).toEqual(["high"]);
+  });
+
   test("a failed save says so and leaves the effort as it was", async () => {
     const provider = recordingProvider();
     await openWith(provider, {
