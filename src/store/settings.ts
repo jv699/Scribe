@@ -2,6 +2,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { errorMessage } from "../format.ts";
+import { isReasoningEffort, type ReasoningEffort } from "../provider/types.ts";
 
 export interface Settings {
   /** One folder per campaign. */
@@ -15,6 +16,11 @@ export interface Settings {
   model?: string;
   /** Name of the env var holding the API key — never the key itself. */
   apiKeyEnv?: string;
+  /**
+   * Sent with every chat request; unset sends nothing and leaves it to the
+   * provider. Changed with /effort in a chat rather than on the Settings screen.
+   */
+  reasoningEffort?: ReasoningEffort;
   /**
    * Name of the env var holding a Behind the Name key, for real-world names.
    * Unset means DEFAULT_NAMES_KEY_ENV; an unset variable means offline names.
@@ -59,6 +65,8 @@ function settingsFromJson(value: unknown): Settings {
     const candidate = raw[key];
     if (typeof candidate === "string" && candidate.trim() !== "") settings[key] = candidate;
   }
+  // Anything but a known level (a typo, a level from another tool) means unset, not an error.
+  if (isReasoningEffort(raw["reasoningEffort"])) settings.reasoningEffort = raw["reasoningEffort"];
   return settings;
 }
 
@@ -90,16 +98,7 @@ export function abbreviateHome(path: string): string {
  * on first run. `configPath` is injectable for tests.
  */
 export async function loadSettings(configPath: string = defaultConfigPath()): Promise<Settings> {
-  let raw: string | null = null;
-  try {
-    raw = await readFile(configPath, "utf8");
-  } catch (error) {
-    // Only a missing file is a first run: defaults written over a config that
-    // exists but can't be read would lose the user's settings.
-    const code = (error as NodeJS.ErrnoException).code;
-    if (code !== "ENOENT") throw new Error(`couldn't read ${abbreviateHome(configPath)} (${code ?? errorMessage(error)})`);
-  }
-
+  const raw = await readConfig(configPath);
   let settings: Settings = { ...DEFAULT_SETTINGS };
   if (raw !== null) {
     try {
@@ -121,6 +120,21 @@ export async function loadSettings(configPath: string = defaultConfigPath()): Pr
   return settings;
 }
 
+/**
+ * The config file's text, or null when there is none. Only a missing file is
+ * a first run: defaults written over a config that exists but can't be read
+ * would lose the user's settings.
+ */
+async function readConfig(configPath: string): Promise<string | null> {
+  try {
+    return await readFile(configPath, "utf8");
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT") return null;
+    throw new Error(`couldn't read ${abbreviateHome(configPath)} (${code ?? errorMessage(error)})`);
+  }
+}
+
 /** The folders the app expects to exist. Not the bench folder: its first run makes it. */
 async function ensureDirs(settings: Settings): Promise<void> {
   for (const dir of [settings.campaignsDir, settings.oneshotsDir, settings.sourcesDir]) {
@@ -136,4 +150,35 @@ async function writeConfig(settings: Settings, configPath: string): Promise<void
 export async function saveSettings(settings: Settings, configPath: string = defaultConfigPath()): Promise<void> {
   await ensureDirs(settings);
   await writeConfig(settings, configPath);
+}
+
+/**
+ * Change only `reasoningEffort` in the file, leaving everything else as it is
+ * on disk: hand edits made while Scribe runs and keys this version doesn't
+ * know survive, and no folders are created. A file that isn't a JSON object is
+ * refused rather than replaced — Scribe started on defaults in that case, and
+ * writing those out would lose the user's config.
+ */
+export async function saveReasoningEffort(
+  effort: ReasoningEffort | undefined,
+  configPath: string = defaultConfigPath(),
+): Promise<void> {
+  const raw = await readConfig(configPath);
+  let config: Record<string, unknown> = {};
+  if (raw !== null) {
+    let parsed: unknown = null;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      // Refused below with the same words as any other non-object.
+    }
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+      throw new Error(`${abbreviateHome(configPath)} isn't valid JSON; fix or remove it first`);
+    }
+    config = parsed as Record<string, unknown>;
+  }
+  if (effort) config["reasoningEffort"] = effort;
+  else delete config["reasoningEffort"];
+  await mkdir(dirname(configPath), { recursive: true });
+  await writeFile(configPath, JSON.stringify(config, null, 2) + "\n", "utf8");
 }

@@ -6,6 +6,16 @@ layout and config format may still change between minor versions.
 
 ## Unreleased
 
+### Reasoning effort
+
+- `/effort` in any chat sets how long a reasoning model thinks before it
+  answers: Low, Medium, High, or Default (leave it to the provider). It
+  applies to every chat, is saved with your settings, and shows in the chat
+  header. Scribe sends it as the provider's own effort setting
+  (`reasoning_effort`, or `reasoning.effort` on OpenRouter) and sends nothing
+  on Default. A model that rejects it says so, and Settings' connection check
+  uses it too.
+
 ### Fixes
 
 - An error a provider sends partway through a reply is now shown, instead of

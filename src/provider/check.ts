@@ -4,6 +4,7 @@
  * fields with the same words and both enforce "never store keys".
  */
 import { resolveProvider, testConnection, type ProviderFields } from "./openai.ts";
+import type { ReasoningEffort } from "./types.ts";
 
 export type { ProviderFields };
 
@@ -50,12 +51,21 @@ export function keyVarUnsetProblem(apiKeyEnv: string): string | null {
 /** How far a provider's connection check has got. */
 export type CheckState = "unchecked" | "checking" | "ready" | "failed";
 
+export interface CheckOptions {
+  timeoutMs?: number;
+  /** Sent like a chat sends it, so a model that rejects it fails the check too. */
+  reasoningEffort?: ReasoningEffort | undefined;
+}
+
 /**
  * Prove the fields work together with one real (tiny) chat request, behind a
  * timeout. Resolves to null when connected, or to the reason it didn't — a
  * refused field and an unset key variable are reported without a request.
  */
-export async function checkProvider(fields: ProviderFields, timeoutMs: number = CHECK_TIMEOUT_MS): Promise<string | null> {
+export async function checkProvider(
+  fields: ProviderFields,
+  { timeoutMs = CHECK_TIMEOUT_MS, reasoningEffort }: CheckOptions = {},
+): Promise<string | null> {
   const baseUrl = fields.baseUrl ?? "";
   const apiKeyEnv = fields.apiKeyEnv ?? "";
   const problem = baseUrlProblem(baseUrl) ?? keyVarProblem(apiKeyEnv) ?? keyVarUnsetProblem(apiKeyEnv);
@@ -64,7 +74,7 @@ export async function checkProvider(fields: ProviderFields, timeoutMs: number = 
   // Aborting on timeout ends the request too, rather than leaving it open (and billed) behind the verdict.
   const signal = AbortSignal.timeout(timeoutMs);
   try {
-    await testConnection(resolveProvider(fields), signal);
+    await testConnection(resolveProvider(fields), { signal, ...(reasoningEffort ? { reasoningEffort } : {}) });
     return null;
   } catch (error) {
     if (signal.aborted) return `No reply after ${timeoutMs / 1000} seconds. Check the base URL.`;
