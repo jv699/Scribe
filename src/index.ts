@@ -190,8 +190,15 @@ async function fetchModelInfo(model: string): Promise<ModelInfo | undefined> {
 const reasoningEffort: ChatEffort = {
   get: () => settings.reasoningEffort,
   set: async (effort) => {
-    // Only this key is written: the rest of the file stays as it is on disk.
-    await saveReasoningEffort(effort);
+    const change = { from: settings.reasoningEffort ?? null, to: effort ?? null };
+    try {
+      // Only this key is written: the rest of the file stays as it is on disk.
+      await saveReasoningEffort(effort);
+    } catch (error) {
+      logError("settings.effort-failed", error, change);
+      throw error;
+    }
+    log("settings.effort", change);
     const next: Settings = { ...settings };
     if (effort) next.reasoningEffort = effort;
     else delete next.reasoningEffort;
