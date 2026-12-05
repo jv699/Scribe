@@ -5,34 +5,31 @@ import { makeMainMenuScreen, type MainMenuView } from "./screens/main-menu.ts";
 import { makeCampaignWorkspaceScreen, sessionChatTitle, type SessionChatHost } from "./screens/campaign-workspace.ts";
 import { makeSettingsScreen } from "./screens/settings.ts";
 import { makeBenchScreen } from "./screens/bench.ts";
-import { makeChatScreen, type ChatEffort, type ChatLogStore } from "./screens/chat.ts";
+import { makeChatScreen, type ChatEffort } from "./screens/chat.ts";
 import type { Screen } from "./screens/screen.ts";
 import { loadSettings, saveReasoningEffort, saveSettings, type Settings } from "./store/settings.ts";
 import { createCampaign, listCampaigns, loadCampaign, type Campaign } from "./store/campaigns.ts";
 import { createProviderFromSettings, hostOf, listModelInfos, resolveProvider } from "./provider/openai.ts";
 import { errorMessage } from "./format.ts";
 import type { ChatProvider, ModelInfo } from "./provider/types.ts";
-import { toolsFor } from "./agent/agents.ts";
 import type { ActiveOneshot } from "./agent/tools/types.ts";
 import { makeAskChannel } from "./agent/ask.ts";
-import { makeNameService, type NameService } from "./names/index.ts";
-import { namesInConversation } from "./agent/tools/generate-names.ts";
 import { DEFAULT_NAMES_KEY_ENV } from "./names/behind-the-name.ts";
-import { buildOneshotSystemPrompt, buildPlanningSystemPrompt } from "./agent/context.ts";
 import type { Session } from "./store/sessions.ts";
-import { loadChatLog, saveChatLog } from "./store/chat-log.ts";
 import { indexSources } from "./store/sources.ts";
 import { campaignCompletions, oneshotCompletions } from "./completions.ts";
 import { oneshotCommands } from "./commands.ts";
-import { cliExit, logsDir } from "./cli.ts";
+import { logsDir, parseCli } from "./cli.ts";
+import { EXIT_FAILED, PIPED_WAIT_MS, readPiped, runPrint } from "./headless.ts";
+import { makeNames, oneshotSetup, sessionChatLog, sessionSetup } from "./chat-setup.ts";
 import { configureLogging, log, logError, loggingEnabled, logLevelFrom } from "./log.ts";
 import { VERSION } from "./version.ts";
 
 // Answer --help/--version and refuse non-terminals before taking over the screen.
-const exit = cliExit(Bun.argv.slice(2), process.stdout.isTTY === true && process.stdin.isTTY === true);
-if (exit) {
-  (exit.exitCode === 0 ? console.log : console.error)(exit.output);
-  process.exit(exit.exitCode);
+const cli = parseCli(Bun.argv.slice(2), process.stdout.isTTY === true && process.stdin.isTTY === true);
+if (cli.kind === "exit") {
+  (cli.exitCode === 0 ? console.log : console.error)(cli.output);
+  process.exit(cli.exitCode);
 }
 
 const logLevel = logLevelFrom(Bun.argv.slice(2), process.env);
@@ -46,6 +43,45 @@ let settings: Settings = await loadSettings().catch((error: unknown) => {
   process.exit(1);
 });
 
+// Print mode never starts the renderer: one turn, printed, then exit.
+if (cli.kind === "print") {
+  // No OpenTUI here to catch these, so a stray error must end the run rather than leave it hanging.
+  const fatal = (kind: string) => (error: unknown) => {
+    logError(kind, error, { stack: error instanceof Error ? error.stack : undefined });
+    console.error(`Scribe stopped: ${errorMessage(error)}`);
+    process.exit(EXIT_FAILED);
+  };
+  process.on("uncaughtException", fatal("app.uncaught-error"));
+  process.on("unhandledRejection", fatal("app.unhandled-rejection"));
+  logStart(null);
+  const piped = process.stdin.isTTY
+    ? ""
+    : await readPiped(Bun.stdin.stream(), cli.prompt === null ? null : PIPED_WAIT_MS, (text) =>
+        process.stderr.write(text),
+      );
+  let output: Promise<unknown> = Promise.resolve();
+  const code = await runPrint(
+    {
+      prompt: cli.prompt,
+      piped,
+      output: cli.output,
+      ...(cli.campaign !== undefined ? { campaign: cli.campaign } : {}),
+      ...(cli.session !== undefined ? { session: cli.session } : {}),
+    },
+    {
+      settings,
+      // Writes keep their order, so the last one's callback means all of them are out.
+      stdout: (text) => void (output = new Promise((resolve) => process.stdout.write(text, () => resolve(undefined)))),
+      stderr: (text) => process.stderr.write(text),
+      progress: process.stderr.isTTY === true,
+    },
+  );
+  // process.exit drops whatever a pipe hasn't taken yet (a big answer into a
+  // slow reader came out cut at 8 KiB), so wait for the last write to finish.
+  await output;
+  process.exit(code);
+}
+
 const renderer = await createCliRenderer({
   // Chat requires a second Ctrl+C to quit; other screens quit immediately.
   exitOnCtrlC: false,
@@ -54,10 +90,10 @@ renderer.setBackgroundColor(theme.background);
 
 renderer.setTerminalTitle("Scribe");
 
-logStart();
+logStart(`${renderer.width}x${renderer.height}`);
 
 /** What a bug report needs to know about this setup: names of key variables and whether they are set, never keys. */
-function logStart(): void {
+function logStart(terminal: string | null): void {
   if (!logFile) return;
   const isSet = (name: string | undefined): boolean => !!name && !!process.env[name];
   const namesKeyEnv = settings.namesApiKeyEnv ?? DEFAULT_NAMES_KEY_ENV;
@@ -66,7 +102,8 @@ function logStart(): void {
     version: VERSION,
     bun: Bun.version,
     platform: `${process.platform}-${process.arch}`,
-    terminal: `${renderer.width}x${renderer.height}`,
+    mode: terminal === null ? "print" : "ui",
+    terminal,
     // Not the whole URL: its query or userinfo can hold a credential.
     host: hostOf(provider.baseUrl),
     model: provider.model,
@@ -80,6 +117,8 @@ function logStart(): void {
     sourcesDir: settings.sourcesDir,
     benchDir: settings.benchDir,
   });
+  // Print mode has handlers of its own that end the run.
+  if (terminal === null) return;
   // OpenTUI already catches these and keeps the app running, where they
   // vanish with the screen. Record them only: debugging must not change
   // what happens to an error, or it changes the bug being chased.
@@ -221,11 +260,6 @@ function makeChatOptions(): {
   };
 }
 
-/** A chat's name source: Behind the Name when its key variable is set, the offline generator otherwise. */
-function makeNames(): NameService {
-  return makeNameService({ apiKeyEnv: settings.namesApiKeyEnv ?? DEFAULT_NAMES_KEY_ENV });
-}
-
 async function showOneshotPlanner(): Promise<void> {
   const ask = makeAskChannel();
   const activeOneshot: ActiveOneshot = { current: null };
@@ -235,14 +269,7 @@ async function showOneshotPlanner(): Promise<void> {
     emptyHint:
       "Plan a one-shot or brainstorm an idea: describe what you have in mind and Scribe will help shape it.\n\n" +
       "Type / for commands (/save keeps the plan, /map draws it) and @ to bring in a saved one-shot or a source.",
-    systemPrompt: await buildOneshotSystemPrompt(settings),
-    tools: toolsFor("oneshot", {
-      oneshotsDir: settings.oneshotsDir,
-      activeOneshot,
-      sourcesDir: settings.sourcesDir,
-      ask,
-      names: makeNames(),
-    }),
+    ...(await oneshotSetup(settings, activeOneshot, { ask, names: makeNames(settings) })),
     ask,
     completions: oneshotCompletions(settings.oneshotsDir, settings.sourcesDir),
     commands: oneshotCommands(settings.oneshotsDir, activeOneshot),
@@ -275,28 +302,15 @@ async function makeCampaignSessionChat(
 ): Promise<Awaited<ReturnType<typeof makeChatScreen>>> {
   const ask = makeAskChannel();
   // Made once per chat, outside loadTurnContext, so it remembers names across turns.
-  const names = makeNames();
+  const names = makeNames(settings);
   return makeChatScreen(renderer, {
     ...makeChatOptions(),
     title: sessionChatTitle(session),
     emptyHint:
       "Plan this session with Scribe: describe what you want to happen and it will draft the notes.\n\n" +
       "Type @ to bring in a past session, the story so far, or a source, and / for commands.",
-    loadTurnContext: async () => {
-      const fresh = (await loadCampaign(campaign.dir)) ?? campaign;
-      return {
-        systemPrompt: await buildPlanningSystemPrompt(fresh, session, settings),
-        tools: toolsFor("planning", {
-          campaign: fresh,
-          session,
-          ask,
-          sourcesDir: settings.sourcesDir,
-          defaultSystem: fresh.system,
-          names,
-        }),
-      };
-    },
-    chatLog: makeChatLog(campaign, session, names),
+    loadTurnContext: () => sessionSetup(settings, campaign, session, { ask, names }),
+    chatLog: sessionChatLog(campaign, session, names),
     ask,
     completions: campaignCompletions(campaign, settings.sourcesDir),
     isInputActive: host.isInputActive,
@@ -304,18 +318,6 @@ async function makeCampaignSessionChat(
     onStateChange: host.onStateChange,
     onBack: host.onBack,
   });
-}
-
-function makeChatLog(campaign: Campaign, session: Session, names: NameService): ChatLogStore {
-  return {
-    load: async () => {
-      const messages = await loadChatLog(campaign.dir, session.number, "plan");
-      // A resumed chat still shouldn't offer names it already offered.
-      names.exclude(namesInConversation(messages));
-      return messages;
-    },
-    save: (messages) => saveChatLog(campaign.dir, session.number, "plan", messages),
-  };
 }
 
 const campaignDialog = makeCampaignDialog(renderer, {

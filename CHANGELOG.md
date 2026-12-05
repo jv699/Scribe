@@ -16,6 +16,18 @@ layout and config format may still change between minor versions.
   on Default. A model that rejects it says so, and Settings' connection check
   uses it too.
 
+### Print mode
+
+- `scribe -p "<prompt>"` sends one prompt to the agent without opening the
+  UI, prints the answer, and exits. It plans at the Drafting Table by
+  default, or in a campaign session with `--campaign <name>` (and
+  `--session <n>`, else the newest). The session's conversation picks up where
+  the app left it, and the app picks up where print mode left it. Piped input
+  is added below the prompt. `--output json` prints the answer with the tools
+  called and the tokens used. The exit code tells a bad command (1), a provider
+  or agent error (2), and an agent that hit its tool-call limit (3) apart. The
+  agent can't ask questions here, so it works from its own assumptions.
+
 ### Fixes
 
 - An error a provider sends partway through a reply is now shown, instead of

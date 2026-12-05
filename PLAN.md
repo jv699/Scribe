@@ -208,6 +208,13 @@ exist.
 
 ## Deferred / future ideas
 
+- **Print mode follow-ups** (`scribe -p` shipped: one turn, Drafting Table or
+  a campaign session, text/json output): `stream-json` events for scripting
+  long runs; slash commands (`oneshotCommands` is already renderer-free —
+  `/pdf` needs no model turn); `--oneshot <name>` to open a saved plan first;
+  per-run `--model`/`--effort` overrides; scripted `ask_user` answers; a
+  headless ScribeBench.
+
 - **ScribeBench follow-ups:** scoring (the user's ratings, or an LLM-as-judge
   pass) — the per-model result files' frontmatter is where scores would go; a
   persisted lineup; a past-runs viewer over `~/Scribe/Bench/`; per-provider
