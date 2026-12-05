@@ -11,12 +11,12 @@ import { makeNames, oneshotSetup, sessionChatLog, sessionSetup, type AgentSetup,
 import { combinePrompt, type OutputFormat } from "./cli.ts";
 import { errorMessage, plural } from "./format.ts";
 import { log, since } from "./log.ts";
-import { keyVarUnsetProblem } from "./provider/check.ts";
+import { baseUrlProblem, keyVarUnsetProblem } from "./provider/check.ts";
 import { createProviderFromSettings, resolveProvider } from "./provider/openai.ts";
 import type { ChatMessage, ChatProvider, UsageInfo } from "./provider/types.ts";
 import { listCampaigns, type Campaign } from "./store/campaigns.ts";
 import { listSessions, type Session } from "./store/sessions.ts";
-import type { Settings } from "./store/settings.ts";
+import { abbreviateHome, defaultConfigPath, type ConfigStatus, type Settings } from "./store/settings.ts";
 
 export interface PrintRequest {
   /** The prompt argument; null when there was none. */
@@ -30,6 +30,8 @@ export interface PrintRequest {
 
 export interface PrintDeps {
   settings: Settings;
+  /** How the settings were loaded; anything but "loaded" means the user never chose them. Default "loaded". */
+  configStatus?: ConfigStatus;
   /** Defaults to the provider Settings describe. */
   provider?: ChatProvider;
   stdout: (text: string) => void;
@@ -110,6 +112,8 @@ export async function runPrint(request: PrintRequest, deps: PrintDeps): Promise<
   let target: Target;
   const messages: ChatMessage[] = [];
   try {
+    const configProblem = settingsProblem(deps.settings, deps.configStatus ?? "loaded");
+    if (configProblem) throw new InvalidRequest(configProblem);
     if (!deps.provider && keyVarUnsetProblem(deps.settings.apiKeyEnv ?? "")) {
       throw new InvalidRequest(
         `The environment variable ${deps.settings.apiKeyEnv?.trim()} (your API key, per Settings) is not set. Export it and run again.`,
@@ -177,6 +181,23 @@ export async function runPrint(request: PrintRequest, deps: PrintDeps): Promise<
     }
   }
   return finish(status, failure);
+}
+
+/**
+ * Settings print mode won't run on. The app shows defaults or a bad field on
+ * its Settings screen; here they'd only surface as a misleading provider
+ * error (a corrupt config read as "no API key configured").
+ */
+function settingsProblem(settings: Settings, status: ConfigStatus): string | null {
+  const config = abbreviateHome(defaultConfigPath());
+  if (status === "created") {
+    return `Scribe isn't set up yet. Run scribe and choose a provider in Settings (${config} now holds the defaults).`;
+  }
+  if (status === "corrupt") {
+    return `${config} isn't valid JSON, so Scribe can't tell which provider to use. Fix it, or move it aside and run scribe to set it up again.`;
+  }
+  const url = baseUrlProblem(settings.baseUrl ?? "");
+  return url ? `${url}: "${settings.baseUrl}" (baseUrl in ${config}).` : null;
 }
 
 /** "/save", "/pdf now" — but not "/r/DnD says…". */

@@ -4,7 +4,7 @@ import { homedir, tmpdir } from "node:os";
 import { join, relative } from "node:path";
 
 import { parseFrontmatter, serializeFrontmatter, updateFrontmatterFile } from "../src/store/frontmatter.ts";
-import { loadSettings, saveReasoningEffort, saveSettings } from "../src/store/settings.ts";
+import { loadSettings, loadSettingsWithStatus, saveReasoningEffort, saveSettings } from "../src/store/settings.ts";
 import {
   createCampaign,
   listCampaigns,
@@ -140,6 +140,17 @@ describe("settings", () => {
     await Bun.write(configPath, JSON.stringify({ campaignsDir: join(dir, "campaigns") }));
     const settings = await loadSettings(configPath);
     expect(settings.benchDir).toBe(join(homedir(), "Scribe", "Bench"));
+  });
+
+  test("says whether the settings came from the file", async () => {
+    const configPath = join(dir, "status", "config.json");
+    expect((await loadSettingsWithStatus(configPath)).status).toBe("created");
+    await Bun.write(configPath, JSON.stringify({ campaignsDir: join(dir, "campaigns") }));
+    expect((await loadSettingsWithStatus(configPath)).status).toBe("loaded");
+    await Bun.write(configPath, "{not json");
+    expect((await loadSettingsWithStatus(configPath)).status).toBe("corrupt");
+    // A corrupt file is left for the user to fix, not replaced with defaults.
+    expect(await readFile(configPath, "utf8")).toBe("{not json");
   });
 
   test("corrupt config falls back to defaults", async () => {

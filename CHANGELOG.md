@@ -26,7 +26,9 @@ layout and config format may still change between minor versions.
   is added below the prompt. `--output json` prints the answer with the tools
   called and the tokens used. The exit code tells a bad command (1), a provider
   or agent error (2), and an agent that hit its tool-call limit (3) apart. The
-  agent can't ask questions here, so it works from its own assumptions.
+  agent can't ask questions here, so it works from its own assumptions and
+  says what it assumed. Before Scribe has been set up, or with a config file it
+  can't parse, print mode says so instead of trying a request.
 
 ### Fixes
 

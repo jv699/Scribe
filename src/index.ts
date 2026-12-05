@@ -7,7 +7,7 @@ import { makeSettingsScreen } from "./screens/settings.ts";
 import { makeBenchScreen } from "./screens/bench.ts";
 import { makeChatScreen, type ChatEffort } from "./screens/chat.ts";
 import type { Screen } from "./screens/screen.ts";
-import { loadSettings, saveReasoningEffort, saveSettings, type Settings } from "./store/settings.ts";
+import { loadSettingsWithStatus, saveReasoningEffort, saveSettings, type Settings } from "./store/settings.ts";
 import { createCampaign, listCampaigns, loadCampaign, type Campaign } from "./store/campaigns.ts";
 import { createProviderFromSettings, hostOf, listModelInfos, resolveProvider } from "./provider/openai.ts";
 import { errorMessage } from "./format.ts";
@@ -38,10 +38,11 @@ const logFile = configureLogging({ level: logLevel, dir: logsDir() });
 if (logLevel !== "off" && !logFile) console.error(`Couldn't start the debug log in ${logsDir()}; continuing without it.`);
 
 // Before the renderer takes the terminal, so a failure can be read.
-let settings: Settings = await loadSettings().catch((error: unknown) => {
+const loaded = await loadSettingsWithStatus().catch((error: unknown) => {
   console.error(`Scribe couldn't start: ${errorMessage(error)}`);
   process.exit(1);
 });
+let settings: Settings = loaded.settings;
 
 // Print mode never starts the renderer: one turn, printed, then exit.
 if (cli.kind === "print") {
@@ -70,6 +71,7 @@ if (cli.kind === "print") {
     },
     {
       settings,
+      configStatus: loaded.status,
       // Writes keep their order, so the last one's callback means all of them are out.
       stdout: (text) => void (output = new Promise((resolve) => process.stdout.write(text, () => resolve(undefined)))),
       stderr: (text) => process.stderr.write(text),

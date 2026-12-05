@@ -77,7 +77,7 @@ export function defaultConfigDir(): string {
   return join(homedir(), ".config", "scribe");
 }
 
-function defaultConfigPath(): string {
+export function defaultConfigPath(): string {
   return join(defaultConfigDir(), "config.json");
 }
 
@@ -94,17 +94,36 @@ export function abbreviateHome(path: string): string {
 }
 
 /**
+ * How the config file was found: `created` on a first run (defaults written),
+ * `corrupt` when it isn't JSON (defaults used, the file left alone).
+ */
+export type ConfigStatus = "loaded" | "created" | "corrupt";
+
+/**
  * Load settings, creating the config file (and campaigns dir) with defaults
  * on first run. `configPath` is injectable for tests.
  */
 export async function loadSettings(configPath: string = defaultConfigPath()): Promise<Settings> {
+  return (await loadSettingsWithStatus(configPath)).settings;
+}
+
+/**
+ * `loadSettings`, also saying whether the settings came from the file. The UI
+ * shows defaults on its Settings screen; print mode has no screen, so it
+ * refuses to run on settings the user never chose.
+ */
+export async function loadSettingsWithStatus(
+  configPath: string = defaultConfigPath(),
+): Promise<{ settings: Settings; status: ConfigStatus }> {
   const raw = await readConfig(configPath);
   let settings: Settings = { ...DEFAULT_SETTINGS };
+  let status: ConfigStatus = raw === null ? "created" : "loaded";
   if (raw !== null) {
     try {
       settings = settingsFromJson(JSON.parse(raw) as unknown);
     } catch {
       // Corrupt config — keep defaults rather than crash at startup.
+      status = "corrupt";
     }
   }
 
@@ -117,7 +136,7 @@ export async function loadSettings(configPath: string = defaultConfigPath()): Pr
   if (raw === null) await writeConfig(settings, configPath);
   await ensureDirs(settings);
 
-  return settings;
+  return { settings, status };
 }
 
 /**

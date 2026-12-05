@@ -318,6 +318,33 @@ describe("readPiped", () => {
   });
 });
 
+describe("settings the user never chose", () => {
+  test("a first run (no config until now) is refused before any request", async () => {
+    const provider = scriptedProvider([[text("never")]]);
+    expect(await runPrint(print("hi"), deps(provider, { configStatus: "created" }))).toBe(1);
+    expect(stderr).toContain("isn't set up yet");
+    expect(stderr).toContain("config.json");
+    expect(provider.received).toHaveLength(0);
+  });
+
+  test("a corrupt config says so, instead of failing as a missing API key", async () => {
+    const provider = scriptedProvider([[text("never")]]);
+    expect(await runPrint(print("hi", { output: "json" }), deps(provider, { configStatus: "corrupt" }))).toBe(1);
+    const result = JSON.parse(stdout) as PrintResult;
+    expect(result.status).toBe("invalid");
+    expect(result.error).toContain("isn't valid JSON");
+    expect(provider.received).toHaveLength(0);
+  });
+
+  test("a hand-edited base URL without a scheme is named, not reported as unreachable", async () => {
+    settings.baseUrl = "openrouter.ai/api/v1";
+    const provider = scriptedProvider([[text("never")]]);
+    expect(await runPrint(print("hi"), deps(provider))).toBe(1);
+    expect(stderr).toContain("http:// or https://");
+    expect(stderr).toContain('"openrouter.ai/api/v1"');
+  });
+});
+
 test("an unset key variable exits 1 without a request", async () => {
   settings.apiKeyEnv = "SCRIBE_TEST_UNSET_KEY_VAR";
   expect(await runPrint(print("hi", { output: "json" }), deps())).toBe(1);
