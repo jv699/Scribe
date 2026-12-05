@@ -1,4 +1,11 @@
-import type { ChatMessage, ChatProvider, ToolCall, ToolDefinition, UsageInfo } from "../provider/types.ts";
+import type {
+  ChatMessage,
+  ChatProvider,
+  ReasoningEffort,
+  ToolCall,
+  ToolDefinition,
+  UsageInfo,
+} from "../provider/types.ts";
 import { errorMessage } from "../format.ts";
 import { log, logContent, since } from "../log.ts";
 
@@ -33,6 +40,8 @@ export interface AgentOptions {
   maxIterations?: number;
   /** Aborting rejects the run: the request in flight is cancelled and no further turn or tool starts. */
   signal?: AbortSignal;
+  /** Sent with every request of the run; omitted, the provider decides. */
+  reasoningEffort?: ReasoningEffort;
 }
 
 export interface AgentResult {
@@ -152,6 +161,7 @@ async function streamTurn(
   for await (const event of options.provider.streamChat(messages, {
     tools,
     ...(options.signal ? { signal: options.signal } : {}),
+    ...(options.reasoningEffort ? { reasoningEffort: options.reasoningEffort } : {}),
   })) {
     if (event.type === "text") {
       content += event.delta;

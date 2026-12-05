@@ -244,6 +244,24 @@ describe("agent loop", () => {
     expect(result.messages).toHaveLength(2); // user + assistant
   });
 
+  test("sends the run's reasoning effort with every turn, and none when it has none", async () => {
+    const seen: (string | undefined)[] = [];
+    const inner = makeToolProvider();
+    const provider: ChatProvider = {
+      streamChat(messages, options) {
+        seen.push(options?.reasoningEffort);
+        return inner.streamChat(messages, options);
+      },
+    };
+    await runAgent({ provider, tools: [echoTool], reasoningEffort: "high" }, [{ role: "user", content: "go" }]);
+    // Both the tool-call turn and the answer after it.
+    expect(seen).toEqual(["high", "high"]);
+
+    seen.length = 0;
+    await runAgent({ provider, tools: [echoTool] }, [{ role: "user", content: "go" }]);
+    expect(seen).toEqual([undefined, undefined]);
+  });
+
   test("user-driven tool calls don't burn the runaway-loop budget", async () => {
     // A long question-and-answer exchange is gated by the user's keystrokes, so
     // it can't be a runaway loop — the budget must not cut the turn short.

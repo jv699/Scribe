@@ -326,7 +326,11 @@ export async function makeSettingsScreen(
     }
 
     setOutcome("checking");
-    const failure = await checkProvider({ baseUrl, apiKeyEnv, model: modelInput.value });
+    // The effort chats send, so "connected" means chats will work, not just that the key does.
+    const failure = await checkProvider(
+      { baseUrl, apiKeyEnv, model: modelInput.value },
+      { reasoningEffort: saved.reasoningEffort },
+    );
     if (mine !== checkGeneration) return;
     if (failure === null) setOutcome("ready");
     else fail(failure);

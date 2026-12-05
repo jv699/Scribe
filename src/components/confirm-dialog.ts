@@ -32,9 +32,9 @@ export function showConfirmDialog(renderer: CliRenderer, options: ConfirmDialogO
     );
   }
 
-  const addCancel = (): void => dialog.addButton("Cancel", "ghost", () => dialog.close());
+  const addCancel = (): void => void dialog.addButton("Cancel", "ghost", () => dialog.close());
   const addConfirm = (): void =>
-    dialog.addButton(options.confirmLabel, "primary", () => {
+    void dialog.addButton(options.confirmLabel, "primary", () => {
       options.onConfirm();
       dialog.close();
     });

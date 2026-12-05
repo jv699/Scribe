@@ -5,9 +5,9 @@ import { makeMainMenuScreen, type MainMenuView } from "./screens/main-menu.ts";
 import { makeCampaignWorkspaceScreen, sessionChatTitle, type SessionChatHost } from "./screens/campaign-workspace.ts";
 import { makeSettingsScreen } from "./screens/settings.ts";
 import { makeBenchScreen } from "./screens/bench.ts";
-import { makeChatScreen, type ChatLogStore } from "./screens/chat.ts";
+import { makeChatScreen, type ChatEffort, type ChatLogStore } from "./screens/chat.ts";
 import type { Screen } from "./screens/screen.ts";
-import { loadSettings, saveSettings, type Settings } from "./store/settings.ts";
+import { loadSettings, saveReasoningEffort, saveSettings, type Settings } from "./store/settings.ts";
 import { createCampaign, listCampaigns, loadCampaign, type Campaign } from "./store/campaigns.ts";
 import { createProviderFromSettings, hostOf, listModelInfos, resolveProvider } from "./provider/openai.ts";
 import { errorMessage } from "./format.ts";
@@ -70,6 +70,7 @@ function logStart(): void {
     // Not the whole URL: its query or userinfo can hold a credential.
     host: hostOf(provider.baseUrl),
     model: provider.model,
+    reasoningEffort: settings.reasoningEffort ?? null,
     apiKeyEnv: settings.apiKeyEnv ?? null,
     apiKeySet: isSet(settings.apiKeyEnv),
     namesKeyEnv,
@@ -185,12 +186,31 @@ async function fetchModelInfo(model: string): Promise<ModelInfo | undefined> {
   }
 }
 
-function makeChatOptions(): { provider: ChatProvider; model: string; modelInfo: Promise<ModelInfo | undefined> } {
+/** App-wide, like the model: /effort in any chat changes it for all of them. */
+const reasoningEffort: ChatEffort = {
+  get: () => settings.reasoningEffort,
+  set: async (effort) => {
+    // Only this key is written: the rest of the file stays as it is on disk.
+    await saveReasoningEffort(effort);
+    const next: Settings = { ...settings };
+    if (effort) next.reasoningEffort = effort;
+    else delete next.reasoningEffort;
+    settings = next;
+  },
+};
+
+function makeChatOptions(): {
+  provider: ChatProvider;
+  model: string;
+  modelInfo: Promise<ModelInfo | undefined>;
+  effort: ChatEffort;
+} {
   const { model } = resolveProvider(settings);
   return {
     provider: createProviderFromSettings(settings),
     model,
     modelInfo: fetchModelInfo(model),
+    effort: reasoningEffort,
   };
 }
 
