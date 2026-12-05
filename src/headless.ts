@@ -184,17 +184,14 @@ export async function runPrint(request: PrintRequest, deps: PrintDeps): Promise<
 }
 
 /**
- * Settings print mode won't run on. The app shows defaults or a bad field on
- * its Settings screen; here they'd only surface as a misleading provider
- * error (a corrupt config read as "no API key configured").
+ * Settings print mode won't run on. The app shows the first-run defaults or a
+ * bad field on its Settings screen; here they'd only surface as a misleading
+ * provider error (a 401 from a default provider the user never picked).
  */
 function settingsProblem(settings: Settings, status: ConfigStatus): string | null {
   const config = abbreviateHome(defaultConfigPath());
   if (status === "created") {
     return `Scribe isn't set up yet. Run scribe and choose a provider in Settings (${config} now holds the defaults).`;
-  }
-  if (status === "corrupt") {
-    return `${config} isn't valid JSON, so Scribe can't tell which provider to use. Fix it, or move it aside and run scribe to set it up again.`;
   }
   const url = baseUrlProblem(settings.baseUrl ?? "");
   return url ? `${url}: "${settings.baseUrl}" (baseUrl in ${config}).` : null;

@@ -327,15 +327,6 @@ describe("settings the user never chose", () => {
     expect(provider.received).toHaveLength(0);
   });
 
-  test("a corrupt config says so, instead of failing as a missing API key", async () => {
-    const provider = scriptedProvider([[text("never")]]);
-    expect(await runPrint(print("hi", { output: "json" }), deps(provider, { configStatus: "corrupt" }))).toBe(1);
-    const result = JSON.parse(stdout) as PrintResult;
-    expect(result.status).toBe("invalid");
-    expect(result.error).toContain("isn't valid JSON");
-    expect(provider.received).toHaveLength(0);
-  });
-
   test("a hand-edited base URL without a scheme is named, not reported as unreachable", async () => {
     settings.baseUrl = "openrouter.ai/api/v1";
     const provider = scriptedProvider([[text("never")]]);
@@ -426,6 +417,21 @@ describe("scribe -p as a process", () => {
       expect(code).toBe(1);
       expect((JSON.parse(out) as PrintResult).status).toBe("invalid");
       expect(bodies).toHaveLength(0);
+    } finally {
+      server.stop(true);
+    }
+  });
+
+  test("a corrupt config stops the run before any request, and is left alone", async () => {
+    const { server, bodies } = fakeServer("never");
+    try {
+      const configDir = await writeConfig(`http://localhost:${server.port}/v1`);
+      await writeFile(join(configDir, "config.json"), '{ "model": "mine", ');
+      const { err, code } = await scribe(["-p", "hi"], configDir);
+      expect(code).toBe(1);
+      expect(err).toContain("isn't valid JSON");
+      expect(bodies).toHaveLength(0);
+      expect(await Bun.file(join(configDir, "config.json")).text()).toBe('{ "model": "mine", ');
     } finally {
       server.stop(true);
     }

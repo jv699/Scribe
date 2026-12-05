@@ -142,22 +142,21 @@ describe("settings", () => {
     expect(settings.benchDir).toBe(join(homedir(), "Scribe", "Bench"));
   });
 
-  test("says whether the settings came from the file", async () => {
+  test("says whether this was a first run", async () => {
     const configPath = join(dir, "status", "config.json");
     expect((await loadSettingsWithStatus(configPath)).status).toBe("created");
     await Bun.write(configPath, JSON.stringify({ campaignsDir: join(dir, "campaigns") }));
     expect((await loadSettingsWithStatus(configPath)).status).toBe("loaded");
-    await Bun.write(configPath, "{not json");
-    expect((await loadSettingsWithStatus(configPath)).status).toBe("corrupt");
-    // A corrupt file is left for the user to fix, not replaced with defaults.
-    expect(await readFile(configPath, "utf8")).toBe("{not json");
   });
 
-  test("corrupt config falls back to defaults", async () => {
+  test("a config that isn't a JSON object stops startup and is left for the user to fix", async () => {
+    // Starting on defaults hid the problem, and saving Settings then wrote them over the file.
     const configPath = join(dir, "config.json");
-    await Bun.write(configPath, "{not json");
-    const settings = await loadSettings(configPath);
-    expect(settings.campaignsDir.endsWith("Scribe")).toBe(true);
+    for (const corrupt of ['{"model": "mine",}', "[1]", "null", ""]) {
+      await Bun.write(configPath, corrupt);
+      await expect(loadSettings(configPath)).rejects.toThrow(/config\.json isn't valid JSON\. Fix it, or move it aside/);
+      expect(await readFile(configPath, "utf8")).toBe(corrupt);
+    }
   });
 
   test("a config that exists but can't be read is reported, not replaced", async () => {

@@ -27,8 +27,8 @@ layout and config format may still change between minor versions.
   called and the tokens used. The exit code tells a bad command (1), a provider
   or agent error (2), and an agent that hit its tool-call limit (3) apart. The
   agent can't ask questions here, so it works from its own assumptions and
-  says what it assumed. Before Scribe has been set up, or with a config file it
-  can't parse, print mode says so instead of trying a request.
+  says what it assumed. Before Scribe has been set up, print mode says so instead
+  of trying a request.
 
 ### Fixes
 
@@ -37,8 +37,10 @@ layout and config format may still change between minor versions.
 - Tool calls work with providers that leave out their index or id, or send
   `null` for no arguments, and a reply's last piece is no longer lost when the
   provider ends the stream abruptly.
-- A config file that exists but can't be read stops Scribe with a message
-  instead of being replaced with defaults.
+- A config file that exists but can't be read, or isn't valid JSON, stops
+  Scribe with a message instead of being replaced with defaults. Before,
+  a typo in a hand-edited config started Scribe on default settings without a
+  word, and saving Settings then wrote them over the file.
 - Undoing an edit in Settings brings the connection check's result back.
 - The debug log no longer holds credentials that are part of a base URL.
 
