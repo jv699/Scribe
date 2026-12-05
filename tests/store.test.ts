@@ -177,6 +177,35 @@ describe("settings", () => {
     expect(reloaded.campaignsDir).toBe(settings.campaignsDir);
   });
 
+  test("reasoning effort round-trips, and Default is stored as nothing at all", async () => {
+    const configPath = join(dir, "config.json");
+    const dirs = {
+      campaignsDir: join(dir, "campaigns"),
+      oneshotsDir: join(dir, "one-shots"),
+      sourcesDir: join(dir, "sources"),
+      benchDir: join(dir, "bench"),
+    };
+    await saveSettings({ ...dirs, reasoningEffort: "high" }, configPath);
+    expect((await loadSettings(configPath)).reasoningEffort).toBe("high");
+
+    await saveSettings(dirs, configPath);
+    expect(JSON.parse(await readFile(configPath, "utf8"))).not.toHaveProperty("reasoningEffort");
+    expect((await loadSettings(configPath)).reasoningEffort).toBeUndefined();
+  });
+
+  test("an unknown reasoning effort in a hand-edited config reads as unset", async () => {
+    const configPath = join(dir, "config.json");
+    for (const reasoningEffort of ["HIGH", "maximum", 3, null]) {
+      await Bun.write(configPath, JSON.stringify({
+        campaignsDir: join(dir, "campaigns"),
+        oneshotsDir: join(dir, "one-shots"),
+        sourcesDir: join(dir, "sources"),
+        reasoningEffort,
+      }));
+      expect((await loadSettings(configPath)).reasoningEffort).toBeUndefined();
+    }
+  });
+
   test("prompt overrides round-trip and expand ~", async () => {
     const configPath = join(dir, "config.json");
     const settings = await loadSettings(configPath);

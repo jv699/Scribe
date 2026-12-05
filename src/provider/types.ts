@@ -1,5 +1,17 @@
 export type ChatRole = "system" | "user" | "assistant" | "tool";
 
+/**
+ * How long a reasoning model thinks before it answers. Only the three levels
+ * every provider that takes effort agrees on; no effort means the provider's
+ * own default, and nothing is sent.
+ */
+export const REASONING_EFFORTS = ["low", "medium", "high"] as const;
+export type ReasoningEffort = (typeof REASONING_EFFORTS)[number];
+
+export function isReasoningEffort(value: unknown): value is ReasoningEffort {
+  return (REASONING_EFFORTS as readonly unknown[]).includes(value);
+}
+
 export interface ToolCall {
   id: string;
   type: "function";
@@ -29,6 +41,8 @@ export interface ChatOptions {
   tools?: ToolDefinition[];
   /** Aborting cancels the request, including a stream already under way. */
   signal?: AbortSignal;
+  /** Sent in the provider's own field; omitted, the provider decides. */
+  reasoningEffort?: ReasoningEffort;
 }
 
 export interface ToolCallDelta {

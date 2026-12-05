@@ -2,9 +2,9 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { createMockKeys, type TestRenderer } from "@opentui/core/testing";
 import { setupRenderer, wait } from "./helpers/renderer.ts";
 import { BoxRenderable, MarkdownRenderable, TextareaRenderable, type Renderable } from "@opentui/core";
-import { makeChatScreen, type ChatLogStore, type ChatScreen } from "../src/screens/chat.ts";
+import { makeChatScreen, type ChatEffort, type ChatLogStore, type ChatScreen } from "../src/screens/chat.ts";
 import type { Screen } from "../src/screens/screen.ts";
-import type { ChatEvent, ChatMessage, ChatProvider } from "../src/provider/types.ts";
+import type { ChatEvent, ChatMessage, ChatProvider, ReasoningEffort } from "../src/provider/types.ts";
 import type { AgentTool } from "../src/agent/loop.ts";
 import { makeAskChannel } from "../src/agent/ask.ts";
 import { resolveTools } from "../src/agent/tools/index.ts";
@@ -1820,5 +1820,171 @@ describe("chat screen", () => {
       await release();
       expect(calls.length).toBe(1);
     });
+  });
+});
+
+describe("reasoning effort", () => {
+  /** Answers every request, recording the effort it was sent with. */
+  function recordingProvider(): ChatProvider & { efforts: (string | undefined)[] } {
+    const efforts: (string | undefined)[] = [];
+    return {
+      efforts,
+      async *streamChat(_messages, options) {
+        efforts.push(options?.reasoningEffort);
+        yield { type: "text", delta: "ok" };
+      },
+    };
+  }
+
+  /** An in-memory setting, as src/index.ts keeps it in the config. */
+  function memoryEffort(initial?: ReasoningEffort): ChatEffort & { saves: (ReasoningEffort | undefined)[] } {
+    let value = initial;
+    const saves: (ReasoningEffort | undefined)[] = [];
+    return {
+      saves,
+      get: () => value,
+      set: async (next) => {
+        saves.push(next);
+        value = next;
+      },
+    };
+  }
+
+  async function openWith(provider: ChatProvider, effort?: ChatEffort): Promise<void> {
+    current = await makeChatScreen(renderer, {
+      provider,
+      model: "test-model",
+      ...(effort ? { effort } : {}),
+      onBack: () => {},
+    });
+    renderer.root.add(current.node);
+    current.focus?.();
+    // The header fits itself to the width the first pass lays out.
+    await renderOnce();
+    await renderOnce();
+  }
+
+  async function say(text: string): Promise<void> {
+    await keys.typeText(text, 5);
+    keys.pressEnter();
+    await wait(100);
+    await renderOnce();
+  }
+
+  async function runEffortCommand(): Promise<void> {
+    await keys.typeText("/effort", 5);
+    await wait(60);
+    keys.pressEnter();
+    await wait(100);
+    await renderOnce();
+  }
+
+  test("each turn is sent with the effort set, and the header says which", async () => {
+    const provider = recordingProvider();
+    await openWith(provider, memoryEffort("high"));
+    expect(captureCharFrame()).toContain("test-model  |  high effort");
+
+    await say("hello");
+    expect(provider.efforts).toEqual(["high"]);
+  });
+
+  test("Default sends no effort and shows none", async () => {
+    const provider = recordingProvider();
+    await openWith(provider, memoryEffort());
+    expect(captureCharFrame()).not.toContain("effort");
+
+    await say("hello");
+    expect(provider.efforts).toEqual([undefined]);
+  });
+
+  test("a chat without an effort setting has no /effort", async () => {
+    await openWith(recordingProvider());
+    await keys.typeText("/", 5);
+    await wait(60);
+    await renderOnce();
+    expect(captureCharFrame()).toContain("/clear");
+    expect(captureCharFrame()).not.toContain("/effort");
+  });
+
+  test("/effort opens on the current level, and Escape changes nothing", async () => {
+    const effort = memoryEffort("medium");
+    await openWith(recordingProvider(), effort);
+    await runEffortCommand();
+    const frame = captureCharFrame();
+    expect(frame).toContain("Reasoning effort");
+    for (const label of ["Default", "Low", "Medium", "High"]) expect(frame).toContain(label);
+
+    // Enter on the focused button keeps what is set.
+    keys.pressEnter();
+    await wait(100);
+    await renderOnce();
+    expect(captureCharFrame()).not.toContain("How long the model thinks");
+    expect(effort.saves).toEqual([]);
+
+    await runEffortCommand();
+    keys.pressEscape();
+    await wait(100);
+    await renderOnce();
+    expect(captureCharFrame()).not.toContain("How long the model thinks");
+    expect(effort.saves).toEqual([]);
+  });
+
+  test("picking a level saves it, updates the header, and the next turn sends it", async () => {
+    const provider = recordingProvider();
+    const effort = memoryEffort("medium");
+    await openWith(provider, effort);
+    await runEffortCommand();
+
+    // Default, Low, [Medium], High: one step back is Low.
+    keys.pressTab({ shift: true });
+    keys.pressEnter();
+    await wait(100);
+    await renderOnce();
+
+    expect(effort.saves).toEqual(["low"]);
+    const frame = captureCharFrame();
+    expect(frame).toContain("low effort");
+    expect(frame).toContain("Reasoning effort set to low for every chat.");
+
+    // The prompt has the keyboard back.
+    await say("hello");
+    expect(provider.efforts).toEqual(["low"]);
+  });
+
+  test("picking Default clears it", async () => {
+    const provider = recordingProvider();
+    const effort = memoryEffort("high");
+    await openWith(provider, effort);
+    await runEffortCommand();
+
+    // Default, Low, Medium, [High]: Tab wraps round to Default.
+    keys.pressTab();
+    keys.pressEnter();
+    await wait(100);
+    await renderOnce();
+
+    expect(effort.saves).toEqual([undefined]);
+    expect(captureCharFrame()).not.toContain("high effort");
+    await say("hello");
+    expect(provider.efforts).toEqual([undefined]);
+  });
+
+  test("a failed save says so and leaves the effort as it was", async () => {
+    const provider = recordingProvider();
+    await openWith(provider, {
+      get: () => "high",
+      set: async () => {
+        throw new Error("disk full");
+      },
+    });
+    await runEffortCommand();
+    keys.pressTab({ shift: true });
+    keys.pressEnter();
+    await wait(100);
+    await renderOnce();
+
+    const frame = captureCharFrame();
+    expect(frame).toContain("Couldn't save the reasoning effort: disk full");
+    expect(frame).toContain("high effort");
   });
 });

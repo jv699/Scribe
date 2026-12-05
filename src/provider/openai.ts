@@ -5,6 +5,7 @@ import type {
   ChatOptions,
   ChatProvider,
   ModelInfo,
+  ReasoningEffort,
   ToolCallDelta,
   UsageInfo,
 } from "./types.ts";
@@ -185,6 +186,27 @@ function authHint(options: OpenAIProviderOptions): string {
   return `The provider rejected the API key from ${options.apiKeyEnv}. Check the key, or change it in Settings.`;
 }
 
+/**
+ * The request fields that carry reasoning effort. OpenAI's `reasoning_effort`
+ * is what most compatible providers read (Gemini, Groq, xAI, Ollama, LM
+ * Studio); OpenRouter takes it nested under `reasoning` instead.
+ */
+export function reasoningEffortFields(baseUrl: string, effort: ReasoningEffort): Record<string, unknown> {
+  const host = hostOf(baseUrl);
+  return host === "openrouter.ai" || host.endsWith(".openrouter.ai")
+    ? { reasoning: { effort } }
+    : { reasoning_effort: effort };
+}
+
+/**
+ * A model without reasoning rejects the effort field with a 400 (or 422), in
+ * words that rarely say so. The hint names the setting the user can change.
+ */
+function effortHint(status: number, effort: ReasoningEffort | undefined): string {
+  if (!effort || (status !== 400 && status !== 422)) return "";
+  return ` Reasoning effort is set to ${effort}, which not every model accepts; /effort in a chat sets it back to Default.`;
+}
+
 /** A base URL's host, for the log: enough to tell providers apart without the path. */
 export function hostOf(baseUrl: string): string {
   try {
@@ -210,11 +232,18 @@ export function createOpenAIProvider(options: OpenAIProviderOptions): ChatProvid
         stream_options: { include_usage: true },
       };
       if (chatOptions?.tools?.length) body["tools"] = chatOptions.tools;
+      const effort = chatOptions?.reasoningEffort;
+      if (effort) Object.assign(body, reasoningEffortFields(baseUrl, effort));
 
       // Never the URL with a query, never the headers: just enough to tell requests apart.
       const where = { host: hostOf(baseUrl), model: options.model };
       const started = performance.now();
-      log("chat.request", { ...where, messages: messages.length, tools: chatOptions?.tools?.length ?? 0 });
+      log("chat.request", {
+        ...where,
+        messages: messages.length,
+        tools: chatOptions?.tools?.length ?? 0,
+        ...(effort ? { effort } : {}),
+      });
 
       let response: Response;
       try {
@@ -245,7 +274,7 @@ export function createOpenAIProvider(options: OpenAIProviderOptions): ChatProvid
         if (response.status === 401 || response.status === 403) {
           throw new ProviderHttpError(`${authHint(options)} ${failure}`, response.status);
         }
-        throw new ProviderHttpError(failure, response.status);
+        throw new ProviderHttpError(failure + effortHint(response.status, effort), response.status);
       }
 
       const streaming = response.headers.get("content-type")?.includes("text/event-stream") ?? false;
@@ -288,14 +317,15 @@ export function createOpenAIProvider(options: OpenAIProviderOptions): ChatProvid
 
 /**
  * Prove a base URL, key, and model work together by making the request a chat
- * would and stopping at the first event of the reply. Rejects with the same
+ * would — reasoning effort included, since a model that rejects it fails every
+ * chat — and stopping at the first event of the reply. Rejects with the same
  * messages a failed chat shows.
  */
-export async function testConnection(options: OpenAIProviderOptions, signal?: AbortSignal): Promise<void> {
-  const reply = createOpenAIProvider(options).streamChat(
-    [{ role: "user", content: "Reply with OK." }],
-    signal ? { signal } : undefined,
-  );
+export async function testConnection(
+  options: OpenAIProviderOptions,
+  chatOptions: Pick<ChatOptions, "signal" | "reasoningEffort"> = {},
+): Promise<void> {
+  const reply = createOpenAIProvider(options).streamChat([{ role: "user", content: "Reply with OK." }], chatOptions);
   for await (const _ of reply) break;
 }
 

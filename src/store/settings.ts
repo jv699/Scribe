@@ -2,6 +2,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { errorMessage } from "../format.ts";
+import { isReasoningEffort, type ReasoningEffort } from "../provider/types.ts";
 
 export interface Settings {
   /** One folder per campaign. */
@@ -15,6 +16,11 @@ export interface Settings {
   model?: string;
   /** Name of the env var holding the API key — never the key itself. */
   apiKeyEnv?: string;
+  /**
+   * Sent with every chat request; unset sends nothing and leaves it to the
+   * provider. Changed with /effort in a chat rather than on the Settings screen.
+   */
+  reasoningEffort?: ReasoningEffort;
   /**
    * Name of the env var holding a Behind the Name key, for real-world names.
    * Unset means DEFAULT_NAMES_KEY_ENV; an unset variable means offline names.
@@ -59,6 +65,8 @@ function settingsFromJson(value: unknown): Settings {
     const candidate = raw[key];
     if (typeof candidate === "string" && candidate.trim() !== "") settings[key] = candidate;
   }
+  // Anything but a known level (a typo, a level from another tool) means unset, not an error.
+  if (isReasoningEffort(raw["reasoningEffort"])) settings.reasoningEffort = raw["reasoningEffort"];
   return settings;
 }
 

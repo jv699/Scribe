@@ -3,6 +3,7 @@ import {
   createOpenAIProvider,
   createProviderFromSettings,
   listModelInfos,
+  reasoningEffortFields,
   listModels,
   ProviderHttpError,
 } from "../src/provider/openai.ts";
@@ -38,6 +39,7 @@ type MockBehavior =
   | "json"
   | "json-tools"
   | "error"
+  | "bad-request"
   | "rate-limit"
   | "tools"
   | "models"
@@ -59,8 +61,14 @@ function usageSseResponse(): Response {
 }
 
 let server: ReturnType<typeof Bun.serve> | null = null;
-let lastRequest: { model?: string; messages?: ChatMessage[]; tools?: unknown; stream_options?: unknown } | null =
-  null;
+let lastRequest: {
+  model?: string;
+  messages?: ChatMessage[];
+  tools?: unknown;
+  stream_options?: unknown;
+  reasoning_effort?: unknown;
+  reasoning?: unknown;
+} | null = null;
 let seenAuth: string | null = null;
 
 /** SSE events: some text, then a split tool call, then [DONE]. */
@@ -135,15 +143,14 @@ async function startServer(behavior: MockBehavior): Promise<string> {
         return new Response("not found", { status: 404 });
       }
       seenAuth = req.headers.get("authorization");
-      lastRequest = (await req.json()) as {
-        model?: string;
-        messages?: ChatMessage[];
-        tools?: unknown;
-        stream_options?: unknown;
-      };
+      lastRequest = (await req.json()) as NonNullable<typeof lastRequest>;
 
       if (behavior === "rate-limit") {
         return new Response(JSON.stringify({ error: { message: "slow down" } }), { status: 429 });
+      }
+      if (behavior === "bad-request") {
+        const message = "Unrecognized request argument supplied: reasoning_effort";
+        return new Response(JSON.stringify({ error: { message } }), { status: 400 });
       }
       if (behavior === "error") {
         return new Response(JSON.stringify({ error: { message: "nope" } }), { status: 401 });
@@ -451,7 +458,7 @@ describe("provider client", () => {
     });
     const verdict = await checkProvider(
       { baseUrl: `http://localhost:${server.port}/v1`, apiKeyEnv: "", model: "m" },
-      50,
+      { timeoutMs: 50 },
     );
     expect(verdict).toBe("No reply after 0.05 seconds. Check the base URL.");
     await Bun.sleep(50);
@@ -502,6 +509,72 @@ describe("provider client", () => {
       type: "usage",
       usage: { promptTokens: 12, completionTokens: 3, totalTokens: 15 },
     });
+  });
+});
+
+describe("reasoning effort", () => {
+  const hi: ChatMessage[] = [{ role: "user", content: "hi" }];
+
+  async function drain(events: AsyncIterable<ChatEvent>): Promise<void> {
+    for await (const _ of events) {
+      // Only the request matters here.
+    }
+  }
+
+  test("is left out of the request unless one is set, so the provider's default stands", async () => {
+    const baseUrl = await startServer("stream");
+    await drain(createOpenAIProvider({ baseUrl, model: "m", apiKey: "k" }).streamChat(hi));
+    expect(lastRequest).not.toHaveProperty("reasoning_effort");
+    expect(lastRequest).not.toHaveProperty("reasoning");
+    // Effort is not a sampling setting: nothing else is changed to stand in for it.
+    expect(lastRequest).not.toHaveProperty("temperature");
+  });
+
+  test("is sent as OpenAI's reasoning_effort", async () => {
+    const baseUrl = await startServer("stream");
+    await drain(createOpenAIProvider({ baseUrl, model: "m", apiKey: "k" }).streamChat(hi, { reasoningEffort: "high" }));
+    expect(lastRequest?.reasoning_effort).toBe("high");
+    expect(lastRequest).not.toHaveProperty("temperature");
+  });
+
+  test("OpenRouter takes it nested under reasoning; everyone else at the top", () => {
+    expect(reasoningEffortFields("https://openrouter.ai/api/v1", "low")).toEqual({ reasoning: { effort: "low" } });
+    expect(reasoningEffortFields("https://api.openai.com/v1", "low")).toEqual({ reasoning_effort: "low" });
+    expect(reasoningEffortFields("http://localhost:11434/v1", "medium")).toEqual({ reasoning_effort: "medium" });
+    // A lookalike host is not OpenRouter.
+    expect(reasoningEffortFields("https://notopenrouter.ai/v1", "high")).toEqual({ reasoning_effort: "high" });
+  });
+
+  test("a rejected request says effort is set and how to turn it off", async () => {
+    const baseUrl = await startServer("bad-request");
+    const provider = createOpenAIProvider({ baseUrl, model: "m", apiKey: "k" });
+    const failure = drain(provider.streamChat(hi, { reasoningEffort: "medium" }));
+    await expect(failure).rejects.toThrow(/reasoning_effort.*Reasoning effort is set to medium.*\/effort/);
+  });
+
+  test("a rejected request without effort gets no effort hint", async () => {
+    const baseUrl = await startServer("bad-request");
+    const provider = createOpenAIProvider({ baseUrl, model: "m", apiKey: "k" });
+    const error = await drain(provider.streamChat(hi)).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ProviderHttpError);
+    expect((error as Error).message).not.toContain("/effort");
+  });
+
+  test("an auth failure is not blamed on effort", async () => {
+    const baseUrl = await startServer("error");
+    const provider = createOpenAIProvider({ baseUrl, model: "m", apiKey: "k" });
+    const error = await drain(provider.streamChat(hi, { reasoningEffort: "high" })).catch((e: unknown) => e);
+    expect((error as Error).message).not.toContain("/effort");
+  });
+
+  test("the connection check sends the effort chats send", async () => {
+    const baseUrl = await startServer("stream");
+    const fields = { baseUrl, apiKeyEnv: "", model: "m" };
+    expect(await checkProvider(fields, { reasoningEffort: "low" })).toBeNull();
+    expect(lastRequest?.reasoning_effort).toBe("low");
+
+    await checkProvider(fields);
+    expect(lastRequest).not.toHaveProperty("reasoning_effort");
   });
 });
 

@@ -9,8 +9,8 @@ export interface ActionDialogOptions {
 
 export interface ActionDialog {
   content: BoxRenderable;
-  /** The first button added receives initial focus. */
-  addButton(label: string, variant: "primary" | "ghost", action: () => void): void;
+  /** The first button added receives initial focus; focus another through the one returned. */
+  addButton(label: string, variant: "primary" | "ghost", action: () => void): Renderable;
   close(): void;
 }
 
@@ -22,7 +22,7 @@ export function makeActionDialog(renderer: CliRenderer, options: ActionDialogOpt
   const buttons: Renderable[] = [];
   let buttonRowAdded = false;
 
-  function addButton(label: string, variant: "primary" | "ghost", action: () => void): void {
+  function addButton(label: string, variant: "primary" | "ghost", action: () => void): Renderable {
     if (!buttonRowAdded) {
       dialog.content.add(buttonRow);
       buttonRowAdded = true;
@@ -32,6 +32,7 @@ export function makeActionDialog(renderer: CliRenderer, options: ActionDialogOpt
     buttonRow.add(button);
     buttons.push(button);
     if (buttons.length === 1) button.focus();
+    return button;
   }
 
   const onKeypress = (key: KeyEvent): void => {

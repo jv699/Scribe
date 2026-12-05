@@ -11,6 +11,7 @@ import { createMarkdownSyntaxStyle } from "../markdown-style.ts";
 import { makeTranscript, type TranscriptActivity } from "../components/transcript.ts";
 import { makePrompt } from "../components/prompt.ts";
 import { showConfirmDialog } from "../components/confirm-dialog.ts";
+import { showEffortDialog } from "../components/effort-dialog.ts";
 import { makeAskWidget, type AskWidget } from "../components/ask-widget.ts";
 import { makeAutocomplete, type CompletionSource } from "../components/autocomplete.ts";
 import { dropUnfinishedAssistant, runAgent, type AgentTool } from "../agent/loop.ts";
@@ -22,7 +23,7 @@ import {
   type AskQuestion,
 } from "../agent/ask.ts";
 import { tokenPrices, usageCost } from "../provider/pricing.ts";
-import type { ChatMessage, ChatProvider, ModelInfo, UsageInfo } from "../provider/types.ts";
+import type { ChatMessage, ChatProvider, ModelInfo, ReasoningEffort, UsageInfo } from "../provider/types.ts";
 import { errorMessage, formatDollars, formatTokenCount } from "../format.ts";
 import type { Screen } from "./screen.ts";
 
@@ -38,6 +39,17 @@ export interface ChatLogStore {
 }
 
 export type ChatState = "idle" | "working" | "awaiting-answer";
+
+/**
+ * The reasoning effort setting, owned outside the screen (it is app-wide and
+ * saved with the settings). Read before every request, so a change applies
+ * from the next turn on.
+ */
+export interface ChatEffort {
+  get(): ReasoningEffort | undefined;
+  /** Persist a new level; undefined is the provider's default. */
+  set(effort: ReasoningEffort | undefined): Promise<void>;
+}
 
 export interface ChatTurnContext {
   systemPrompt?: string;
@@ -90,6 +102,8 @@ export interface ChatScreenOptions {
   onStateChange?: (state: ChatState) => void;
   /** Request navigation away from the chat. The owner remains responsible for disposal. */
   onBack: () => void;
+  /** Sends reasoning effort and adds /effort to change it; omitted, the provider decides. */
+  effort?: ChatEffort;
 }
 
 export interface ChatScreen extends Screen {
@@ -158,6 +172,8 @@ export async function makeChatScreen(renderer: CliRenderer, options: ChatScreenO
   function updateModelHeader(): void {
     if (!options.model) return;
     const parts = [modelInfo?.name ?? options.model];
+    const effort = options.effort?.get();
+    if (effort) parts.push(`${effort} effort`);
     if (lastUsage) {
       const contextLength = modelInfo?.contextLength;
       parts.push(
@@ -178,6 +194,9 @@ export async function makeChatScreen(renderer: CliRenderer, options: ChatScreenO
     if (prices) cumulativeCost += usageCost(prices, usage);
     updateModelHeader();
   }
+
+  // A saved effort shows from the start, before any usage arrives.
+  updateModelHeader();
 
   const syntaxStyle = createMarkdownSyntaxStyle();
   const scrollBox = new ScrollBoxRenderable(renderer, {
@@ -429,6 +448,35 @@ export async function makeChatScreen(renderer: CliRenderer, options: ChatScreenO
     });
   }
 
+  function chooseEffort(effort: ChatEffort): void {
+    modalOpen = true;
+    showEffortDialog(renderer, {
+      current: effort.get(),
+      onPick: (picked) => void applyEffort(effort, picked),
+      onClose: () => {
+        modalOpen = false;
+        prompt.input.focus();
+      },
+    });
+  }
+
+  async function applyEffort(effort: ChatEffort, picked: ReasoningEffort | undefined): Promise<void> {
+    if (picked === effort.get()) return;
+    try {
+      await effort.set(picked);
+    } catch (err) {
+      commandContext.notice(`Couldn't save the reasoning effort: ${errorMessage(err)}`, "danger");
+      return;
+    }
+    if (disposed) return;
+    updateModelHeader();
+    commandContext.notice(
+      picked
+        ? `Reasoning effort set to ${picked} for every chat.`
+        : "Reasoning effort set to Default for every chat: the provider decides.",
+    );
+  }
+
   const commandContext: ChatCommandContext = {
     send: (text) => {
       // An async command can finish after the user has left.
@@ -463,10 +511,15 @@ export async function makeChatScreen(renderer: CliRenderer, options: ChatScreenO
    * they live here because every chat has them. Screen commands come in through
    * `options.commands` and may start a turn through their context's `send`.
    */
+  const effortSetting = options.effort;
   const commands: ChatCommand[] = [
     { name: "clear", description: "Start this conversation over", run: confirmClear },
     // An in-flight turn outlives the screen, so leaving mid-turn is safe.
     { name: "back", description: "Leave the chat", whileBusy: true, run: leave },
+    // Not whileBusy: a turn ending (or asking) under the dialog would take focus from it.
+    ...(effortSetting
+      ? [{ name: "effort", description: "How long the model thinks before answering", run: () => chooseEffort(effortSetting) }]
+      : []),
     ...(options.commands ?? []),
   ];
 
@@ -540,6 +593,8 @@ export async function makeChatScreen(renderer: CliRenderer, options: ChatScreenO
     const configuredTools = turnContext.tools ?? options.tools;
     const systemPrompt = turnContext.systemPrompt ?? options.systemPrompt;
     const agentTools = configuredTools && configuredTools.length > 0 ? configuredTools : null;
+    // Read once per turn: a change made mid-turn applies from the next one.
+    const reasoningEffort = options.effort?.get();
     // The agent loop supplies its own assistant messages through onMessage.
     if (!agentTools) messages.push({ role: "assistant", content: "" });
     render();
@@ -552,6 +607,7 @@ export async function makeChatScreen(renderer: CliRenderer, options: ChatScreenO
             provider: options.provider,
             ...(systemPrompt !== undefined ? { systemPrompt } : {}),
             tools: agentTools,
+            ...(reasoningEffort ? { reasoningEffort } : {}),
             onText: (delta) => appendStreamed(delta),
             // Preserve message identity so the final splice reuses rendered rows.
             onMessage: (message) => {
@@ -584,7 +640,7 @@ export async function makeChatScreen(renderer: CliRenderer, options: ChatScreenO
             ? [{ role: "system", content: systemPrompt }, ...messages]
             : messages;
         beginThinking();
-        for await (const event of options.provider.streamChat(context)) {
+        for await (const event of options.provider.streamChat(context, reasoningEffort ? { reasoningEffort } : {})) {
           if (event.type === "text") appendStreamed(event.delta);
           else if (event.type === "usage") recordUsage(event.usage);
         }
