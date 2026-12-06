@@ -157,6 +157,9 @@ export function makeCombobox(ctx: RenderContext, options: ComboboxOptions): Comb
 
     if (selected < offset) offset = selected;
     else if (selected >= offset + limit) offset = selected - limit + 1;
+    // A limit that grew since the last paint (a resize, the form scrolled) would
+    // otherwise leave the window hanging past the end of the list.
+    offset = Math.max(0, Math.min(offset, filtered.length - shown));
 
     const labelWidth = filtered.reduce((width, item) => Math.max(width, labelOf(item).length), 0);
     for (const [i, row] of rows.entries()) {

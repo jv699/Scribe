@@ -46,6 +46,8 @@ layout and config format may still change between minor versions.
 
 ### Fixes
 
+- The agent may now take 20 rounds of tool calls in a turn, up from 10,
+  before Scribe stops it.
 - An error a provider sends partway through a reply is now shown, instead of
   the reply just stopping. ScribeBench marks that run failed or rate limited.
 - Tool calls work with providers that leave out their index or id, or send

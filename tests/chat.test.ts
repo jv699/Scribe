@@ -10,7 +10,7 @@ import { makeAskChannel } from "../src/agent/ask.ts";
 import { resolveTools } from "../src/agent/tools/index.ts";
 import type { CompletionItem, CompletionSource } from "../src/components/autocomplete.ts";
 import { filterCompletions } from "../src/completions.ts";
-import { reasoningHeadline, reasoningTail } from "../src/components/transcript.ts";
+import { makeHeadlineReader, reasoningHeadline, reasoningTail } from "../src/components/transcript.ts";
 
 let renderer: TestRenderer;
 let captureCharFrame: () => string;
@@ -527,6 +527,29 @@ describe("chat screen", () => {
       expect(reasoningHeadline("**Planning**\n\nText.\n\n**Develop")).toBe("Planning");
     });
 
+    test("reasoning that opens with a bold label isn't a title, so it reads as a sentence", () => {
+      expect(reasoningHeadline("**Goal:** draft three NPCs for the tavern.\nThen check the notes.")).toBe(
+        "Goal: draft three NPCs for the tavern",
+      );
+      expect(reasoningHeadline("**Goal:** draft three")).toBe("Goal: draft three");
+    });
+
+    test("read delta by delta, it gives what reading the whole text at each point would", () => {
+      const text =
+        "Hmm, a heist. **Big** one.\n\n**Reading the room**\n\nThe table wants a twist.\n**Goal:** a vault.\n\n**Picking a vault**\nSky barge.";
+      for (const size of [1, 2, 3, 7]) {
+        const read = makeHeadlineReader();
+        for (let end = size; end < text.length + size; end += size) {
+          const sofar = text.slice(0, end);
+          expect(read(sofar)).toBe(reasoningHeadline(sofar));
+        }
+      }
+      // A text that doesn't continue the last one starts over.
+      const read = makeHeadlineReader();
+      read("**Old title**\nMore and more text.");
+      expect(read("Fresh start.")).toBe("Fresh start");
+    });
+
     test("untitled reasoning gives its first sentence, end stop dropped", () => {
       expect(reasoningHeadline("  Okay, the user wants a heist. Let me think.")).toBe("Okay, the user wants a heist");
       expect(reasoningHeadline("Hmm, *three* players\nso balance")).toBe("Hmm, three players");
@@ -545,6 +568,13 @@ describe("chat screen", () => {
     test("a title still streaming in is left out, and a word wider than the row is split", () => {
       expect(reasoningTail("Some thought.\n\n**Picking a va", 40)).toEqual(["Some thought."]);
       expect(reasoningTail("abcdefghij", 4)).toEqual(["abcd", "efgh", "ij"]);
+    });
+
+    test("a line that only opens with bold stays, even as the last one", () => {
+      expect(reasoningTail("Plan the tavern.\n**Note:** keep it short.", 80)).toEqual([
+        "Plan the tavern.",
+        "Note: keep it short.",
+      ]);
     });
 
     test("nothing fits nowhere", () => {

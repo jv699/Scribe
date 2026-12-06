@@ -34,26 +34,64 @@ export interface TranscriptActivity {
 }
 
 /** A bold line on its own: how OpenAI-family models title each part of their reasoning summary. */
-const TITLE_LINE = /^[ \t]*\*\*(.+?)\*\*[ \t]*$/gm;
+const TITLE_LINE = /^\*\*((?:(?!\*\*).)+)\*\*$/;
 
 /** Drops markdown emphasis and code marks and folds whitespace, for a one-line label. */
 function plainLine(text: string): string {
   return text.replace(/[*_`]+/g, "").replace(/\s+/g, " ").trim();
 }
 
+/** The title `line` is, or null when it is anything else ("**Goal:** draft it" included). */
+function titleOf(line: string): string | null {
+  const match = TITLE_LINE.exec(line.trim());
+  return match ? plainLine(match[1]!) : null;
+}
+
+/** A line that has opened a bold run whose closing stars haven't arrived: a title still streaming in. */
+function isOpenTitle(line: string): boolean {
+  const trimmed = line.trim();
+  return trimmed.startsWith("**") && !trimmed.slice(2).includes("**");
+}
+
+/** The first sentence of the first line, end stop dropped; nothing while that line is an unfinished title. */
+function firstSentence(text: string): string {
+  const start = text.search(/\S/);
+  if (start < 0) return "";
+  const end = text.indexOf("\n", start);
+  const first = text.slice(start, end < 0 ? undefined : end);
+  if (end < 0 && isOpenTitle(first)) return "";
+  return plainLine(/^(.*?)[.!?](\s|$)/.exec(first)?.[1] ?? first);
+}
+
 /**
- * The one line an activity row shows for its reasoning: the latest complete
- * bold title, when the model writes them, else the first sentence (its end
- * stop dropped). A title still streaming shows nothing rather than a stub.
+ * Reads an activity's headline as its reasoning grows: the latest complete
+ * title, when the model writes them, else the first sentence. Lines already
+ * read are never read again, so a long stream costs no more per delta than a
+ * short one. Each call's text must extend the last one's — reasoning only
+ * grows — and a shorter text starts over.
  */
+export function makeHeadlineReader(): (text: string) => string {
+  /** Where the lines not yet read begin; everything before ends in a newline. */
+  let read = 0;
+  /** The latest title among the lines already read. */
+  let title: string | null = null;
+  return (text) => {
+    if (text.length < read) {
+      read = 0;
+      title = null;
+    }
+    for (let end = text.indexOf("\n", read); end >= 0; end = text.indexOf("\n", read)) {
+      title = titleOf(text.slice(read, end)) ?? title;
+      read = end + 1;
+    }
+    // The line still streaming counts once it is a whole title.
+    return titleOf(text.slice(read)) ?? title ?? firstSentence(text);
+  };
+}
+
+/** `makeHeadlineReader` for one whole text. A title still streaming shows nothing rather than a stub. */
 export function reasoningHeadline(text: string): string {
-  const titles = [...text.matchAll(TITLE_LINE)];
-  const title = titles.at(-1)?.[1];
-  if (title !== undefined) return plainLine(title);
-  const first = text.trim().split("\n")[0] ?? "";
-  if (first.startsWith("**")) return "";
-  const sentence = /^(.*?)[.!?](\s|$)/.exec(first)?.[1] ?? first;
-  return plainLine(sentence);
+  return makeHeadlineReader()(text);
 }
 
 /** How many lines of reasoning a live thinking row shows beneath itself. */
@@ -76,19 +114,23 @@ function wrapLine(line: string, width: number): string[] {
 
 /**
  * The last `rows` lines of reasoning as they'd wrap at `width`, without its
- * titles (the headline has those) or blank lines. Works back from the end, so
- * a long stream costs no more per delta than a short one.
+ * titles (the headline has those) or blank lines. Works back from the end and
+ * stops once it has enough, so it reads only the lines it shows; a long
+ * paragraph is wrapped whole, so its breaks don't shift as it grows.
  */
 export function reasoningTail(text: string, width: number, rows: number = REASONING_TAIL_ROWS): string[] {
   if (width < 1 || rows < 1) return [];
-  const lines = text.split("\n");
   const tail: string[] = [];
-  for (let i = lines.length - 1; i >= 0 && tail.length < rows; i--) {
-    const raw = lines[i]!.trim();
-    // A title, finished or still streaming in.
-    if (raw.startsWith("**") && (i === lines.length - 1 || /^\*\*.+\*\*$/.test(raw))) continue;
-    const line = plainLine(raw);
-    if (line !== "") tail.unshift(...wrapLine(line, width));
+  let end = text.length;
+  while (end >= 0 && tail.length < rows) {
+    const start = end > 0 ? text.lastIndexOf("\n", end - 1) + 1 : 0;
+    const line = text.slice(start, end);
+    const streamingTitle = end === text.length && isOpenTitle(line);
+    if (titleOf(line) === null && !streamingTitle) {
+      const plain = plainLine(line);
+      if (plain !== "") tail.unshift(...wrapLine(plain, width));
+    }
+    end = start - 1;
   }
   return tail.slice(-rows);
 }
@@ -264,6 +306,7 @@ export function makeTranscript(renderer: CliRenderer, options: TranscriptOptions
     let label = `${present}…`;
     let reasoningText = "";
     let title = "";
+    const readHeadline = makeHeadlineReader();
     let settled = false;
     function paint(): void {
       if (activityNode.isDestroyed) return;
@@ -291,7 +334,7 @@ export function makeTranscript(renderer: CliRenderer, options: TranscriptOptions
         // A replay re-sends the whole text on every refresh.
         if (activityNode.isDestroyed || text === reasoningText) return;
         reasoningText = text;
-        title = reasoningHeadline(text);
+        title = readHeadline(text);
         paint();
       },
     };
