@@ -16,6 +16,20 @@ layout and config format may still change between minor versions.
   on Default. A model that rejects it says so, and Settings' connection check
   uses it too.
 
+### Print mode
+
+- `scribe -p "<prompt>"` sends one prompt to the agent without opening the
+  UI, prints the answer, and exits. It plans at the Drafting Table by
+  default, or in a campaign session with `--campaign <name>` (and
+  `--session <n>`, else the newest). The session's conversation picks up where
+  the app left it, and the app picks up where print mode left it. Piped input
+  is added below the prompt. `--output json` prints the answer with the tools
+  called and the tokens used. The exit code tells a bad command (1), a provider
+  or agent error (2), and an agent that hit its tool-call limit (3) apart. The
+  agent can't ask questions here, so it works from its own assumptions and
+  says what it assumed. Before Scribe has been set up, print mode says so instead
+  of trying a request.
+
 ### Fixes
 
 - An error a provider sends partway through a reply is now shown, instead of
@@ -23,8 +37,10 @@ layout and config format may still change between minor versions.
 - Tool calls work with providers that leave out their index or id, or send
   `null` for no arguments, and a reply's last piece is no longer lost when the
   provider ends the stream abruptly.
-- A config file that exists but can't be read stops Scribe with a message
-  instead of being replaced with defaults.
+- A config file that exists but can't be read, or isn't valid JSON, stops
+  Scribe with a message instead of being replaced with defaults. Before,
+  a typo in a hand-edited config started Scribe on default settings without a
+  word, and saving Settings then wrote them over the file.
 - Undoing an edit in Settings brings the connection check's result back.
 - The debug log no longer holds credentials that are part of a base URL.
 

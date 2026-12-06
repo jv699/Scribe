@@ -56,9 +56,7 @@ const OPTIONAL_STRING_SETTINGS = [
 ] as const satisfies readonly (keyof Settings)[];
 
 /** Accept only well-typed values from hand-edited config. */
-function settingsFromJson(value: unknown): Settings {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return { ...DEFAULT_SETTINGS };
-  const raw = value as Record<string, unknown>;
+function settingsFromJson(raw: Record<string, unknown>): Settings {
   const settings: Settings = { ...DEFAULT_SETTINGS };
 
   for (const key of [...DIR_SETTINGS, ...OPTIONAL_STRING_SETTINGS]) {
@@ -77,7 +75,7 @@ export function defaultConfigDir(): string {
   return join(homedir(), ".config", "scribe");
 }
 
-function defaultConfigPath(): string {
+export function defaultConfigPath(): string {
   return join(defaultConfigDir(), "config.json");
 }
 
@@ -93,19 +91,53 @@ export function abbreviateHome(path: string): string {
   return path;
 }
 
+/** How the config file was found: `created` on a first run, when the defaults were just written. */
+export type ConfigStatus = "loaded" | "created";
+
+/** The config file's object, or null when the text isn't a JSON object. */
+function parseConfigObject(raw: string): Record<string, unknown> | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
+    ? (parsed as Record<string, unknown>)
+    : null;
+}
+
 /**
  * Load settings, creating the config file (and campaigns dir) with defaults
  * on first run. `configPath` is injectable for tests.
  */
 export async function loadSettings(configPath: string = defaultConfigPath()): Promise<Settings> {
+  return (await loadSettingsWithStatus(configPath)).settings;
+}
+
+/**
+ * `loadSettings`, also saying whether this was a first run. The UI shows the
+ * defaults on its Settings screen; print mode has no screen, so it refuses to
+ * run on settings the user never chose.
+ *
+ * A config that isn't a JSON object throws, like one that can't be read:
+ * starting on defaults hid the problem, and saving Settings then wrote the
+ * defaults over the user's file. Scribe only writes valid JSON, so a broken
+ * file was hand-edited, and whoever edited it can fix it.
+ */
+export async function loadSettingsWithStatus(
+  configPath: string = defaultConfigPath(),
+): Promise<{ settings: Settings; status: ConfigStatus }> {
   const raw = await readConfig(configPath);
   let settings: Settings = { ...DEFAULT_SETTINGS };
   if (raw !== null) {
-    try {
-      settings = settingsFromJson(JSON.parse(raw) as unknown);
-    } catch {
-      // Corrupt config — keep defaults rather than crash at startup.
+    const config = parseConfigObject(raw);
+    if (!config) {
+      throw new Error(
+        `${abbreviateHome(configPath)} isn't valid JSON. Fix it, or move it aside and Scribe will start with fresh settings.`,
+      );
     }
+    settings = settingsFromJson(config);
   }
 
   for (const key of DIR_SETTINGS) settings[key] = expandHome(settings[key]);
@@ -117,7 +149,7 @@ export async function loadSettings(configPath: string = defaultConfigPath()): Pr
   if (raw === null) await writeConfig(settings, configPath);
   await ensureDirs(settings);
 
-  return settings;
+  return { settings, status: raw === null ? "created" : "loaded" };
 }
 
 /**
@@ -155,9 +187,8 @@ export async function saveSettings(settings: Settings, configPath: string = defa
 /**
  * Change only `reasoningEffort` in the file, leaving everything else as it is
  * on disk: hand edits made while Scribe runs and keys this version doesn't
- * know survive, and no folders are created. A file that isn't a JSON object is
- * refused rather than replaced — Scribe started on defaults in that case, and
- * writing those out would lose the user's config.
+ * know survive, and no folders are created. A file that isn't a JSON object —
+ * broken by hand since Scribe started — is refused rather than replaced.
  */
 export async function saveReasoningEffort(
   effort: ReasoningEffort | undefined,
@@ -166,16 +197,9 @@ export async function saveReasoningEffort(
   const raw = await readConfig(configPath);
   let config: Record<string, unknown> = {};
   if (raw !== null) {
-    let parsed: unknown = null;
-    try {
-      parsed = JSON.parse(raw);
-    } catch {
-      // Refused below with the same words as any other non-object.
-    }
-    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-      throw new Error(`${abbreviateHome(configPath)} isn't valid JSON; fix or remove it first`);
-    }
-    config = parsed as Record<string, unknown>;
+    const parsed = parseConfigObject(raw);
+    if (!parsed) throw new Error(`${abbreviateHome(configPath)} isn't valid JSON; fix or remove it first`);
+    config = parsed;
   }
   if (effort) config["reasoningEffort"] = effort;
   else delete config["reasoningEffort"];

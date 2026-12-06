@@ -9,7 +9,13 @@ import { loadInstructions, loadOneshotInstructions, loadPromptOverride } from ".
 import { readSessionNotes, type Session } from "../store/sessions.ts";
 import type { Settings } from "../store/settings.ts";
 import { listSources } from "../store/sources.ts";
-import { CORE_BENCH_PROMPT, CORE_CAMPAIGN_PROMPT, CORE_ONESHOT_PROMPT, NAMING_RULE } from "./prompts.ts";
+import {
+  CORE_BENCH_PROMPT,
+  CORE_CAMPAIGN_PROMPT,
+  CORE_ONESHOT_PROMPT,
+  CORE_ONESHOT_UNATTENDED_PROMPT,
+  NAMING_RULE,
+} from "./prompts.ts";
 
 /** Omit the source section when no library is configured or indexed. */
 async function sourcesSection(sourcesDir: string | undefined): Promise<string> {
@@ -145,8 +151,12 @@ anything that will matter for future sessions.
 ${instructions}`;
 }
 
-export async function buildOneshotSystemPrompt(settings: Settings): Promise<string> {
-  const base = await core(CORE_ONESHOT_PROMPT, settings.oneshotPromptOverride);
+/** `unattended` (print mode) uses the core that delivers a finished plan instead of exploring one. */
+export async function buildOneshotSystemPrompt(settings: Settings, unattended = false): Promise<string> {
+  const base = await core(
+    unattended ? CORE_ONESHOT_UNATTENDED_PROMPT : CORE_ONESHOT_PROMPT,
+    settings.oneshotPromptOverride,
+  );
   const sources = await sourcesSection(settings.sourcesDir);
   const instructions = instructionsSection(await loadOneshotInstructions());
   return `${base}${sources}${instructions}`;
