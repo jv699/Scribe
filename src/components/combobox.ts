@@ -32,6 +32,12 @@ export interface ComboboxOptions {
   onPick?: () => void;
   onError?: (message: string) => void;
   maxRows?: number;
+  /**
+   * Rows free below the field right now, when something can cut the dropdown
+   * off (a scroll box's edge). It then shows at most that many — never fewer
+   * than one — and scrolls within them, rather than hiding the selection.
+   */
+  roomBelow?: () => number;
 }
 
 export interface Combobox {
@@ -145,11 +151,12 @@ export function makeCombobox(ctx: RenderContext, options: ComboboxOptions): Comb
 
   function paintRows(): void {
     message.visible = false;
-    const shown = Math.min(maxRows, filtered.length);
+    const limit = Math.max(1, Math.min(maxRows, options.roomBelow?.() ?? maxRows));
+    const shown = Math.min(limit, filtered.length);
     popup.height = shown;
 
     if (selected < offset) offset = selected;
-    else if (selected >= offset + maxRows) offset = selected - maxRows + 1;
+    else if (selected >= offset + limit) offset = selected - limit + 1;
 
     const labelWidth = filtered.reduce((width, item) => Math.max(width, labelOf(item).length), 0);
     for (const [i, row] of rows.entries()) {

@@ -10,6 +10,46 @@ import type { ActiveOneshot } from "./agent/tools/types.ts";
 import { errorMessage } from "./format.ts";
 import type { ChatCommand } from "./screens/chat.ts";
 
+/** A "show thinking" setting as /thinking sees it: where it applies, and how to read and save it. */
+export interface ThinkingSetting {
+  /** Where the setting applies, for the confirmation: "campaign sessions". */
+  where: string;
+  get(): boolean;
+  /**
+   * Takes effect at once for the whole app (later chats too), then saves;
+   * rejects if it couldn't be saved, leaving the change in place until restart.
+   */
+  set(show: boolean): Promise<void>;
+}
+
+/**
+ * /thinking flips this chat's "show thinking" setting: the open transcript
+ * shows or hides the reasoning at once (earlier turns too), and the setting
+ * is saved, so it holds for later chats of the same kind. Allowed mid-turn,
+ * since a reply's reasoning is exactly what someone may want to hide.
+ */
+export function thinkingCommand(setting: ThinkingSetting): ChatCommand {
+  return {
+    name: "thinking",
+    description: "Show or hide the model's reasoning",
+    whileBusy: true,
+    run: async (chat) => {
+      const show = !setting.get();
+      chat.setShowThinking(show);
+      const state = show ? "shown" : "hidden";
+      try {
+        await setting.set(show);
+        chat.notice(`Thinking is now ${state} in ${setting.where}.`);
+      } catch (error) {
+        chat.notice(
+          `Thinking is now ${state} in ${setting.where} until Scribe restarts — the setting couldn't be saved: ${errorMessage(error)}`,
+          "danger",
+        );
+      }
+    },
+  };
+}
+
 export const SAVE_REQUEST = "Save this plan.";
 export const MAP_REQUEST = "Draw the full-page map for this plan.";
 

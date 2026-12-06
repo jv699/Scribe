@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { InputRenderable, type Renderable } from "@opentui/core";
-import { type createMockKeys, type TestRenderer } from "@opentui/core/testing";
+import { createMockMouse, type createMockKeys, type TestRenderer } from "@opentui/core/testing";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { setupRenderer, wait } from "./helpers/renderer.ts";
@@ -16,6 +16,8 @@ let keys: ReturnType<typeof createMockKeys>;
 let current: Screen | null = null;
 let saved: Settings | null = null;
 let wentBack = false;
+/** The "Show thinking" toggles, between the last text field and Save. */
+const TOGGLES = 3;
 
 
 beforeEach(async () => {
@@ -134,7 +136,7 @@ describe("settings screen", () => {
 
     await keys.typeText("https://ollama.local/v1", 5); // base URL
     await keys.pressKeys(["TAB"], 20); // -> key
-    await keys.pressKeys(Array(7).fill("TAB"), 20); // -> model, dir, one-shots, sources, bench, names key, Save
+    await keys.pressKeys(Array(7 + TOGGLES).fill("TAB"), 20); // -> model, dir, one-shots, sources, bench, names key, toggles, Save
     keys.pressEnter();
     await wait();
 
@@ -154,7 +156,7 @@ describe("settings screen", () => {
     await keys.pressKeys(Array(6).fill("TAB"), 10); // -> bench
     const bench = settingsInputs().find((input) => input.focused)!;
     bench.value = "/tmp/bench";
-    await keys.pressKeys(["TAB", "TAB"], 10); // -> names key -> Save
+    await keys.pressKeys(Array(2 + TOGGLES).fill("TAB"), 10); // -> names key -> toggles -> Save
     keys.pressEnter();
     await wait();
     expect(saved?.benchDir).toBe("/tmp/bench");
@@ -167,7 +169,7 @@ describe("settings screen", () => {
     await keys.pressKeys(Array(7).fill("TAB"), 10); // -> names key
     const names = settingsInputs().find((input) => input.focused)!;
     names.value = "MY_NAMES_KEY";
-    await keys.pressKeys(["TAB"], 10); // -> Save
+    await keys.pressKeys(Array(1 + TOGGLES).fill("TAB"), 10); // -> toggles -> Save
     keys.pressEnter();
     await wait();
     expect(saved?.namesApiKeyEnv).toBe("MY_NAMES_KEY");
@@ -177,7 +179,7 @@ describe("settings screen", () => {
     await open({ campaignsDir: "/tmp/x", oneshotsDir: "/tmp/o", sourcesDir: "/tmp/s", namesApiKeyEnv: "OLD_KEY" });
     await keys.pressKeys(Array(7).fill("TAB"), 10); // -> names key
     settingsInputs().find((input) => input.focused)!.value = "";
-    await keys.pressKeys(["TAB"], 10); // -> Save
+    await keys.pressKeys(Array(1 + TOGGLES).fill("TAB"), 10); // -> toggles -> Save
     keys.pressEnter();
     await wait();
     expect(saved).not.toBeNull();
@@ -189,7 +191,7 @@ describe("settings screen", () => {
     await keys.pressKeys(Array(7).fill("TAB"), 10); // -> names key
     const names = settingsInputs().find((input) => input.focused)!;
     names.value = "sk-abcdef1234567890abcdef1234567890";
-    await keys.pressKeys(["TAB"], 10); // -> Save
+    await keys.pressKeys(Array(1 + TOGGLES).fill("TAB"), 10); // -> toggles -> Save
     keys.pressEnter();
     await wait();
     await renderOnce();
@@ -203,7 +205,7 @@ describe("settings screen", () => {
   test("saving returns to the menu", async () => {
     await open({ campaignsDir: "/tmp/x", oneshotsDir: "/tmp/o", sourcesDir: "/tmp/s" });
     await keys.typeText("http://localhost:11434/v1", 5); // base URL
-    await keys.pressKeys(Array(8).fill("TAB"), 20); // -> Save
+    await keys.pressKeys(Array(8 + TOGGLES).fill("TAB"), 20); // -> Save
     keys.pressEnter();
     await wait();
     expect(saved?.baseUrl).toBe("http://localhost:11434/v1");
@@ -214,7 +216,7 @@ describe("settings screen", () => {
     await open({ campaignsDir: "/tmp/x", oneshotsDir: "/tmp/o", sourcesDir: "/tmp/s" }, () => {
       throw new Error("disk full");
     });
-    await keys.pressKeys(Array(8).fill("TAB"), 10);
+    await keys.pressKeys(Array(8 + TOGGLES).fill("TAB"), 10);
     keys.pressEnter();
     await wait();
     await renderOnce();
@@ -232,7 +234,7 @@ describe("settings screen", () => {
       },
     );
 
-    await keys.pressKeys(Array(8).fill("TAB"), 10);
+    await keys.pressKeys(Array(8 + TOGGLES).fill("TAB"), 10);
     keys.pressEnter();
     await wait(60);
     await renderOnce();
@@ -735,7 +737,7 @@ describe("settings screen", () => {
     const [, keyInput] = settingsInputs();
     keyInput!.value = "sk-proj-abc123DEF456ghi789";
 
-    await keys.pressKeys(Array(8).fill("TAB"), 10); // -> Save
+    await keys.pressKeys(Array(8 + TOGGLES).fill("TAB"), 10); // -> Save
     keys.pressEnter();
     await wait();
     await renderOnce();
@@ -753,7 +755,7 @@ describe("settings screen", () => {
     const [, keyInput] = settingsInputs();
     keyInput!.value = "MY-KEY";
 
-    await keys.pressKeys(Array(8).fill("TAB"), 10);
+    await keys.pressKeys(Array(8 + TOGGLES).fill("TAB"), 10);
     keys.pressEnter();
     await wait();
     await renderOnce();
@@ -782,7 +784,7 @@ describe("settings screen", () => {
     const dirInput = settingsInputs()[3]!;
     dirInput.value = "~Scribe";
 
-    await keys.pressKeys(Array(8).fill("TAB"), 10); // -> Save
+    await keys.pressKeys(Array(8 + TOGGLES).fill("TAB"), 10); // -> Save
     keys.pressEnter();
     await wait();
     await renderOnce();
@@ -798,7 +800,7 @@ describe("settings screen", () => {
     const dirInput = settingsInputs()[3]!;
     expect(dirInput.value).toBe("~/Scribe");
 
-    await keys.pressKeys(Array(8).fill("TAB"), 10);
+    await keys.pressKeys(Array(8 + TOGGLES).fill("TAB"), 10);
     keys.pressEnter();
     await wait();
     expect(saved?.campaignsDir).toBe(join(home, "Scribe"));
@@ -807,7 +809,7 @@ describe("settings screen", () => {
   test("a base URL without a scheme is refused", async () => {
     await open({ campaignsDir: "/tmp/x", oneshotsDir: "/tmp/o", sourcesDir: "/tmp/s" });
     await keys.typeText("api.example.com/v1", 5);
-    await keys.pressKeys(Array(8).fill("TAB"), 10);
+    await keys.pressKeys(Array(8 + TOGGLES).fill("TAB"), 10);
     keys.pressEnter();
     await wait();
     await renderOnce();
@@ -820,7 +822,7 @@ describe("settings screen", () => {
   describe("Test connection", () => {
     /** Tab from the base URL field to the Test connection button and press it. */
     async function pressTest(): Promise<void> {
-      await keys.pressKeys(Array(9).fill("TAB"), 10);
+      await keys.pressKeys(Array(9 + TOGGLES).fill("TAB"), 10);
       keys.pressEnter();
       await wait();
       await renderOnce();
@@ -1092,7 +1094,7 @@ describe("settings screen", () => {
         keys.pressKey("TAB"); // pick: a check starts
         await wait(20);
         settingsInputs()[0]!.value = "not a url"; // stale while in flight
-        await keys.pressKeys(Array(7).fill("TAB"), 10); // -> Test connection
+        await keys.pressKeys(Array(7 + TOGGLES).fill("TAB"), 10); // -> Test connection
         keys.pressEnter();
         await wait(250);
         await renderOnce();
@@ -1135,19 +1137,97 @@ describe("settings screen", () => {
     });
   });
 
-  test("the whole form fits an 80x24 terminal", async () => {
+  test("at 80x24 the settings scroll under a fixed footer, following focus", async () => {
     renderer.destroy();
     ({ renderer, keys, captureCharFrame, renderOnce } = await setupRenderer({ width: 80, height: 24 }));
     await open({ campaignsDir: "/tmp/x", oneshotsDir: "/tmp/o", sourcesDir: "/tmp/s" });
 
-    const lines = captureCharFrame().split("\n");
-    const row = (text: string): number => lines.findIndex((line) => line.includes(text));
-    expect(row("Sources directory")).toBeGreaterThan(row("Base URL"));
+    const lines = (): string[] => captureCharFrame().split("\n");
+    const row = (text: string): number => lines().findIndex((line) => line.includes(text));
+    const saveRow = row("│  Save  │");
+    expect(row("Base URL")).toBeGreaterThan(-1);
     expect(row("Names key env var")).toBeGreaterThan(row("Bench directory"));
+    // The last toggle is below the fold.
+    expect(row("ScribeBench")).toBe(-1);
     // Buttons keep all three rows: border, label, border.
-    expect(lines[row("Save") - 1]).toContain("┌");
-    expect(lines[row("Save")]).toContain("│  Save  │");
-    expect(lines[row("Save") + 1]).toContain("└");
+    expect(lines()[saveRow - 1]).toContain("┌");
+    expect(lines()[saveRow + 1]).toContain("└");
+
+    await keys.pressKeys(Array(7 + TOGGLES).fill("TAB"), 10); // -> the last toggle
+    await renderOnce();
+    expect(row("ScribeBench")).toBeGreaterThan(row("Names key env var"));
+    expect(row("Base URL")).toBe(-1);
+    expect(row("│  Save  │")).toBe(saveRow);
+
+    await keys.pressKeys(Array(4).fill("TAB"), 10); // -> Save, Test connection, Cancel, and around to the top
+    await renderOnce();
+    expect(settingsInputs()[0]?.focused).toBe(true);
+    expect(row("Base URL")).toBeGreaterThan(-1);
+  });
+
+  test("in a short terminal the title keeps its row and a dropdown fits what's visible, following the selection", async () => {
+    renderer.destroy();
+    ({ renderer, keys, captureCharFrame, renderOnce } = await setupRenderer({ width: 80, height: 11 }));
+    await open({ campaignsDir: "/tmp/x", oneshotsDir: "/tmp/o", sourcesDir: "/tmp/s" });
+    const lines = (): string[] => captureCharFrame().split("\n");
+    expect(lines()[1]).toContain("Settings");
+    const footer = lines().slice(lines().findIndex((line) => line.includes(HELP.baseUrl)));
+
+    keys.pressArrow("down"); // browse the presets, starting on OpenAI
+    await wait(20);
+    await renderOnce();
+    let frame = captureCharFrame();
+    expect(frame).toContain("OpenAI ");
+    expect(frame).toContain("OpenRouter");
+    // Two rows of room below the field, so two rows of list.
+    expect(frame).not.toContain("Anthropic");
+
+    await keys.pressKeys(["ARROW_DOWN", "ARROW_DOWN", "ARROW_DOWN"], 10); // -> Google Gemini
+    await renderOnce();
+    frame = captureCharFrame();
+    expect(frame).toContain("Google Gemini");
+    expect(frame).not.toContain("OpenRouter");
+    // Nothing below the form moved or was painted over.
+    expect(lines().slice(lines().length - footer.length)).toEqual(footer);
+  });
+
+  test("the Show thinking toggles start from the settings and save what they show", async () => {
+    await open({ campaignsDir: "/tmp/x", oneshotsDir: "/tmp/o", sourcesDir: "/tmp/s", showThinkingOneshot: false });
+    await keys.pressKeys(Array(8).fill("TAB"), 10); // -> Campaign sessions
+    await renderOnce();
+    expect(captureCharFrame()).toContain("[x] Campaign sessions");
+    expect(captureCharFrame()).toContain(HELP.showThinkingCampaign);
+    keys.pressKey(" "); // off
+    await keys.pressKeys(["TAB"], 10); // -> Drafting Table
+    await renderOnce();
+    expect(captureCharFrame()).toContain("[ ] Drafting Table");
+    keys.pressEnter(); // on
+    await renderOnce();
+    expect(captureCharFrame()).toContain("[ ] Campaign sessions");
+    expect(captureCharFrame()).toContain("[x] Drafting Table");
+
+    await keys.pressKeys(["TAB", "TAB"], 10); // -> ScribeBench -> Save
+    keys.pressEnter();
+    await wait();
+    expect(saved).toMatchObject({ showThinkingCampaign: false, showThinkingOneshot: true, showThinkingBench: true });
+  });
+
+  test("a click flips a toggle, and a flipped toggle is an unsaved edit", async () => {
+    await open({ campaignsDir: "/tmp/x", oneshotsDir: "/tmp/o", sourcesDir: "/tmp/s" });
+    await keys.pressKeys(Array(9).fill("TAB"), 10); // -> Drafting Table, scrolling it into view
+    await keys.pressKeys(["TAB", "TAB"], 10); // -> Save: a click must flip it without focus there
+    await renderOnce();
+    const lines = captureCharFrame().split("\n");
+    const y = lines.findIndex((line) => line.includes("[x] Drafting Table"));
+    await createMockMouse(renderer).click(lines[y]!.indexOf("Drafting Table"), y);
+    await renderOnce();
+    expect(captureCharFrame()).toContain("[ ] Drafting Table");
+
+    keys.pressKey("ESCAPE");
+    await wait();
+    await renderOnce();
+    expect(captureCharFrame()).toContain("Save changes to settings?");
+    expect(wentBack).toBe(false);
   });
 
   test("every help line fits the one-row hint at 80 columns", () => {
@@ -1164,14 +1244,15 @@ describe("settings screen", () => {
     await open({ campaignsDir: "/tmp/x", oneshotsDir: "/tmp/o", sourcesDir: "/tmp/s" }, () => {
       throw new Error(message);
     });
-    const labels = ["Base URL", "Model", "Campaigns directory", "Names key env var", "│  Save  │"];
+    const labels = ["Model", "Campaigns directory", "Names key env var", "Show thinking", "│  Save  │"];
     const rows = (): number[] => {
       const lines = captureCharFrame().split("\n");
       return labels.map((label) => lines.findIndex((line) => line.includes(label)));
     };
+    await keys.pressKeys(Array(8 + TOGGLES).fill("TAB"), 10); // -> Save
+    await renderOnce();
+    // Tabbing through the toggles scrolled the form; from here, nothing may move.
     const before = rows();
-
-    await keys.pressKeys(Array(8).fill("TAB"), 10); // -> Save
     keys.pressEnter();
     await wait();
     await renderOnce();

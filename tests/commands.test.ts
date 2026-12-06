@@ -3,7 +3,7 @@ import { mkdtemp, rm, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { MAP_REQUEST, SAVE_REQUEST, oneshotCommands, saveUpdateRequest } from "../src/commands.ts";
+import { MAP_REQUEST, SAVE_REQUEST, oneshotCommands, saveUpdateRequest, thinkingCommand } from "../src/commands.ts";
 import type { ActiveOneshot } from "../src/agent/tools/types.ts";
 import type { ChatCommandContext } from "../src/screens/chat.ts";
 import { findOneshot, saveOneshot } from "../src/store/oneshots.ts";
@@ -26,6 +26,7 @@ async function runCommand(name: string, active: ActiveOneshot, { hasMessages = t
     send: (text) => void sent.push(text),
     notice: (text, tone) => void notices.push({ text, tone }),
     hasMessages: () => hasMessages,
+    setShowThinking: () => {},
   };
   const command = oneshotCommands(dir, active).find((candidate) => candidate.name === name)!;
   await command.run(chat);
@@ -133,6 +134,59 @@ describe("/pdf", () => {
     expect(result.notices).toEqual([
       {
         text: "Couldn't save the PDF: abbey.pdf already exists and wasn't made by Scribe; rename or move it to export a PDF",
+        tone: "danger",
+      },
+    ]);
+  });
+});
+
+describe("/thinking", () => {
+  /** Runs /thinking against a recording chat and an in-memory setting. */
+  async function runThinking(initial: boolean, save: () => Promise<void> = async () => {}) {
+    let value = initial;
+    const shown: boolean[] = [];
+    const notices: { text: string; tone: string | undefined }[] = [];
+    const chat: ChatCommandContext = {
+      send: () => {},
+      notice: (text, tone) => void notices.push({ text, tone }),
+      hasMessages: () => true,
+      setShowThinking: (show) => void shown.push(show),
+    };
+    const command = thinkingCommand({
+      where: "campaign sessions",
+      get: () => value,
+      set: async (show) => {
+        value = show;
+        await save();
+      },
+    });
+    await command.run(chat);
+    return { value: () => value, shown, notices, command };
+  }
+
+  test("flips the setting, applies it to the open chat, and says where it holds", async () => {
+    const off = await runThinking(true);
+    expect(off.value()).toBe(false);
+    expect(off.shown).toEqual([false]);
+    expect(off.notices).toEqual([{ text: "Thinking is now hidden in campaign sessions.", tone: undefined }]);
+
+    const on = await runThinking(false);
+    expect(on.shown).toEqual([true]);
+    expect(on.notices[0]?.text).toBe("Thinking is now shown in campaign sessions.");
+  });
+
+  test("works mid-turn", async () => {
+    expect((await runThinking(true)).command.whileBusy).toBe(true);
+  });
+
+  test("a failed save still makes the change, and says it won't outlast a restart", async () => {
+    const result = await runThinking(true, async () => {
+      throw new Error("disk full");
+    });
+    expect(result.shown).toEqual([false]);
+    expect(result.notices).toEqual([
+      {
+        text: "Thinking is now hidden in campaign sessions until Scribe restarts — the setting couldn't be saved: disk full",
         tone: "danger",
       },
     ]);

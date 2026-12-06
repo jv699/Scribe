@@ -63,6 +63,8 @@ export interface ChatCommandContext {
   notice(text: string, tone?: "muted" | "danger"): void;
   /** Whether the conversation has anything in it yet. */
   hasMessages(): boolean;
+  /** Show or hide the model's reasoning in this chat, earlier turns included. */
+  setShowThinking(show: boolean): void;
 }
 
 export interface ChatCommand {
@@ -83,6 +85,8 @@ export interface ChatScreenOptions {
   title?: string;
   /** Shown in place of the transcript while the conversation is empty. */
   emptyHint?: string;
+  /** Show the model's reasoning under its "thinking" rows. Default true. */
+  showThinking?: boolean;
   systemPrompt?: string;
   /** Non-empty tools enable the agent loop; otherwise use plain streaming. */
   tools?: AgentTool[];
@@ -206,7 +210,7 @@ export async function makeChatScreen(renderer: CliRenderer, options: ChatScreenO
     stickyScroll: true,
     stickyStart: "bottom",
   });
-  const transcript = makeTranscript(renderer, { syntaxStyle });
+  const transcript = makeTranscript(renderer, { syntaxStyle, showReasoning: options.showThinking ?? true });
   // UI-only, like a notice: it never reaches the model or the log.
   const emptyHint = new TextRenderable(renderer, {
     content: options.emptyHint ?? "",
@@ -295,20 +299,34 @@ export async function makeChatScreen(renderer: CliRenderer, options: ChatScreenO
   }
 
   let live: TranscriptActivity | null = null;
+  /** The reasoning streamed under the open "thinking" row, if that is what is open. */
+  let thinking: { text: string } | null = null;
 
   function beginActivity(present: string, past: string): void {
     if (disposed) return;
     live?.finish();
     live = transcript.beginActivity(present, past);
+    thinking = null;
   }
 
   function endActivity(): void {
     live?.finish();
     live = null;
+    thinking = null;
   }
 
   function beginThinking(): void {
     beginActivity("Scribe is thinking", "Thought");
+    thinking = { text: "" };
+  }
+
+  /** Reasoning goes under the thinking row; one arriving after the reply began opens a new row. */
+  function appendReasoning(delta: string): void {
+    if (disposed) return;
+    if (!thinking) beginThinking();
+    if (!thinking || !live) return;
+    thinking.text += delta;
+    live.setReasoning(thinking.text);
   }
 
   function appendStreamed(delta: string): void {
@@ -429,6 +447,7 @@ export async function makeChatScreen(renderer: CliRenderer, options: ChatScreenO
     messages.length = 0;
     // reset() destroys UI-only activity rows; discard the handle first.
     live = null;
+    thinking = null;
     transcript.reset();
     render();
     if (options.chatLog) void options.chatLog.save(messages);
@@ -494,6 +513,9 @@ export async function makeChatScreen(renderer: CliRenderer, options: ChatScreenO
       if (!disposed) transcript.addNotice(text, tone);
     },
     hasMessages: () => messages.length > 0,
+    setShowThinking: (show) => {
+      if (!disposed) transcript.setShowReasoning(show);
+    },
   };
 
   function refuseBusy(what: string): void {
@@ -615,6 +637,7 @@ export async function makeChatScreen(renderer: CliRenderer, options: ChatScreenO
             tools: agentTools,
             ...(reasoningEffort ? { reasoningEffort } : {}),
             onText: (delta) => appendStreamed(delta),
+            onReasoning: (delta) => appendReasoning(delta),
             // Preserve message identity so the final splice reuses rendered rows.
             onMessage: (message) => {
               messages.push(message);
@@ -648,7 +671,11 @@ export async function makeChatScreen(renderer: CliRenderer, options: ChatScreenO
         beginThinking();
         for await (const event of options.provider.streamChat(context, reasoningEffort ? { reasoningEffort } : {})) {
           if (event.type === "text") appendStreamed(event.delta);
-          else if (event.type === "usage") recordUsage(event.usage);
+          else if (event.type === "reasoning") {
+            const last = messages[messages.length - 1];
+            if (last?.role === "assistant") last.reasoning = (last.reasoning ?? "") + event.delta;
+            appendReasoning(event.delta);
+          } else if (event.type === "usage") recordUsage(event.usage);
         }
       }
     } catch (err) {

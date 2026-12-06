@@ -11,6 +11,7 @@ export interface ModelComboboxOptions {
   onChange?: () => void;
   onPick?: () => void;
   maxRows?: number;
+  roomBelow?: () => number;
 }
 
 export type ModelCombobox = Combobox;
@@ -30,6 +31,7 @@ export function makeModelCombobox(ctx: RenderContext, options: ModelComboboxOpti
     ...(options.onChange ? { onChange: options.onChange } : {}),
     ...(options.onPick ? { onPick: options.onPick } : {}),
     ...(options.maxRows !== undefined ? { maxRows: options.maxRows } : {}),
+    ...(options.roomBelow ? { roomBelow: options.roomBelow } : {}),
     messages: {
       loading: "Loading models…",
       empty: "No models returned by provider",

@@ -30,6 +30,20 @@ layout and config format may still change between minor versions.
   says what it assumed. Before Scribe has been set up, print mode says so instead
   of trying a request.
 
+### Thinking
+
+- Models that stream their reasoning (DeepSeek, and reasoning models through
+  OpenRouter, Ollama, LM Studio, or vLLM) now show what they're thinking
+  about as it arrives: a one-line title on the "Thought" row it belongs to
+  (`Thought · 3.0s — Planning a collaboration`), with its latest three lines
+  beneath. OpenAI's own API doesn't send reasoning, so nothing changes there.
+- Settings has a "Show thinking" switch for each of campaign sessions, the
+  Drafting Table, and ScribeBench, all on by default. `/thinking` flips it from
+  inside a session or the Drafting Table, earlier turns included, and saves
+  the change.
+- Settings now scrolls when the terminal is too short to show every field;
+  the Save, Test connection, and Cancel buttons stay on screen.
+
 ### Fixes
 
 - An error a provider sends partway through a reply is now shown, instead of

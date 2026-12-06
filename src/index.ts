@@ -7,7 +7,16 @@ import { makeSettingsScreen } from "./screens/settings.ts";
 import { makeBenchScreen } from "./screens/bench.ts";
 import { makeChatScreen, type ChatEffort } from "./screens/chat.ts";
 import type { Screen } from "./screens/screen.ts";
-import { loadSettingsWithStatus, saveReasoningEffort, saveSettings, type Settings } from "./store/settings.ts";
+import {
+  loadSettingsWithStatus,
+  saveReasoningEffort,
+  saveSettings,
+  saveThinking,
+  showsThinking,
+  withThinking,
+  type Settings,
+  type ThinkingMode,
+} from "./store/settings.ts";
 import { createCampaign, listCampaigns, loadCampaign, type Campaign } from "./store/campaigns.ts";
 import { createProviderFromSettings, hostOf, listModelInfos, resolveProvider } from "./provider/openai.ts";
 import { errorMessage } from "./format.ts";
@@ -18,7 +27,7 @@ import { DEFAULT_NAMES_KEY_ENV } from "./names/behind-the-name.ts";
 import type { Session } from "./store/sessions.ts";
 import { indexSources } from "./store/sources.ts";
 import { campaignCompletions, oneshotCompletions } from "./completions.ts";
-import { oneshotCommands } from "./commands.ts";
+import { oneshotCommands, thinkingCommand, type ThinkingSetting } from "./commands.ts";
 import { logsDir, parseCli } from "./cli.ts";
 import { EXIT_FAILED, PIPED_WAIT_MS, readPiped, runPrint } from "./headless.ts";
 import { makeNames, oneshotSetup, sessionChatLog, sessionSetup } from "./chat-setup.ts";
@@ -262,19 +271,45 @@ function makeChatOptions(): {
   };
 }
 
+/**
+ * A mode's "show thinking" setting for /thinking: changed here at once (so it
+ * holds for the rest of the run even if the save fails), then only its key is
+ * written, like /effort's.
+ */
+function thinkingSetting(mode: ThinkingMode, where: string): ThinkingSetting {
+  return {
+    where,
+    get: () => showsThinking(settings, mode),
+    set: async (show) => {
+      settings = withThinking(settings, mode, show);
+      try {
+        await saveThinking(mode, show);
+      } catch (error) {
+        logError("settings.thinking-failed", error, { mode, show });
+        throw error;
+      }
+      log("settings.thinking", { mode, show });
+    },
+  };
+}
+
 async function showOneshotPlanner(): Promise<void> {
   const ask = makeAskChannel();
   const activeOneshot: ActiveOneshot = { current: null };
   const screen = await makeChatScreen(renderer, {
     ...makeChatOptions(),
     title: "Drafting Table",
+    showThinking: showsThinking(settings, "oneshot"),
     emptyHint:
       "Plan a one-shot or brainstorm an idea: describe what you have in mind and Scribe will help shape it.\n\n" +
       "Type / for commands (/save keeps the plan, /map draws it) and @ to bring in a saved one-shot or a source.",
     ...(await oneshotSetup(settings, activeOneshot, { ask, names: makeNames(settings) })),
     ask,
     completions: oneshotCompletions(settings.oneshotsDir, settings.sourcesDir),
-    commands: oneshotCommands(settings.oneshotsDir, activeOneshot),
+    commands: [
+      ...oneshotCommands(settings.oneshotsDir, activeOneshot),
+      thinkingCommand(thinkingSetting("oneshot", "the Drafting Table")),
+    ],
     onBack: () => navigate(showMainMenu),
   });
   activeOneshot.onRead = (oneshot) => screen.setTitle(`Drafting Table • ${oneshot.displayName}`);
@@ -308,6 +343,7 @@ async function makeCampaignSessionChat(
   return makeChatScreen(renderer, {
     ...makeChatOptions(),
     title: sessionChatTitle(session),
+    showThinking: showsThinking(settings, "campaign"),
     emptyHint:
       "Plan this session with Scribe: describe what you want to happen and it will draft the notes.\n\n" +
       "Type @ to bring in a past session, the story so far, or a source, and / for commands.",
@@ -315,6 +351,7 @@ async function makeCampaignSessionChat(
     chatLog: sessionChatLog(campaign, session, names),
     ask,
     completions: campaignCompletions(campaign, settings.sourcesDir),
+    commands: [thinkingCommand(thinkingSetting("campaign", "campaign sessions"))],
     isInputActive: host.isInputActive,
     onInputFocus: host.onInputFocus,
     onStateChange: host.onStateChange,

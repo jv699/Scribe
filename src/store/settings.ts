@@ -33,6 +33,31 @@ export interface Settings {
   systemPromptOverride?: string;
   /** Advanced, config-file only: same, for the one-shot core prompt. */
   oneshotPromptOverride?: string;
+  /** Show the model's reasoning in campaign session chats. Unset means shown. */
+  showThinkingCampaign?: boolean;
+  /** Same, in the Drafting Table. */
+  showThinkingOneshot?: boolean;
+  /** Same, in ScribeBench run transcripts. */
+  showThinkingBench?: boolean;
+}
+
+/** The parts of the app with their own "show thinking" setting. */
+export type ThinkingMode = "campaign" | "oneshot" | "bench";
+
+const THINKING_SETTINGS = {
+  campaign: "showThinkingCampaign",
+  oneshot: "showThinkingOneshot",
+  bench: "showThinkingBench",
+} as const satisfies Record<ThinkingMode, keyof Settings>;
+
+/** Whether `mode` shows the model's reasoning; on unless turned off. */
+export function showsThinking(settings: Settings, mode: ThinkingMode): boolean {
+  return settings[THINKING_SETTINGS[mode]] ?? true;
+}
+
+/** `settings` with `mode`'s thinking setting changed. */
+export function withThinking(settings: Settings, mode: ThinkingMode, show: boolean): Settings {
+  return { ...settings, [THINKING_SETTINGS[mode]]: show };
 }
 
 const DEFAULT_SETTINGS: Settings = {
@@ -65,6 +90,10 @@ function settingsFromJson(raw: Record<string, unknown>): Settings {
   }
   // Anything but a known level (a typo, a level from another tool) means unset, not an error.
   if (isReasoningEffort(raw["reasoningEffort"])) settings.reasoningEffort = raw["reasoningEffort"];
+  for (const key of Object.values(THINKING_SETTINGS)) {
+    const candidate = raw[key];
+    if (typeof candidate === "boolean") settings[key] = candidate;
+  }
   return settings;
 }
 
@@ -179,30 +208,66 @@ async function writeConfig(settings: Settings, configPath: string): Promise<void
   await writeFile(configPath, JSON.stringify(settings, null, 2) + "\n", "utf8");
 }
 
-export async function saveSettings(settings: Settings, configPath: string = defaultConfigPath()): Promise<void> {
-  await ensureDirs(settings);
-  await writeConfig(settings, configPath);
+/** The write in flight, if any: saves queue behind it. */
+let lastSave: Promise<void> = Promise.resolve();
+
+/**
+ * Runs config writes one at a time in call order, so two quick ones
+ * (/thinking pressed twice, or /effort during a Settings save) can't land out
+ * of order and leave the file holding the older value. A failed write doesn't
+ * block the next one.
+ */
+function queueSave(write: () => Promise<void>): Promise<void> {
+  const save = lastSave.catch(() => {}).then(write);
+  lastSave = save;
+  return save;
+}
+
+/** Write `settings` to the config file, through the save queue. */
+export function saveSettings(settings: Settings, configPath: string = defaultConfigPath()): Promise<void> {
+  return queueSave(async () => {
+    await ensureDirs(settings);
+    await writeConfig(settings, configPath);
+  });
 }
 
 /**
- * Change only `reasoningEffort` in the file, leaving everything else as it is
- * on disk: hand edits made while Scribe runs and keys this version doesn't
- * know survive, and no folders are created. A file that isn't a JSON object —
- * broken by hand since Scribe started — is refused rather than replaced.
+ * Change only the given keys in the file (`undefined` removes one), leaving
+ * everything else as it is on disk: hand edits made while Scribe runs and keys
+ * this version doesn't know survive, and no folders are created. A file that
+ * isn't a JSON object — broken by hand since Scribe started — is refused
+ * rather than replaced.
  */
-export async function saveReasoningEffort(
+function saveConfigKeys(
+  changes: { [K in keyof Settings]?: Settings[K] | undefined },
+  configPath: string,
+): Promise<void> {
+  return queueSave(async () => {
+    const raw = await readConfig(configPath);
+    let config: Record<string, unknown> = {};
+    if (raw !== null) {
+      const parsed = parseConfigObject(raw);
+      if (!parsed) throw new Error(`${abbreviateHome(configPath)} isn't valid JSON; fix or remove it first`);
+      config = parsed;
+    }
+    for (const [key, value] of Object.entries(changes)) {
+      if (value === undefined) delete config[key];
+      else config[key] = value;
+    }
+    await mkdir(dirname(configPath), { recursive: true });
+    await writeFile(configPath, JSON.stringify(config, null, 2) + "\n", "utf8");
+  });
+}
+
+/** Save only `reasoningEffort` (unset removes it); see `saveConfigKeys`. */
+export function saveReasoningEffort(
   effort: ReasoningEffort | undefined,
   configPath: string = defaultConfigPath(),
 ): Promise<void> {
-  const raw = await readConfig(configPath);
-  let config: Record<string, unknown> = {};
-  if (raw !== null) {
-    const parsed = parseConfigObject(raw);
-    if (!parsed) throw new Error(`${abbreviateHome(configPath)} isn't valid JSON; fix or remove it first`);
-    config = parsed;
-  }
-  if (effort) config["reasoningEffort"] = effort;
-  else delete config["reasoningEffort"];
-  await mkdir(dirname(configPath), { recursive: true });
-  await writeFile(configPath, JSON.stringify(config, null, 2) + "\n", "utf8");
+  return saveConfigKeys({ reasoningEffort: effort }, configPath);
+}
+
+/** Save only `mode`'s "show thinking" setting; see `saveConfigKeys`. */
+export function saveThinking(mode: ThinkingMode, show: boolean, configPath: string = defaultConfigPath()): Promise<void> {
+  return saveConfigKeys({ [THINKING_SETTINGS[mode]]: show }, configPath);
 }

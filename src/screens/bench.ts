@@ -25,7 +25,7 @@ import { checkProvider as checkProviderDefault, type ProviderFields } from "../p
 import { listModelInfos, resolveProvider } from "../provider/openai.ts";
 import { tokenPrices } from "../provider/pricing.ts";
 import type { ModelInfo } from "../provider/types.ts";
-import { abbreviateHome, type Settings } from "../store/settings.ts";
+import { abbreviateHome, showsThinking, type Settings } from "../store/settings.ts";
 import { theme } from "../theme.ts";
 import {
   makeFlightDeck,
@@ -257,6 +257,7 @@ export async function makeBenchScreen(renderer: CliRenderer, options: BenchScree
         run && !editing.has(model.id)
           ? makeRunPane(renderer, {
               run,
+              showThinking: showsThinking(settings, "bench"),
               onEdit: () => {
                 editing.add(model.id);
                 open(next);

@@ -166,6 +166,46 @@ describe("bench runs", () => {
     expect(thought?.kind === "activity" && thought.activity.endedAt !== undefined).toBe(true);
   });
 
+  test("reasoning grows on the Thought row it streamed under, and stays on the reply's message", async () => {
+    const provider: ChatProvider = {
+      async *streamChat() {
+        yield { type: "reasoning", delta: "Sky, " };
+        yield { type: "reasoning", delta: "barge." };
+        yield text("Hello");
+      },
+    };
+    const bench = startBench({ prompt: "hi", models: [model("a")], settings, createProvider: () => provider });
+    await bench.done;
+    const run = bench.runs[0]!;
+    const thoughts = run.timeline.flatMap((entry) => (entry.kind === "activity" ? [entry.activity] : []));
+    expect(thoughts.map((activity) => [activity.past, activity.reasoning])).toEqual([["Thought", "Sky, barge."]]);
+    expect(run.messages.at(-1)).toMatchObject({ role: "assistant", content: "Hello", reasoning: "Sky, barge." });
+  });
+
+  test("reasoning in the middle of a reply gets its own row, closed when the reply resumes", async () => {
+    const provider: ChatProvider = {
+      async *streamChat() {
+        yield { type: "reasoning", delta: "Plan it." };
+        yield text("Part one. ");
+        yield { type: "reasoning", delta: "Now the ending." };
+        yield text("Part two.");
+      },
+    };
+    const bench = startBench({ prompt: "hi", models: [model("a")], settings, createProvider: () => provider });
+    const run = bench.runs[0]!;
+    // Whenever the run says it's writing, no thinking row may still be open.
+    let openWhileWriting = false;
+    run.subscribe(() => {
+      const last = run.timeline.findLast((entry) => entry.kind === "activity");
+      if (run.status === "writing" && last?.kind === "activity" && last.activity.endedAt === undefined) openWhileWriting = true;
+    });
+    await bench.done;
+    expect(openWhileWriting).toBe(false);
+    const reasoning = run.timeline.flatMap((entry) => (entry.kind === "activity" ? [entry.activity.reasoning] : []));
+    expect(reasoning).toEqual(["Plan it.", "Now the ending."]);
+    expect(run.answer).toBe("Part one. Part two.");
+  });
+
   test("tool calls record activity rows with the tool's labels", async () => {
     let turn = 0;
     const provider: ChatProvider = {

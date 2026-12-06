@@ -24,6 +24,8 @@ export interface AgentOptions {
   systemPrompt?: string;
   tools: AgentTool[];
   onText?: (delta: string) => void;
+  /** The model's reasoning as it streams, before (or between) its text. */
+  onReasoning?: (delta: string) => void;
   onTool?: (name: string) => void;
   /**
    * Paired with every `onTool`, including unknown or failed tools. Tools run
@@ -49,7 +51,7 @@ export interface AgentResult {
   answer: string;
 }
 
-const DEFAULT_MAX_ITERATIONS = 10;
+const DEFAULT_MAX_ITERATIONS = 20;
 
 /** The run spent its model-driven turn budget (or the hard ceiling) without settling on an answer. */
 export class AgentLimitError extends Error {
@@ -85,16 +87,18 @@ export async function runAgent(
     options.onMessage?.(assistant);
 
     const turnStarted = performance.now();
-    const { content, toolCalls, usage } = await streamTurn(options, messages, toolDefs);
+    const { content, reasoning, toolCalls, usage } = await streamTurn(options, messages, toolDefs);
     log("agent.turn", {
       turn: turns + 1,
       ms: since(turnStarted),
       replyChars: content.length,
+      reasoningChars: reasoning.length,
       toolCalls: toolCalls.map((call) => call.function.name),
       ...(usage ? { usage } : {}),
     });
     // Assign because a mirroring caller may already hold the streamed content.
     assistant.content = content;
+    if (reasoning !== "") assistant.reasoning = reasoning;
     if (toolCalls.length > 0) assistant.tool_calls = toolCalls;
     messages.push(assistant);
 
@@ -161,8 +165,9 @@ async function streamTurn(
   options: AgentOptions,
   messages: ChatMessage[],
   tools: ToolDefinition[],
-): Promise<{ content: string; toolCalls: ToolCall[]; usage?: UsageInfo }> {
+): Promise<{ content: string; reasoning: string; toolCalls: ToolCall[]; usage?: UsageInfo }> {
   let content = "";
+  let reasoning = "";
   let usage: UsageInfo | undefined;
   const acc = new Map<number, Accum>();
 
@@ -174,6 +179,11 @@ async function streamTurn(
     if (event.type === "text") {
       content += event.delta;
       options.onText?.(event.delta);
+      continue;
+    }
+    if (event.type === "reasoning") {
+      reasoning += event.delta;
+      options.onReasoning?.(event.delta);
       continue;
     }
     if (event.type === "usage") {
@@ -195,7 +205,7 @@ async function streamTurn(
     // conversation, because results are matched to calls by id.
     .map((c) => ({ id: c.id || `call_${crypto.randomUUID()}`, type: "function", function: { name: c.name, arguments: c.args } }));
 
-  return usage ? { content, toolCalls, usage } : { content, toolCalls };
+  return usage ? { content, reasoning, toolCalls, usage } : { content, reasoning, toolCalls };
 }
 
 /** A call's arguments; models send nothing, or `null`, for a tool that needs none. Throws on anything but an object. */

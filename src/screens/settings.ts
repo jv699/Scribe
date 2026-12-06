@@ -3,6 +3,7 @@ import {
   InputRenderable,
   InputRenderableEvents,
   RenderableEvents,
+  ScrollBoxRenderable,
   TextRenderable,
   type CliRenderer,
   type KeyEvent,
@@ -13,9 +14,17 @@ import { makeActionDialog } from "../components/action-dialog.ts";
 import { makeQuitGuard } from "../components/confirm-dialog.ts";
 import { makeModelCombobox } from "../components/model-combobox.ts";
 import { makeBaseUrlCombobox, refuseKeyVar, showVerdict } from "../components/provider-fields.ts";
-import { makeButton, makeButtonRow, makeFormRows, makeTextField, tabWalk } from "../components/ui.ts";
+import { makeButton, makeButtonRow, makeFormRows, makeTextField, makeToggle, tabWalk, type Toggle } from "../components/ui.ts";
 import { theme } from "../theme.ts";
-import { abbreviateHome, defaultConfigDir, expandHome, type Settings } from "../store/settings.ts";
+import {
+  abbreviateHome,
+  defaultConfigDir,
+  expandHome,
+  showsThinking,
+  withThinking,
+  type Settings,
+  type ThinkingMode,
+} from "../store/settings.ts";
 import {
   baseUrlProblem,
   checkProvider,
@@ -47,6 +56,9 @@ export const HELP = {
   sourcesDir: "Reference PDFs live here, one folder per system. Changing it won't move them.",
   benchDir: "ScribeBench saves each run here. Changing it does not move earlier runs.",
   namesApiKeyEnv: "Optional: the variable with your Behind the Name key, for real-world names.",
+  showThinkingCampaign: "Show the model's reasoning in campaign session chats. /thinking toggles it.",
+  showThinkingOneshot: "Show the model's reasoning at the Drafting Table. /thinking toggles it.",
+  showThinkingBench: "Show the model's reasoning in ScribeBench run transcripts.",
   save: "Saves these settings and returns to the menu.",
   test: "Sends a one-line message to the model using the values above, saved or not.",
   cancel: "Returns to the menu without saving.",
@@ -75,16 +87,20 @@ export async function makeSettingsScreen(
     flexDirection: "row",
     justifyContent: "space-between",
     width: "100%",
-    // No gap below: at 80×24 that row is the status line's second line.
+    // The form scrolls instead; the title never gives up its row.
+    flexShrink: 0,
   });
   titleRow.add(new TextRenderable(renderer, { content: "Settings", fg: theme.accent }));
   titleRow.add(new TextRenderable(renderer, { content: abbreviateHome(defaultConfigDir()), fg: theme.textMuted }));
   container.add(titleRow);
 
-  const hint = new TextRenderable(renderer, { content: "", fg: theme.textMuted, height: 1 });
+  const hint = new TextRenderable(renderer, { content: "", fg: theme.textMuted, height: 1, flexShrink: 0 });
 
-  // One label-beside-control row per setting, so the whole form fits a 24-row terminal.
-  const addFormRow = makeFormRows(renderer, container, { labelWidth: LABEL_WIDTH });
+  // Only the settings scroll: the title above and the help line, buttons, and
+  // status below stay put, so Save is on screen however short the terminal.
+  const form = new ScrollBoxRenderable(renderer, { width: "100%", flexGrow: 1, flexShrink: 1, scrollY: true });
+  container.add(form);
+  const addFormRow = makeFormRows(renderer, form.content, { labelWidth: LABEL_WIDTH });
   function addRow(
     label: string,
     control: Renderable,
@@ -100,6 +116,14 @@ export async function makeSettingsScreen(
       if (!disposed) hint.content = help;
     });
   }
+  /** Rows of the form's visible area below `field`: all a dropdown under it can show. */
+  const roomBelow = (field: Renderable): number => form.viewport.y + form.viewport.height - (field.y + field.height);
+  /** A focused control inside the form scrolls into view, whether Tab or a click got it there. */
+  function scrollIntoViewOnFocus(target: Renderable): void {
+    target.on(RenderableEvents.FOCUSED, () => {
+      if (!disposed) form.scrollChildIntoView(target.id);
+    });
+  }
   const addField = (label: string, value: string, placeholder: string, help: string): InputRenderable => {
     const input = makeTextField(renderer, { value, placeholder, marginBottom: 1 });
     addRow(label, input, input, help);
@@ -112,6 +136,7 @@ export async function makeSettingsScreen(
       modelCombobox.invalidate();
       onFieldsEdited();
     },
+    roomBelow: () => roomBelow(baseUrlInput),
   });
   const baseUrlInput = baseUrlCombobox.input;
   addRow(
@@ -132,6 +157,7 @@ export async function makeSettingsScreen(
   const modelCombobox = makeModelCombobox(renderer, {
     value: options.settings.model ?? "",
     placeholder: DEFAULT_MODEL,
+    roomBelow: () => roomBelow(modelInput),
     loadModels: () => listModelInfos(resolveProvider({ baseUrl: baseUrlInput.value, apiKeyEnv: keyInput.value })),
     onError: (message) => {
       if (message === "") retractStatus("listing");
@@ -189,9 +215,24 @@ export async function makeSettingsScreen(
     HELP.namesApiKeyEnv,
   );
 
+  // One row per mode, under a single label.
+  const thinkingRows: { mode: ThinkingMode; label: string; help: string }[] = [
+    { mode: "campaign", label: "Campaign sessions", help: HELP.showThinkingCampaign },
+    { mode: "oneshot", label: "Drafting Table", help: HELP.showThinkingOneshot },
+    { mode: "bench", label: "ScribeBench", help: HELP.showThinkingBench },
+  ];
+  const toggles: { mode: ThinkingMode; toggle: Toggle }[] = thinkingRows.map(({ mode, label, help }, index) => {
+    const toggle = makeToggle(renderer, { label, value: showsThinking(options.settings, mode) });
+    addRow(index === 0 ? "Show thinking" : "", toggle.node, toggle.node, help);
+    return { mode, toggle };
+  });
+  // The gap the text fields carry below them, before the help line.
+  toggles[toggles.length - 1]!.toggle.node.marginBottom = 1;
+
   container.add(hint);
   // Last on the screen, so a long provider error can wrap without moving anything.
-  const status = new TextRenderable(renderer, { content: "", fg: theme.danger, wrapMode: "word" });
+  // Two rows held for it, so a two-line error moves nothing either.
+  const status = new TextRenderable(renderer, { content: "", fg: theme.danger, wrapMode: "word", minHeight: 2, flexShrink: 0 });
 
   function setStatus(message: string, tone: "error" | "info" = "error", owner: typeof statusOwner = null): void {
     if (disposed) return;
@@ -214,11 +255,16 @@ export async function makeSettingsScreen(
   showHintFor(cancelButton, HELP.cancel);
 
   const inputs = [baseUrlInput, keyInput, modelInput, dirInput, oneshotsInput, sourcesInput, benchInput, namesKeyInput];
-  const focusChain: Renderable[] = [...inputs, saveButton, testButton, cancelButton];
+  const toggleNodes = toggles.map(({ toggle }) => toggle.node);
+  const focusChain: Renderable[] = [...inputs, ...toggleNodes, saveButton, testButton, cancelButton];
+  for (const target of [...inputs, ...toggleNodes]) scrollIntoViewOnFocus(target);
   // What is on disk: the baseline for "unsaved", and what a save builds on.
   const saved = options.settings;
   const savedValues = inputs.map((input) => input.value);
-  const isDirty = (): boolean => inputs.some((input, index) => input.value !== savedValues[index]);
+  const savedToggles = toggles.map(({ toggle }) => toggle.value);
+  const isDirty = (): boolean =>
+    inputs.some((input, index) => input.value !== savedValues[index]) ||
+    toggles.some(({ toggle }, index) => toggle.value !== savedToggles[index]);
 
   function reject(input: InputRenderable, message: string): void {
     setStatus(message);
@@ -352,7 +398,8 @@ export async function makeSettingsScreen(
     if (benchDir === null) return;
     const namesApiKeyEnv = readKeyVar(namesKeyInput);
     if (namesApiKeyEnv === null) return;
-    const next: Settings = { ...saved, campaignsDir, oneshotsDir, sourcesDir, benchDir };
+    let next: Settings = { ...saved, campaignsDir, oneshotsDir, sourcesDir, benchDir };
+    for (const { mode, toggle } of toggles) next = withThinking(next, mode, toggle.value);
     if (baseUrl !== "") next.baseUrl = baseUrl;
     else delete next.baseUrl;
     const model = modelInput.value.trim();
