@@ -35,11 +35,33 @@ export const DEFAULT_BASE_URL = "https://api.openai.com/v1";
 // Compatibility fallback for configs without a model; revisit as models change.
 export const DEFAULT_MODEL = "gpt-4o-mini";
 
+/**
+ * Where providers put a reply's reasoning: DeepSeek (and LM Studio, for
+ * `<think>` models) say `reasoning_content`; OpenRouter, vLLM, Ollama, and
+ * LM Studio's gpt-oss say `reasoning`. Either may also be an object (an
+ * encrypted or structured block), which has no text to show.
+ */
+interface RawReasoning {
+  reasoning_content?: unknown;
+  reasoning?: unknown;
+}
+
+/** The reasoning text in a delta or message, or "" — one field only, so a proxy that sends both can't double it. */
+function reasoningText(raw: RawReasoning | undefined): string {
+  if (typeof raw?.reasoning_content === "string" && raw.reasoning_content !== "") return raw.reasoning_content;
+  return typeof raw?.reasoning === "string" ? raw.reasoning : "";
+}
+
 interface StreamChoice {
-  delta?: {
+  delta?: RawReasoning & {
     content?: string;
     tool_calls?: (RawToolCall & { index?: number | null })[];
   };
+}
+
+/** A message as it goes out: reasoning is for showing, and is never sent back. */
+function toWire({ reasoning: _reasoning, ...message }: ChatMessage): Omit<ChatMessage, "reasoning"> {
+  return message;
 }
 
 interface RawToolCall {
@@ -120,6 +142,8 @@ function* parseSSE(event: string, indexOf: ReturnType<typeof makeCallIndexer>): 
       continue; // Malformed keep-alives and partial lines.
     }
     const delta = json?.choices?.[0]?.delta;
+    const reasoning = reasoningText(delta);
+    if (reasoning) yield { type: "reasoning", delta: reasoning };
     if (delta?.content) yield { type: "text", delta: delta.content };
     for (const tc of delta?.tool_calls ?? []) {
       yield { type: "tool_call", toolCall: toToolCallDelta(indexOf(tc), tc) };
@@ -228,7 +252,7 @@ export function createOpenAIProvider(options: OpenAIProviderOptions): ChatProvid
     async *streamChat(messages: ChatMessage[], chatOptions?: ChatOptions): AsyncGenerator<ChatEvent> {
       const body: Record<string, unknown> = {
         model: options.model,
-        messages,
+        messages: messages.map(toWire),
         stream: true,
         // Unsupported compatible providers ignore this field.
         stream_options: { include_usage: true },
@@ -287,11 +311,13 @@ export function createOpenAIProvider(options: OpenAIProviderOptions): ChatProvid
         } else {
           // Support older endpoints and proxies without SSE.
           const json = (await response.json()) as {
-            choices?: { message?: { content?: string; tool_calls?: RawToolCall[] } }[];
+            choices?: { message?: RawReasoning & { content?: string; tool_calls?: RawToolCall[] } }[];
             usage?: RawUsage;
             error?: unknown;
           };
           const message = json.choices?.[0]?.message;
+          const reasoning = reasoningText(message);
+          if (reasoning) yield { type: "reasoning", delta: reasoning };
           if (message?.content) yield { type: "text", delta: message.content };
           for (const [index, tc] of (message?.tool_calls ?? []).entries()) {
             yield { type: "tool_call", toolCall: toToolCallDelta(index, tc) };

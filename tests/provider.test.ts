@@ -662,3 +662,78 @@ describe("imperfect replies", () => {
     expect(indexes((await reply(sse(calls(call("one"), call("one"))))).events)).toEqual([0, 1]);
   });
 });
+
+describe("reasoning", () => {
+  let requests: { messages?: Record<string, unknown>[] }[] = [];
+
+  /** Serve `body` as every chat reply, keeping each request, and collect one reply's events. */
+  async function reply(
+    body: string,
+    type = "text/event-stream",
+    messages: ChatMessage[] = [{ role: "user", content: "hi" }],
+  ): Promise<ChatEvent[]> {
+    requests = [];
+    server = Bun.serve({
+      port: 0,
+      fetch: async (request) => {
+        requests.push((await request.json()) as (typeof requests)[number]);
+        return new Response(body, { headers: { "content-type": type } });
+      },
+    });
+    const provider = createOpenAIProvider({ baseUrl: `http://localhost:${server.port}/v1`, model: "m", apiKey: "k" });
+    const events: ChatEvent[] = [];
+    for await (const event of provider.streamChat(messages)) events.push(event);
+    return events;
+  }
+  const sse = (...deltas: unknown[]): string =>
+    deltas.map((delta) => `data: ${JSON.stringify({ choices: [{ delta }] })}\n\n`).join("") + "data: [DONE]\n\n";
+
+  test("streamed `reasoning_content` (DeepSeek) and `reasoning` (OpenRouter, vLLM, Ollama) both arrive as reasoning", async () => {
+    expect(await reply(sse({ reasoning_content: "Hmm. " }, { reasoning_content: "Yes." }, { content: "Hi" }))).toEqual([
+      { type: "reasoning", delta: "Hmm. " },
+      { type: "reasoning", delta: "Yes." },
+      { type: "text", delta: "Hi" },
+    ]);
+    server?.stop();
+    expect(await reply(sse({ reasoning: "Think" }, { content: "Hi" }))).toEqual([
+      { type: "reasoning", delta: "Think" },
+      { type: "text", delta: "Hi" },
+    ]);
+  });
+
+  test("a chunk carrying both fields counts once, and an object or null has no text to show", async () => {
+    expect(
+      await reply(
+        sse(
+          { reasoning_content: "once", reasoning: "once" },
+          { reasoning: { encrypted_content: "xyz" } },
+          { reasoning_content: null, reasoning: null, content: "Hi" },
+        ),
+      ),
+    ).toEqual([
+      { type: "reasoning", delta: "once" },
+      { type: "text", delta: "Hi" },
+    ]);
+  });
+
+  test("a non-streaming reply's reasoning comes before its text", async () => {
+    const body = JSON.stringify({ choices: [{ message: { reasoning_content: "Because.", content: "Answer" } }] });
+    expect(await reply(body, "application/json")).toEqual([
+      { type: "reasoning", delta: "Because." },
+      { type: "text", delta: "Answer" },
+    ]);
+  });
+
+  test("reasoning is never sent back to the provider", async () => {
+    await reply(sse({ content: "ok" }), "text/event-stream", [
+      { role: "user", content: "hi" },
+      { role: "assistant", content: "Hello", reasoning: "They said hi." },
+      { role: "user", content: "again" },
+    ]);
+    expect(requests[0]?.messages).toEqual([
+      { role: "user", content: "hi" },
+      { role: "assistant", content: "Hello" },
+      { role: "user", content: "again" },
+    ]);
+  });
+});

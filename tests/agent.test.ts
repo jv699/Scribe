@@ -384,6 +384,31 @@ describe("agent loop", () => {
       { promptTokens: 120, completionTokens: 10, totalTokens: 130 },
     ]);
   });
+
+  test("streams reasoning through onReasoning and keeps each turn's on its assistant message", async () => {
+    const reasoning = (delta: string): ChatEvent => ({ type: "reasoning", delta });
+    const provider: ChatProvider = {
+      async *streamChat(messages) {
+        if (messages.some((m) => m.role === "tool")) {
+          yield text("done");
+          return;
+        }
+        yield reasoning("Should ");
+        yield reasoning("echo.");
+        yield toolCallDelta(0, "c1", "echo", '{"word":"x"}');
+      },
+    };
+    const deltas: string[] = [];
+    const result = await runAgent(
+      { provider, tools: [echoTool], onReasoning: (delta) => deltas.push(delta) },
+      [{ role: "user", content: "hi" }],
+    );
+    expect(deltas).toEqual(["Should ", "echo."]);
+    const assistants = result.messages.filter((m) => m.role === "assistant");
+    expect(assistants[0]?.reasoning).toBe("Should echo.");
+    // A turn with no reasoning carries no field at all, so logs stay as they were.
+    expect(assistants[1]).not.toHaveProperty("reasoning");
+  });
 });
 
 describe("campaign tools", () => {

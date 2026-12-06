@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { createMockMouse, type createMockKeys, type TestRenderer } from "@opentui/core/testing";
 import { setupRenderer, wait } from "./helpers/renderer.ts";
-import { RGBA, TextareaRenderable, type KeyEvent } from "@opentui/core";
+import { RGBA, TextareaRenderable, TextRenderable, type KeyEvent } from "@opentui/core";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -1080,6 +1080,34 @@ describe("prompt hint", () => {
     await renderOnce();
     await renderOnce();
     expect(captureCharFrame()).toContain("Shift+Enter for a new line");
+  });
+});
+
+describe("combobox", () => {
+  test("a dropdown given more room fills it instead of leaving rows blank past the end", () => {
+    let room = 2;
+    const items = Array.from({ length: 10 }, (_, i) => ({ value: `item-${i}` }));
+    const combobox = makeCombobox(renderer, { loadItems: () => items, roomBelow: () => room });
+    renderer.root.add(combobox.node);
+    combobox.input.focus();
+    // Screens push keys in; the combobox has no listener of its own.
+    const press = (name: string): boolean =>
+      combobox.handleKey({ name, shift: false, preventDefault: () => {} } as unknown as KeyEvent);
+    const popup = combobox.node.getChildren()[1]!;
+    const shown = (): string[] =>
+      popup
+        .getChildren()
+        .slice(1) // the message line
+        .filter((row) => row.visible)
+        .map((row) => (row.getChildren()[0] as TextRenderable).plainText.trim());
+
+    press("down"); // browse, on item-0
+    for (let i = 0; i < 9; i++) press("down"); // -> item-9
+    expect(shown()).toEqual(["item-8", "item-9"]);
+
+    room = 8; // the terminal grew
+    press("up"); // -> item-8, repainting with the new room
+    expect(shown()).toEqual(["item-2", "item-3", "item-4", "item-5", "item-6", "item-7", "item-8", "item-9"]);
   });
 });
 

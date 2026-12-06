@@ -25,6 +25,12 @@ export interface ChatMessage {
   tool_calls?: ToolCall[];
   /** Present on role "tool" messages, linking the result to its call. */
   tool_call_id?: string;
+  /**
+   * The model's reasoning before an assistant reply, when the provider
+   * streamed it. Shown and logged, but never sent back: providers disagree on
+   * whether (and under which name) they accept it.
+   */
+  reasoning?: string;
 }
 
 export interface ToolDefinition {
@@ -60,6 +66,7 @@ export interface UsageInfo {
 
 export type ChatEvent =
   | { type: "text"; delta: string }
+  | { type: "reasoning"; delta: string }
   | { type: "tool_call"; toolCall: ToolCallDelta }
   | { type: "usage"; usage: UsageInfo };
 

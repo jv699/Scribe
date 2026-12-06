@@ -4,7 +4,15 @@ import { homedir, tmpdir } from "node:os";
 import { join, relative } from "node:path";
 
 import { parseFrontmatter, serializeFrontmatter, updateFrontmatterFile } from "../src/store/frontmatter.ts";
-import { loadSettings, loadSettingsWithStatus, saveReasoningEffort, saveSettings } from "../src/store/settings.ts";
+import {
+  loadSettings,
+  loadSettingsWithStatus,
+  saveReasoningEffort,
+  saveSettings,
+  saveThinking,
+  showsThinking,
+  withThinking,
+} from "../src/store/settings.ts";
 import {
   createCampaign,
   listCampaigns,
@@ -285,6 +293,80 @@ describe("settings", () => {
     expect(settings.campaignsDir).toBe(join(homedir(), "Scribe"));
     expect(settings.oneshotsDir).toBe(join(dir, "oneshots"));
     expect(settings.model).toBeUndefined();
+  });
+
+  /** Every folder inside the fixture, so loading creates nothing in the real home. */
+  const tempDirs = () => ({
+    campaignsDir: join(dir, "campaigns"),
+    oneshotsDir: join(dir, "oneshots"),
+    sourcesDir: join(dir, "sources"),
+    benchDir: join(dir, "bench"),
+  });
+
+  test("thinking shows everywhere unless turned off, and each mode round-trips on its own", async () => {
+    const configPath = join(dir, "config.json");
+    await Bun.write(configPath, JSON.stringify(tempDirs()));
+    const settings = await loadSettings(configPath);
+    expect(["campaign", "oneshot", "bench"].map((mode) => showsThinking(settings, mode as "campaign"))).toEqual([
+      true,
+      true,
+      true,
+    ]);
+
+    await saveSettings(withThinking(withThinking(settings, "oneshot", false), "bench", true), configPath);
+    const reloaded = await loadSettings(configPath);
+    expect(showsThinking(reloaded, "campaign")).toBe(true);
+    expect(showsThinking(reloaded, "oneshot")).toBe(false);
+    expect(showsThinking(reloaded, "bench")).toBe(true);
+    expect(JSON.parse(await readFile(configPath, "utf8"))).toMatchObject({ showThinkingOneshot: false, showThinkingBench: true });
+  });
+
+  test("saves started together land in the order they were made, even after one fails", async () => {
+    const configPath = join(dir, "config.json");
+    const base = tempDirs();
+    // The first one makes the most folders, so unqueued it would finish last and win.
+    const deep = { ...base, campaignsDir: join(dir, "a", "b", "c", "d", "e", "f", "g") };
+    const failing = { ...base, sourcesDir: join(dir, "config.json", "under-a-file") };
+    const first = saveSettings({ ...deep, showThinkingCampaign: false }, configPath);
+    const broken = saveSettings(failing, configPath);
+    const last = saveSettings({ ...base, showThinkingCampaign: true }, configPath);
+    await first;
+    await expect(broken).rejects.toThrow();
+    await last;
+    expect(JSON.parse(await readFile(configPath, "utf8"))).toMatchObject({ showThinkingCampaign: true });
+  });
+
+  test("/thinking's save changes only its mode's key, leaving the rest of the file as it is", async () => {
+    const configPath = join(dir, "config.json");
+    const onDisk = { campaignsDir: "~/Elsewhere", reasoningEffort: "low", futureSetting: { a: 1 } };
+    await Bun.write(configPath, JSON.stringify(onDisk));
+    await saveThinking("oneshot", false, configPath);
+    await saveThinking("campaign", true, configPath);
+    expect(JSON.parse(await readFile(configPath, "utf8"))).toEqual({
+      ...onDisk,
+      showThinkingOneshot: false,
+      showThinkingCampaign: true,
+    });
+    expect(await readdir(dir)).toEqual(["config.json"]);
+  });
+
+  test("a key-only save waits for a whole-settings save started before it", async () => {
+    const configPath = join(dir, "config.json");
+    // Many folders to make, so unqueued the Settings save would finish last and drop the key.
+    const settingsSave = saveSettings({ ...tempDirs(), campaignsDir: join(dir, "a", "b", "c", "d", "e", "f") }, configPath);
+    const thinkingSave = saveThinking("bench", false, configPath);
+    await Promise.all([settingsSave, thinkingSave]);
+    const saved = JSON.parse(await readFile(configPath, "utf8"));
+    expect(saved.showThinkingBench).toBe(false);
+    expect(saved.campaignsDir).toBe(join(dir, "a", "b", "c", "d", "e", "f"));
+  });
+
+  test("a thinking setting that isn't true or false reads as unset", async () => {
+    const configPath = join(dir, "config.json");
+    await Bun.write(configPath, JSON.stringify({ ...tempDirs(), showThinkingCampaign: "false" }));
+    const settings = await loadSettings(configPath);
+    expect(settings.showThinkingCampaign).toBeUndefined();
+    expect(showsThinking(settings, "campaign")).toBe(true);
   });
 });
 

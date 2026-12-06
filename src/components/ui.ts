@@ -189,6 +189,65 @@ export function makeButton(ctx: RenderContext, options: ButtonOptions): BoxRende
   return button;
 }
 
+export interface ToggleOptions {
+  label: string;
+  value: boolean;
+  /** After a click, Space, or Enter flips it; not when `value` is set in code. */
+  onChange?: (value: boolean) => void;
+}
+
+export interface Toggle {
+  /** Focusable: the row itself. */
+  node: BoxRenderable;
+  value: boolean;
+}
+
+/**
+ * An on/off row: `[x] label`. Space, Enter, or a click flips it; the row
+ * lightens while focused, like a text field.
+ */
+export function makeToggle(ctx: RenderContext, options: ToggleOptions): Toggle {
+  const node = new BoxRenderable(ctx, { flexDirection: "row", focusable: true, flexShrink: 0 });
+  const mark = new TextRenderable(ctx, { content: "", width: 4, flexShrink: 0 });
+  const label = new TextRenderable(ctx, { content: options.label, fg: theme.text });
+  node.add(mark);
+  node.add(label);
+
+  let value = options.value;
+  function paint(): void {
+    if (node.isDestroyed || mark.isDestroyed) return;
+    mark.content = value ? "[x]" : "[ ]";
+    mark.fg = value ? theme.accent : theme.textMuted;
+    node.backgroundColor = node.focused ? theme.surfaceActive : "transparent";
+  }
+  function flip(): void {
+    value = !value;
+    paint();
+    options.onChange?.(value);
+  }
+  node.onMouseDown = () => {
+    node.focus();
+    flip();
+  };
+  node.onKeyDown = (key) => {
+    if (key.name === "space" || key.name === "return" || key.name === "kpenter") flip();
+  };
+  node.on(RenderableEvents.FOCUSED, paint);
+  node.on(RenderableEvents.BLURRED, paint);
+  paint();
+
+  return {
+    node,
+    get value() {
+      return value;
+    },
+    set value(next: boolean) {
+      value = next;
+      paint();
+    },
+  };
+}
+
 export interface SelectFocusStyleOptions {
   /**
    * Whether the selection still means something while the list is unfocused

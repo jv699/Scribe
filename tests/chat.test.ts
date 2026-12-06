@@ -10,6 +10,7 @@ import { makeAskChannel } from "../src/agent/ask.ts";
 import { resolveTools } from "../src/agent/tools/index.ts";
 import type { CompletionItem, CompletionSource } from "../src/components/autocomplete.ts";
 import { filterCompletions } from "../src/completions.ts";
+import { makeHeadlineReader, reasoningHeadline, reasoningTail } from "../src/components/transcript.ts";
 
 let renderer: TestRenderer;
 let captureCharFrame: () => string;
@@ -512,6 +513,221 @@ describe("chat screen", () => {
       // occurrence, since the earlier rows may have scrolled out of view.
       const frame = captureCharFrame();
       expect(frame.lastIndexOf("Looked over the sessions")).toBeGreaterThan(frame.indexOf("and now?"));
+    });
+  });
+
+  describe("reasoningHeadline", () => {
+    test("takes the latest complete bold title, without its stars", () => {
+      expect(reasoningHeadline("**Planning a collaboration**\n\nI need to ask.\n\n**Developing `haunted` choices**\n\nMore."))
+        .toBe("Developing haunted choices");
+    });
+
+    test("a title still streaming shows nothing rather than a stub, then the last whole one", () => {
+      expect(reasoningHeadline("**Planning a coll")).toBe("");
+      expect(reasoningHeadline("**Planning**\n\nText.\n\n**Develop")).toBe("Planning");
+    });
+
+    test("reasoning that opens with a bold label isn't a title, so it reads as a sentence", () => {
+      expect(reasoningHeadline("**Goal:** draft three NPCs for the tavern.\nThen check the notes.")).toBe(
+        "Goal: draft three NPCs for the tavern",
+      );
+      expect(reasoningHeadline("**Goal:** draft three")).toBe("Goal: draft three");
+    });
+
+    test("read delta by delta, it gives what reading the whole text at each point would", () => {
+      const text =
+        "Hmm, a heist. **Big** one.\n\n**Reading the room**\n\nThe table wants a twist.\n**Goal:** a vault.\n\n**Picking a vault**\nSky barge.";
+      for (const size of [1, 2, 3, 7]) {
+        const read = makeHeadlineReader();
+        for (let end = size; end < text.length + size; end += size) {
+          const sofar = text.slice(0, end);
+          expect(read(sofar)).toBe(reasoningHeadline(sofar));
+        }
+      }
+      // A text that doesn't continue the last one starts over.
+      const read = makeHeadlineReader();
+      read("**Old title**\nMore and more text.");
+      expect(read("Fresh start.")).toBe("Fresh start");
+    });
+
+    test("untitled reasoning gives its first sentence, end stop dropped", () => {
+      expect(reasoningHeadline("  Okay, the user wants a heist. Let me think.")).toBe("Okay, the user wants a heist");
+      expect(reasoningHeadline("Hmm, *three* players\nso balance")).toBe("Hmm, three players");
+      expect(reasoningHeadline("Still going")).toBe("Still going");
+      expect(reasoningHeadline("   ")).toBe("");
+    });
+  });
+
+  describe("reasoningTail", () => {
+    test("the last lines as they'd wrap, without titles, blank lines, or markdown", () => {
+      const text = "**Reading the room**\n\nThe table wants a *heist* with a twist.\n\n**Picking a vault**\n\nA sky barge.";
+      expect(reasoningTail(text, 20)).toEqual(["The table wants a", "heist with a twist.", "A sky barge."]);
+      expect(reasoningTail(text, 80, 2)).toEqual(["The table wants a heist with a twist.", "A sky barge."]);
+    });
+
+    test("a title still streaming in is left out, and a word wider than the row is split", () => {
+      expect(reasoningTail("Some thought.\n\n**Picking a va", 40)).toEqual(["Some thought."]);
+      expect(reasoningTail("abcdefghij", 4)).toEqual(["abcd", "efgh", "ij"]);
+    });
+
+    test("a line that only opens with bold stays, even as the last one", () => {
+      expect(reasoningTail("Plan the tavern.\n**Note:** keep it short.", 80)).toEqual([
+        "Plan the tavern.",
+        "Note: keep it short.",
+      ]);
+    });
+
+    test("nothing fits nowhere", () => {
+      expect(reasoningTail("Some thought.", 0)).toEqual([]);
+      expect(reasoningTail("", 40)).toEqual([]);
+    });
+  });
+
+  describe("thinking", () => {
+    /** Reasons, calls a tool, then reasons again before replying. */
+    function thinkingProvider(): ChatProvider {
+      return {
+        async *streamChat(messages): AsyncGenerator<ChatEvent> {
+          if (messages[messages.length - 1]?.role === "tool") {
+            yield { type: "reasoning", delta: "Nothing yet, " };
+            yield { type: "reasoning", delta: "so say so." };
+            yield { type: "text", delta: "All set." };
+            return;
+          }
+          yield { type: "reasoning", delta: "Check the sessions first." };
+          yield { type: "tool_call", toolCall: { index: 0, id: "c1", name: "list_sessions", arguments: "{}" } };
+        },
+      };
+    }
+    const stubTools: AgentTool[] = [
+      {
+        definition: {
+          type: "function",
+          function: { name: "list_sessions", description: "list", parameters: { type: "object", properties: {} } },
+        },
+        execute: () => "none yet",
+      },
+    ];
+
+    async function runTurn(
+      options: { provider?: ChatProvider; tools?: AgentTool[]; showThinking?: boolean; command?: boolean } = {},
+    ): Promise<string> {
+      current = await makeChatScreen(renderer, {
+        provider: options.provider ?? thinkingProvider(),
+        tools: options.tools ?? stubTools,
+        ...(options.showThinking !== undefined ? { showThinking: options.showThinking } : {}),
+        // Stands in for /thinking, without its settings file.
+        commands: [{ name: "thinking", description: "", whileBusy: true, run: (chat) => chat.setShowThinking(true) }],
+        onBack: () => {},
+      });
+      renderer.root.add(current.node);
+      current.focus?.();
+      await renderOnce();
+      await keys.typeText("what happened last time?", 5);
+      keys.pressEnter();
+      await wait();
+      await renderOnce();
+      return captureCharFrame();
+    }
+
+    test("each Thought row ends with its reasoning's headline, the activity block left whole", async () => {
+      const frame = await runTurn();
+      // A headline per thinking row, on the row itself.
+      expect(frame).toMatch(/Thought · [\d.]+s — Check the sessions first *\n/);
+      expect(frame).toMatch(/Thought · [\d.]+s — Nothing yet, so say so *\n/);
+      // In order, above the reply they led to.
+      expect(frame.indexOf("Check the sessions first")).toBeLessThan(frame.indexOf("Looked over the sessions"));
+      expect(frame.indexOf("Nothing yet, so say so")).toBeLessThan(frame.indexOf("All set."));
+      // Still one block under the muted rule, each thought's lines beneath its row.
+      expect(frame).toMatch(/Check the sessions first *\n *│ {4}Check the sessions first\. *\n *│ +Looked over the sessions ·/);
+    });
+
+    test("a model's bold titles become the headline, the latest one winning while it thinks", async () => {
+      let release!: () => void;
+      const released = new Promise<void>((resolve) => (release = resolve));
+      const frame = await runTurn({
+        tools: [],
+        provider: {
+          async *streamChat(): AsyncGenerator<ChatEvent> {
+            yield { type: "reasoning", delta: "**Reading the room**\n\nThe table wants a heist. " };
+            yield { type: "reasoning", delta: "\n\n**Picking a vault**" };
+            await released;
+            yield { type: "text", delta: "The Sky-Barge Job" };
+          },
+        },
+      });
+      expect(frame).toContain("Scribe is thinking… — Picking a vault");
+      expect(frame).not.toContain("Reading the room");
+      expect(frame).not.toContain("**");
+      // While it thinks, its latest lines show indented under the row.
+      expect(frame).toMatch(/Picking a vault *\n *│ {4}The table wants a heist\./);
+      release();
+      await wait();
+      await renderOnce();
+      const settled = captureCharFrame();
+      expect(settled).toMatch(/Thought · [\d.]+s — Picking a vault/);
+      // The lines stay once the thought ends, so nothing jumps.
+      expect(settled).toMatch(/Picking a vault *\n *│ {4}The table wants a heist\./);
+    });
+
+    test("a long headline is cut to the row, never wrapped", async () => {
+      const long = "Weighing every possible ending for the haunted toy workshop ".repeat(3);
+      const frame = await runTurn({
+        tools: [],
+        provider: {
+          async *streamChat(): AsyncGenerator<ChatEvent> {
+            yield { type: "reasoning", delta: `**${long.trim()}**` };
+            yield { type: "text", delta: "Done." };
+          },
+        },
+      });
+      const lines = frame.split("\n");
+      const row = lines.findIndex((line) => line.includes("Thought ·"));
+      // Cut at its end, not out of the middle, and still on the row.
+      expect(lines[row]).toMatch(/— Weighing every possible ending .*…/);
+      expect(lines[row]).not.toContain("...");
+      // The next line is the reply's gap, not the rest of the headline.
+      expect(lines[row + 1]).not.toContain("workshop");
+    });
+
+    test("turned off, only the Thought rows show; turning it on shows the earlier headlines too", async () => {
+      const frame = await runTurn({ showThinking: false });
+      expect(frame).toMatch(/Thought · [\d.]+s *\n/);
+      expect(frame).not.toContain("Check the sessions first");
+      expect(frame).toContain("All set.");
+
+      await keys.typeText("/thinking", 5);
+      await wait(60);
+      keys.pressEnter();
+      await wait(100);
+      await renderOnce();
+      expect(captureCharFrame()).toContain("— Check the sessions first");
+    });
+
+    test("plain streaming (no tools) shows reasoning too, and keeps it on the reply for the log", async () => {
+      const saved: ChatMessage[][] = [];
+      current = await makeChatScreen(renderer, {
+        provider: {
+          async *streamChat(): AsyncGenerator<ChatEvent> {
+            yield { type: "reasoning", delta: "A greeting." };
+            yield { type: "text", delta: "Hello!" };
+          },
+        },
+        chatLog: { load: async () => [], save: async (messages) => void saved.push(structuredClone(messages)) },
+        onBack: () => {},
+      });
+      renderer.root.add(current.node);
+      current.focus?.();
+      await renderOnce();
+      await keys.typeText("hi", 5);
+      keys.pressEnter();
+      await wait();
+      await renderOnce();
+      const frame = captureCharFrame();
+      expect(frame.indexOf("Thought")).toBeGreaterThan(-1);
+      expect(frame).toMatch(/Thought · [\d.]+s — A greeting *\n/);
+      expect(frame.indexOf("A greeting")).toBeLessThan(frame.indexOf("Hello!"));
+      expect(saved.at(-1)?.at(-1)).toEqual({ role: "assistant", content: "Hello!", reasoning: "A greeting." });
     });
   });
 

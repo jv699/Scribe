@@ -1,12 +1,13 @@
 import {
   BoxRenderable,
   MarkdownRenderable,
+  TextAttributes,
   TextRenderable,
   type CliRenderer,
   type SyntaxStyle,
 } from "@opentui/core";
 import { theme } from "../theme.ts";
-import { formatDuration } from "../format.ts";
+import { formatDuration, truncate } from "../format.ts";
 import { makeAccentPanel } from "./ui.ts";
 import { makeShimmerText, type ShimmerText } from "./shimmer-text.ts";
 import { ASK_USER_TOOL_NAME, parseAskResult } from "../agent/ask.ts";
@@ -16,11 +17,122 @@ import type { ChatMessage } from "../provider/types.ts";
 export interface TranscriptOptions {
   /** Shared markdown theme. The caller owns it, including destroying it. */
   syntaxStyle: SyntaxStyle;
+  /** Whether reasoning attached to activity rows shows; `setShowReasoning` changes it. Default true. */
+  showReasoning?: boolean;
 }
 
 export interface TranscriptActivity {
   /** `endedAt` lets a replayed activity keep its real duration. */
   finish(endedAt?: number): void;
+  /**
+   * The model's reasoning so far (the whole text each time, not a delta). The
+   * row shows its headline (`reasoningHeadline`), dimmed after the label, and
+   * its last few lines beneath (`reasoningTail`), both kept after `finish` so
+   * the transcript doesn't jump. Hidden or shown with the rest by `setShowReasoning`.
+   */
+  setReasoning(text: string): void;
+}
+
+/** A bold line on its own: how OpenAI-family models title each part of their reasoning summary. */
+const TITLE_LINE = /^\*\*((?:(?!\*\*).)+)\*\*$/;
+
+/** Drops markdown emphasis and code marks and folds whitespace, for a one-line label. */
+function plainLine(text: string): string {
+  return text.replace(/[*_`]+/g, "").replace(/\s+/g, " ").trim();
+}
+
+/** The title `line` is, or null when it is anything else ("**Goal:** draft it" included). */
+function titleOf(line: string): string | null {
+  const match = TITLE_LINE.exec(line.trim());
+  return match ? plainLine(match[1]!) : null;
+}
+
+/** A line that has opened a bold run whose closing stars haven't arrived: a title still streaming in. */
+function isOpenTitle(line: string): boolean {
+  const trimmed = line.trim();
+  return trimmed.startsWith("**") && !trimmed.slice(2).includes("**");
+}
+
+/** The first sentence of the first line, end stop dropped; nothing while that line is an unfinished title. */
+function firstSentence(text: string): string {
+  const start = text.search(/\S/);
+  if (start < 0) return "";
+  const end = text.indexOf("\n", start);
+  const first = text.slice(start, end < 0 ? undefined : end);
+  if (end < 0 && isOpenTitle(first)) return "";
+  return plainLine(/^(.*?)[.!?](\s|$)/.exec(first)?.[1] ?? first);
+}
+
+/**
+ * Reads an activity's headline as its reasoning grows: the latest complete
+ * title, when the model writes them, else the first sentence. Lines already
+ * read are never read again, so a long stream costs no more per delta than a
+ * short one. Each call's text must extend the last one's — reasoning only
+ * grows — and a shorter text starts over.
+ */
+export function makeHeadlineReader(): (text: string) => string {
+  /** Where the lines not yet read begin; everything before ends in a newline. */
+  let read = 0;
+  /** The latest title among the lines already read. */
+  let title: string | null = null;
+  return (text) => {
+    if (text.length < read) {
+      read = 0;
+      title = null;
+    }
+    for (let end = text.indexOf("\n", read); end >= 0; end = text.indexOf("\n", read)) {
+      title = titleOf(text.slice(read, end)) ?? title;
+      read = end + 1;
+    }
+    // The line still streaming counts once it is a whole title.
+    return titleOf(text.slice(read)) ?? title ?? firstSentence(text);
+  };
+}
+
+/** `makeHeadlineReader` for one whole text. A title still streaming shows nothing rather than a stub. */
+export function reasoningHeadline(text: string): string {
+  return makeHeadlineReader()(text);
+}
+
+/** How many lines of reasoning a live thinking row shows beneath itself. */
+export const REASONING_TAIL_ROWS = 3;
+
+/** Word-wraps one line to `width` columns, splitting a word longer than that. */
+function wrapLine(line: string, width: number): string[] {
+  const rows: string[] = [];
+  let row = "";
+  for (const word of line.split(" ")) {
+    row = row === "" ? word : row.length + 1 + word.length <= width ? `${row} ${word}` : (rows.push(row), word);
+    while (row.length > width) {
+      rows.push(row.slice(0, width));
+      row = row.slice(width);
+    }
+  }
+  if (row !== "") rows.push(row);
+  return rows;
+}
+
+/**
+ * The last `rows` lines of reasoning as they'd wrap at `width`, without its
+ * titles (the headline has those) or blank lines. Works back from the end and
+ * stops once it has enough, so it reads only the lines it shows; a long
+ * paragraph is wrapped whole, so its breaks don't shift as it grows.
+ */
+export function reasoningTail(text: string, width: number, rows: number = REASONING_TAIL_ROWS): string[] {
+  if (width < 1 || rows < 1) return [];
+  const tail: string[] = [];
+  let end = text.length;
+  while (end >= 0 && tail.length < rows) {
+    const start = end > 0 ? text.lastIndexOf("\n", end - 1) + 1 : 0;
+    const line = text.slice(start, end);
+    const streamingTitle = end === text.length && isOpenTitle(line);
+    if (titleOf(line) === null && !streamingTitle) {
+      const plain = plainLine(line);
+      if (plain !== "") tail.unshift(...wrapLine(plain, width));
+    }
+    end = start - 1;
+  }
+  return tail.slice(-rows);
 }
 
 export interface Transcript {
@@ -30,6 +142,8 @@ export interface Transcript {
   /** `startedAt` lets a replay (e.g. a ScribeBench run opened mid-way) show true durations. */
   beginActivity(present: string, past: string, startedAt?: number): TranscriptActivity;
   addNotice(text: string, tone?: "muted" | "danger"): void;
+  /** Show or hide every activity's reasoning, earlier ones included. */
+  setShowReasoning(show: boolean): void;
   reset(): void;
 }
 
@@ -46,6 +160,9 @@ export function makeTranscript(renderer: CliRenderer, options: TranscriptOptions
   });
   const entries: Entry[] = [];
   const liveShimmers = new Set<ShimmerText>();
+  let showReasoning = options.showReasoning ?? true;
+  /** Each activity's reasoning view, repainted when `showReasoning` changes. */
+  const reasoningViews = new Set<() => void>();
 
   let openGroup: BoxRenderable | null = null;
 
@@ -154,18 +271,78 @@ export function makeTranscript(renderer: CliRenderer, options: TranscriptOptions
       edgeColor: theme.textDim,
       highlightColor: theme.flameCore,
     });
-    openGroup.add(shimmer.node);
+    // A column: the row, then the live tail of the reasoning under it.
+    const activityNode = new BoxRenderable(renderer, { width: "100%", flexDirection: "column", flexShrink: 0 });
+    // The label keeps its width; the reasoning's headline beside it is cut to fit
+    // at its end (OpenTUI's own truncation cuts out the middle).
+    const row = new BoxRenderable(renderer, { width: "100%", flexDirection: "row", flexShrink: 0 });
+    shimmer.node.flexShrink = 0;
+    row.add(shimmer.node);
+    const headline = new TextRenderable(renderer, {
+      content: "",
+      fg: theme.textMuted,
+      attributes: TextAttributes.ITALIC,
+      flexShrink: 1,
+      minWidth: 0,
+      wrapMode: "none",
+      visible: false,
+    });
+    row.add(headline);
+    activityNode.add(row);
+    // Indented by a padded box: a margin on the text itself mismeasures it.
+    // Wrapped here rather than by OpenTUI, which can't show a text's last lines.
+    const tailBox = new BoxRenderable(renderer, { width: "100%", paddingLeft: 2, flexShrink: 0, visible: false });
+    const tailText = new TextRenderable(renderer, {
+      content: "",
+      fg: theme.textMuted,
+      attributes: TextAttributes.ITALIC,
+      wrapMode: "none",
+    });
+    tailBox.add(tailText);
+    activityNode.add(tailBox);
+    openGroup.add(activityNode);
     liveShimmers.add(shimmer);
 
+    let label = `${present}…`;
+    let reasoningText = "";
+    let title = "";
+    const readHeadline = makeHeadlineReader();
     let settled = false;
+    function paint(): void {
+      if (activityNode.isDestroyed) return;
+      headline.content = title ? truncate(` — ${title}`, Math.max(0, row.width - label.length)) : "";
+      headline.visible = showReasoning && title !== "";
+      const tail = showReasoning ? reasoningTail(reasoningText, activityNode.width - 2) : [];
+      tailText.content = tail.join("\n");
+      tailBox.visible = tail.length > 0;
+    }
+    // The row is laid out after its column, so each repaints what it measures.
+    activityNode.onSizeChange = paint;
+    row.onSizeChange = paint;
+    reasoningViews.add(paint);
+
     return {
       finish(endedAt: number = Date.now()): void {
         if (settled) return;
         settled = true;
         liveShimmers.delete(shimmer);
-        shimmer.stop(`${past} · ${formatDuration(endedAt - startedAt)}`);
+        label = `${past} · ${formatDuration(endedAt - startedAt)}`;
+        shimmer.stop(label);
+        paint();
+      },
+      setReasoning(text: string): void {
+        // A replay re-sends the whole text on every refresh.
+        if (activityNode.isDestroyed || text === reasoningText) return;
+        reasoningText = text;
+        title = readHeadline(text);
+        paint();
       },
     };
+  }
+
+  function setShowReasoning(show: boolean): void {
+    showReasoning = show;
+    for (const paint of reasoningViews) paint();
   }
 
   /** Suppresses duplicate notices only while the matching notice remains last. */
@@ -190,6 +367,7 @@ export function makeTranscript(renderer: CliRenderer, options: TranscriptOptions
     lastNotice = null;
     for (const shimmer of liveShimmers) shimmer.stop();
     liveShimmers.clear();
+    reasoningViews.clear();
     for (let i = entries.length - 1; i >= 0; i--) removeEntry(i);
   }
 
@@ -239,5 +417,5 @@ export function makeTranscript(renderer: CliRenderer, options: TranscriptOptions
     }
   }
 
-  return { node, sync, beginActivity, addNotice, reset };
+  return { node, sync, beginActivity, addNotice, setShowReasoning, reset };
 }

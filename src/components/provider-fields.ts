@@ -12,9 +12,13 @@ import { theme } from "../theme.ts";
 import { makeCombobox, type Combobox } from "./combobox.ts";
 
 /** The base URL field: free-form, suggesting the built-in providers by name or URL. */
-export function makeBaseUrlCombobox(ctx: RenderContext, options: { value: string; onChange: () => void }): Combobox {
+export function makeBaseUrlCombobox(
+  ctx: RenderContext,
+  options: { value: string; onChange: () => void; roomBelow?: () => number },
+): Combobox {
   return makeCombobox(ctx, {
     value: options.value,
+    ...(options.roomBelow ? { roomBelow: options.roomBelow } : {}),
     placeholder: DEFAULT_BASE_URL,
     maxRows: PROVIDER_PRESETS.length,
     loadItems: () =>

@@ -60,6 +60,8 @@ export interface RunActivity {
   past: string;
   startedAt: number;
   endedAt?: number;
+  /** A thinking row's reasoning so far; grows in place while it streams. */
+  reasoning?: string;
 }
 
 /**
@@ -161,21 +163,31 @@ function makeRun(model: BenchModel, settings: Settings, timeoutMs: number, now: 
   let answer = "";
   let timedOut = false;
   let live: RunActivity | null = null;
+  /** `live`, when it is a thinking row that reasoning can stream under. */
+  let thinking: RunActivity | null = null;
   let current: ChatMessage | null = null;
 
   const notify = (): void => {
     for (const listener of listeners) listener();
   };
 
-  function beginActivity(present: string, past: string): void {
+  function beginActivity(present: string, past: string): RunActivity {
     endActivity();
-    live = { present, past, startedAt: now() };
-    timeline.push({ kind: "activity", activity: live });
+    const activity: RunActivity = { present, past, startedAt: now() };
+    live = activity;
+    timeline.push({ kind: "activity", activity });
+    return activity;
   }
 
   function endActivity(): void {
     if (live) live.endedAt = now();
     live = null;
+    thinking = null;
+  }
+
+  function beginThinking(): RunActivity {
+    thinking = beginActivity("Thinking", "Thought");
+    return thinking;
   }
 
   function recordUsage(usage: UsageInfo): void {
@@ -284,7 +296,7 @@ function makeRun(model: BenchModel, settings: Settings, timeoutMs: number, now: 
               if (message.role === "assistant") {
                 current = message;
                 status = "thinking";
-                beginActivity("Thinking", "Thought");
+                beginThinking();
               }
               notify();
             },
@@ -292,10 +304,20 @@ function makeRun(model: BenchModel, settings: Settings, timeoutMs: number, now: 
               if (current && current.content === "") {
                 endActivity();
                 timeline.push({ kind: "shown", message: current });
+              } else if (thinking) {
+                // Reasoning that came mid-reply opened a row; the reply resuming closes it.
+                endActivity();
               }
               // runAgent fills content in after the stream; mirror it as it arrives.
               if (current) current.content += delta;
               status = "writing";
+              notify();
+            },
+            // Under the thinking row; reasoning after the reply began opens a new one.
+            onReasoning: (delta) => {
+              const row = thinking ?? beginThinking();
+              row.reasoning = (row.reasoning ?? "") + delta;
+              status = "thinking";
               notify();
             },
             onTool: (name) => {

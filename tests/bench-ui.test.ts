@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { startBench, type Bench, type StartBenchOptions } from "../src/bench/run.ts";
 import type { ChatProvider } from "../src/provider/types.ts";
 import { makeBenchScreen, type BenchScreenOptions } from "../src/screens/bench.ts";
+import { makeRunPane } from "../src/screens/bench-views.ts";
 import type { Screen } from "../src/screens/screen.ts";
 import type { Settings } from "../src/store/settings.ts";
 import { RGBA } from "@opentui/core";
@@ -323,5 +324,68 @@ describe("ScribeBench screen", () => {
     screen = null;
     await mounted.benches[0]!.done;
     expect(mounted.benches[0]!.runs[0]!.status).toBe("cancelled");
+  });
+
+  describe("thinking in a run's transcript", () => {
+    /** Reasons, then waits for `release` before answering, so a pane can watch it mid-run. */
+    function reasoningProvider(release: Promise<void>): ChatProvider {
+      return {
+        async *streamChat() {
+          yield { type: "reasoning", delta: "**Finding a way in**\n\nA heist needs one. " };
+          await release;
+          yield { type: "reasoning", delta: "\n\n**Finding a way out**" };
+          yield { type: "text", delta: "The Sky-Barge Job" };
+        },
+      };
+    }
+
+    async function paneFor(showThinking: boolean, release: Promise<void> = Promise.resolve()) {
+      const bench = startBench({
+        prompt: "Plan a heist",
+        systemPrompt: "core",
+        models: [{ id: 1, baseUrl: "", apiKeyEnv: "", model: "m1", check: "ready" }],
+        settings,
+        createProvider: () => reasoningProvider(release),
+      });
+      const run = bench.runs[0]!;
+      const pane = makeRunPane(renderer, { run, showThinking, onEdit: () => {} });
+      renderer.root.add(pane.node);
+      const stop = run.subscribe(() => pane.refresh());
+      return { bench, pane, stop };
+    }
+
+    test("it follows the run live on the Thought row, and stays once the reply arrives", async () => {
+      let release!: () => void;
+      const { bench, pane, stop } = await paneFor(true, new Promise<void>((resolve) => (release = resolve)));
+      await wait(50);
+      await renderOnce();
+      expect(captureCharFrame()).toContain("— Finding a way in");
+      expect(captureCharFrame()).toMatch(/Finding a way in *\n *│ {4}A heist needs one\./);
+
+      release();
+      await bench.done;
+      await wait(50);
+      await renderOnce();
+      const frame = captureCharFrame();
+      expect(frame).toMatch(/Thought · [\d.]+s — Finding a way out/);
+      expect(frame).not.toContain("Finding a way in");
+      expect(frame).toMatch(/Finding a way out *\n *│ {4}A heist needs one\./);
+      expect(frame.indexOf("Finding a way out")).toBeLessThan(frame.indexOf("The Sky-Barge Job"));
+      stop();
+      pane.dispose();
+    });
+
+    test("with the bench's setting off, a replay shows the Thought row but not its headline", async () => {
+      const { bench, pane, stop } = await paneFor(false);
+      await bench.done;
+      pane.refresh();
+      await renderOnce();
+      const frame = captureCharFrame();
+      expect(frame).toContain("Thought ·");
+      expect(frame).toContain("The Sky-Barge Job");
+      expect(frame).not.toContain("Finding a way");
+      stop();
+      pane.dispose();
+    });
   });
 });

@@ -252,6 +252,8 @@ export function makeModelPane(renderer: CliRenderer, options: ModelPaneOptions):
 
 export interface RunPaneOptions {
   run: BenchRun;
+  /** Show the model's reasoning headline on its thinking rows. Default true. */
+  showThinking?: boolean;
   onEdit: () => void;
 }
 
@@ -292,7 +294,7 @@ export function makeRunPane(renderer: CliRenderer, options: RunPaneOptions): Ben
     stickyScroll: true,
     stickyStart: "bottom",
   });
-  const transcript = makeTranscript(renderer, { syntaxStyle });
+  const transcript = makeTranscript(renderer, { syntaxStyle, showReasoning: options.showThinking ?? true });
   scrollBox.content.add(transcript.node);
   node.add(scrollBox);
 
@@ -329,6 +331,7 @@ export function makeRunPane(renderer: CliRenderer, options: RunPaneOptions): Ben
         sync();
         const { activity } = entry;
         const row = transcript.beginActivity(activity.present, activity.past, activity.startedAt);
+        if (activity.reasoning) row.setReasoning(activity.reasoning);
         if (activity.endedAt !== undefined) row.finish(activity.endedAt);
         else open.set(activity, row);
       } else {
@@ -336,6 +339,8 @@ export function makeRunPane(renderer: CliRenderer, options: RunPaneOptions): Ben
       }
     }
     for (const [activity, row] of open) {
+      // Reasoning grows in place, so the open row catches up with it each time.
+      if (activity.reasoning) row.setReasoning(activity.reasoning);
       if (activity.endedAt === undefined) continue;
       row.finish(activity.endedAt);
       open.delete(activity);
