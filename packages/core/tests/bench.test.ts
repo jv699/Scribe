@@ -1,7 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { beforeEach, describe, expect, test } from "bun:test";
 
 import { minimumCost, startBench, type BenchModel, type BenchRun } from "../src/bench/run.ts";
 import { ProviderHttpError } from "../src/provider/openai.ts";
@@ -10,28 +7,14 @@ import { createBenchRunFolder, writeBenchResult } from "../src/store/bench.ts";
 import { parseFrontmatter } from "../src/store/frontmatter.ts";
 import { makeMemoryWorkspace, type MemoryFs, type MemoryWorkspace } from "./helpers/memory-fs.ts";
 import { namesIn, textOf } from "./helpers/store-contract.ts";
-import type { Settings } from "../src/store/settings.ts";
 
-let dir: string;
-let settings: Settings;
 let workspace: MemoryWorkspace;
 /** The bench store results are saved in. */
 let results: MemoryFs;
 
-beforeEach(async () => {
-  dir = await mkdtemp(join(tmpdir(), "scribe-bench-"));
+beforeEach(() => {
   workspace = makeMemoryWorkspace();
   results = workspace.bench;
-  settings = {
-    campaignsDir: join(dir, "Scribe"),
-    oneshotsDir: join(dir, "Scribe", "One-Shots"),
-    sourcesDir: join(dir, "Scribe", "Sources"),
-    benchDir: join(dir, "Scribe", "Bench"),
-  };
-});
-
-afterEach(async () => {
-  await rm(dir, { recursive: true, force: true });
 });
 
 let nextId = 1;
@@ -134,7 +117,6 @@ describe("bench runs", () => {
     const bench = startBench({ workspace,
       prompt: "Plan a one-shot",
       models: [model("a", { info: { id: "a", pricing: { promptPerToken: 0.000001, completionPerToken: 0.000002 } } }), model("b")],
-      settings,
       createProvider: (m) => providers.get(m.model)!,
     });
     expect(bench.runs.map((run) => run.status)).toEqual(["queued", "queued"]);
@@ -158,7 +140,7 @@ describe("bench runs", () => {
   });
 
   test("the timeline shows the reply only after the Thought row it followed", async () => {
-    const bench = startBench({ workspace, prompt: "hi", models: [model("a")], settings, createProvider: () => replying("Hello") });
+    const bench = startBench({ workspace, prompt: "hi", models: [model("a")], createProvider: () => replying("Hello") });
     await bench.done;
     const kinds = bench.runs[0]!.timeline.map((entry) =>
       entry.kind === "activity" ? `activity:${entry.activity.past}` : `${entry.kind}:${"message" in entry ? entry.message.role : ""}`,
@@ -176,7 +158,7 @@ describe("bench runs", () => {
         yield text("Hello");
       },
     };
-    const bench = startBench({ workspace, prompt: "hi", models: [model("a")], settings, createProvider: () => provider });
+    const bench = startBench({ workspace, prompt: "hi", models: [model("a")], createProvider: () => provider });
     await bench.done;
     const run = bench.runs[0]!;
     const thoughts = run.timeline.flatMap((entry) => (entry.kind === "activity" ? [entry.activity] : []));
@@ -193,7 +175,7 @@ describe("bench runs", () => {
         yield text("Part two.");
       },
     };
-    const bench = startBench({ workspace, prompt: "hi", models: [model("a")], settings, createProvider: () => provider });
+    const bench = startBench({ workspace, prompt: "hi", models: [model("a")], createProvider: () => provider });
     const run = bench.runs[0]!;
     // Whenever the run says it's writing, no thinking row may still be open.
     let openWhileWriting = false;
@@ -219,7 +201,7 @@ describe("bench runs", () => {
         yield text("Done.");
       },
     };
-    const bench = startBench({ workspace, prompt: "hi", models: [model("a")], settings, createProvider: () => provider });
+    const bench = startBench({ workspace, prompt: "hi", models: [model("a")], createProvider: () => provider });
     await bench.done;
     const run = bench.runs[0]!;
     expect(run.status).toBe("done");
@@ -232,7 +214,6 @@ describe("bench runs", () => {
     const bench = startBench({ workspace,
       prompt: "hi",
       models: [model("slow"), model("fast")],
-      settings,
       createProvider: (m) => (m.model === "slow" ? hanging : replying("Fast", 20)),
     });
     const slow = bench.runs[0]!;
@@ -249,7 +230,6 @@ describe("bench runs", () => {
     const bench = startBench({ workspace,
       prompt: "hi",
       models: [model("a"), model("b")],
-      settings,
       createProvider: () => {
         requests++;
         return replying("x");
@@ -265,7 +245,6 @@ describe("bench runs", () => {
     const bench = startBench({ workspace,
       prompt: "hi",
       models: [model("broken"), model("fine")],
-      settings,
       createProvider: (m) => {
         if (m.model === "broken") throw new Error("no such provider");
         return replying("Fine");
@@ -285,7 +264,6 @@ describe("bench runs", () => {
       prompt: "hi",
       systemPrompt: "PREBUILT",
       models: [model("a")],
-      settings,
       createProvider: () => replying("ok", 0, seen),
     });
     await bench.done;
@@ -293,7 +271,7 @@ describe("bench runs", () => {
   });
 
   test("a run past its timeout is stopped and marked timed out", async () => {
-    const bench = startBench({ workspace, prompt: "hi", models: [model("a")], settings, createProvider: () => hanging, timeoutMs: 30 });
+    const bench = startBench({ workspace, prompt: "hi", models: [model("a")], createProvider: () => hanging, timeoutMs: 30 });
     await bench.done;
     expect(bench.runs[0]!.status).toBe("timed-out");
     expect(bench.runs[0]!.error).toContain("Stopped after");
@@ -308,7 +286,6 @@ describe("bench runs", () => {
     const bench = startBench({ workspace,
       prompt: "hi",
       models: [model("limited"), model("broken")],
-      settings,
       createProvider: (m) =>
         failing(m.model === "limited" ? new ProviderHttpError("Chat request failed (429): slow down", 429) : new Error("boom")),
     });

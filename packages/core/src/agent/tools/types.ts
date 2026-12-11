@@ -30,7 +30,8 @@ export interface ToolContext {
   /** The one-shots store; the Drafting Table's tools need it. */
   oneshots?: ScribeFs;
   activeOneshot?: ActiveOneshot;
-  sourcesDir?: string;
+  /** The source-document library; without it, the source tools are omitted. */
+  sources?: ScribeFs;
   defaultSystem?: string;
   /** Without a channel, ask_user is omitted. */
   ask?: AskChannel;

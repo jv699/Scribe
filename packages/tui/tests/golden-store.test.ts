@@ -10,9 +10,9 @@
  * empty folders included, which git can't carry on its own.
  */
 import { afterAll, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
-import { lstat, mkdtemp, readFile, readdir, rm } from "node:fs/promises";
+import { copyFile, lstat, mkdir, mkdtemp, readFile, readdir, rm, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, relative } from "node:path";
+import { dirname, join, relative } from "node:path";
 import {
   appendStorySoFar,
   createCampaign,
@@ -25,6 +25,7 @@ import { saveChatLog } from "@scribe/core/store/chat-log.ts";
 import { findOneshot, saveOneshot, writeOneshot, writeOneshotMap, writeOneshotPdf } from "@scribe/core/store/oneshots.ts";
 import { createBenchRunFolder, writeBenchResult } from "@scribe/core/store/bench.ts";
 import { renderPlanPdf } from "@scribe/core/pdf.ts";
+import { indexSources } from "@scribe/core/store/sources.ts";
 import { parseMapSpec, renderMap } from "@scribe/core/map.ts";
 import { bunMarkdown } from "../src/platform/markdown.ts";
 import { nodeWorkspace, type NodeWorkspace } from "../src/platform/node-workspace.ts";
@@ -69,6 +70,7 @@ beforeAll(async () => {
     await campaignOperations();
     await oneshotOperations();
     await benchOperations();
+    await sourceOperations();
   } finally {
     setSystemTime();
   }
@@ -176,6 +178,18 @@ async function benchOperations(): Promise<void> {
   await writeBenchResult(fs, folder, { ...unpriced, model: "prompt" });
 }
 
+async function sourceOperations(): Promise<void> {
+  // The golden library's PDFs, with the modification time they were cached at.
+  const sourcesDir = workspace.sources.root;
+  const fixed = new Date("2026-01-02T03:04:05Z");
+  for (const pdf of ["Shadowdark/rules.pdf", "bestiary.pdf"]) {
+    await mkdir(dirname(join(sourcesDir, pdf)), { recursive: true });
+    await copyFile(join(GOLDEN, "Sources", pdf), join(sourcesDir, pdf));
+    await utimes(join(sourcesDir, pdf), fixed, fixed);
+  }
+  await indexSources(workspace.sources);
+}
+
 /** The golden entries under one top-level folder. */
 async function expectSameTree(top: string): Promise<void> {
   const golden = (await goldenManifest()).filter((entry) => entry.startsWith(`${top}/`));
@@ -200,5 +214,9 @@ describe("byte-identical to the pre-ScribeFs store", () => {
 
   test("bench: run folders, results, a repeated model, a model named prompt", async () => {
     await expectSameTree("Bench");
+  });
+
+  test("sources: the page-text cache beside a system's PDF and a loose one", async () => {
+    await expectSameTree("Sources");
   });
 });

@@ -1,6 +1,5 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { copyFile, mkdir, mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { beforeEach, describe, expect, test } from "bun:test";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import {
@@ -16,7 +15,6 @@ import type { Session } from "../src/store/sessions.ts";
 import type { Settings } from "../src/store/settings.ts";
 import { makeMemoryWorkspace, type MemoryWorkspace } from "./helpers/memory-fs.ts";
 
-let dir: string;
 let workspace: MemoryWorkspace;
 let settings: Settings;
 let campaign: Campaign;
@@ -29,14 +27,8 @@ async function writeConfigFile(name: string, content: string): Promise<string> {
 }
 
 beforeEach(async () => {
-  dir = await mkdtemp(join(tmpdir(), "scribe-ctx-"));
-
-  settings = {
-    campaignsDir: join(dir, "Scribe"),
-    oneshotsDir: join(dir, "Scribe", "One-Shots"),
-    sourcesDir: join(dir, "Scribe", "Sources"),
-    benchDir: join(dir, "Scribe", "Bench"),
-  };
+  // The folders are the workspace's business; the prompts read only the overrides from settings.
+  settings = { campaignsDir: "/unused", oneshotsDir: "/unused", sourcesDir: "/unused", benchDir: "/unused" };
 
   campaign = {
     name: "Curse of Strahd",
@@ -59,10 +51,6 @@ beforeEach(async () => {
     path: "Curse of Strahd/sessions/003-the-feast.md",
   };
   await workspace.campaigns.writeText(session.path, "---\nnumber: 3\n---\n# Draft\n\nThe bones are missing.\n");
-});
-
-afterEach(async () => {
-  await rm(dir, { recursive: true, force: true });
 });
 
 describe("prompt assembly", () => {
@@ -106,8 +94,7 @@ describe("prompt assembly", () => {
   });
 
   test("report prompt does not advertise source tools it cannot call", async () => {
-    await mkdir(join(settings.sourcesDir, "5e"), { recursive: true });
-    await copyFile(join(import.meta.dir, "fixtures", "rules.pdf"), join(settings.sourcesDir, "5e", "Rules.pdf"));
+    await workspace.sources.writeBytes("5e/Rules.pdf", await readFile(join(import.meta.dir, "fixtures", "rules.pdf")));
 
     const report = await buildReportSystemPrompt(workspace, campaign, session, settings);
     const planning = await buildPlanningSystemPrompt(workspace, campaign, session, settings);
@@ -140,8 +127,16 @@ describe("prompt assembly", () => {
 
   test("bench prompt forbids questions, keeps the one-shot craft and instructions, and ignores overrides", async () => {
     await writeConfigFile("oneshot-instructions.md", "Prefer four-hour adventures.\n");
-    const overridePath = await writeConfigFile("my-core.md", "You are a terse assistant.\n");
-    const prompt = await buildBenchSystemPrompt(workspace, { ...settings, oneshotPromptOverride: overridePath });
+    // Every model must see the same core: the bench never asks for an override.
+    let askedForOverride = false;
+    const prompt = await buildBenchSystemPrompt({
+      ...workspace,
+      readPromptOverride: async () => {
+        askedForOverride = true;
+        return "You are a terse assistant.\n";
+      },
+    });
+    expect(askedForOverride).toBe(false);
 
     expect(prompt).toContain(CORE_BENCH_PROMPT.trim());
     expect(prompt).toContain("Do not ask the user anything.");

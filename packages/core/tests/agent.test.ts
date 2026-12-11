@@ -1,6 +1,5 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { copyFile, mkdir, mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { beforeEach, describe, expect, test } from "bun:test";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { toolsFor, type AgentId } from "../src/agent/agents.ts";
@@ -62,21 +61,18 @@ const echoTool: AgentTool = {
 
 // --- store setup ---
 
-let dir: string;
 let campaignDir: string;
 let campaign: Campaign;
-/** No PDFs by default — enough for the decline/grant assertions; sources tests populate it themselves. */
-let sourcesDir: string;
 let campaigns: MemoryFs;
 let oneshots: MemoryFs;
+/** No PDFs by default — enough for the decline/grant assertions; sources tests populate it themselves. */
+let sources: MemoryFs;
 
 beforeEach(async () => {
-  dir = await mkdtemp(join(tmpdir(), "scribe-agent-"));
-  ({ campaigns, oneshots } = makeMemoryWorkspace());
+  ({ campaigns, oneshots, sources } = makeMemoryWorkspace());
   campaign = await createCampaign(campaigns, { name: "CoS", system: "5e", description: "Gothic horror." });
   campaignDir = campaign.dir;
   await createSession(campaigns, campaign, "Death House");
-  sourcesDir = join(dir, "Sources");
 });
 
 /** A file's bytes as one-byte characters, the way a PDF is inspected. */
@@ -86,9 +82,6 @@ async function latin1Of(fs: MemoryFs, path: string): Promise<string> {
   return Buffer.from(bytes).toString("latin1");
 }
 
-afterEach(async () => {
-  await rm(dir, { recursive: true, force: true });
-});
 
 /**
  * A channel whose UI always picks `answers`, so tool-level tests don't need a
@@ -115,7 +108,7 @@ const fullContext = () => ({
   oneshots,
   activeOneshot: { current: null } satisfies ActiveOneshot,
   renderMarkdown: bunMarkdown,
-  sourcesDir,
+  sources,
   defaultSystem: campaign.system,
 });
 
@@ -739,14 +732,14 @@ describe("export_pdf tool", () => {
 
 describe("source-document tools", () => {
   const FIXTURES = join(import.meta.dir, "fixtures");
-  const RULES_PDF = join(FIXTURES, "rules.pdf");
-  const BESTIARY_PDF = join(FIXTURES, "bestiary.pdf");
+  const RULES = readFile(join(FIXTURES, "rules.pdf"));
+  const BESTIARY = readFile(join(FIXTURES, "bestiary.pdf"));
 
   test("granted to planning and oneshot but not report", () => {
     expect(grantedNames("planning")).toEqual(
       expect.arrayContaining(["list_sources", "search_sources", "read_source_pages"]),
     );
-    const oneshotNames = toolsFor("oneshot", { oneshots, sourcesDir }).map(
+    const oneshotNames = toolsFor("oneshot", { oneshots, sources }).map(
       (t) => t.definition.function.name,
     );
     expect(oneshotNames).toEqual(
@@ -757,7 +750,7 @@ describe("source-document tools", () => {
     }
   });
 
-  test("all three tools decline a context with no sourcesDir", () => {
+  test("all three tools decline a context with no sources store", () => {
     const names = toolsFor("planning", { campaign, ask: stubAskChannel(["ok"]) }).map(
       (t) => t.definition.function.name,
     );
@@ -767,9 +760,8 @@ describe("source-document tools", () => {
   });
 
   test("end-to-end over the wave-1 fixtures: list, search, and read a page", async () => {
-    await mkdir(join(sourcesDir, "Shadowdark"), { recursive: true });
-    await copyFile(RULES_PDF, join(sourcesDir, "Shadowdark", "rules.pdf"));
-    await copyFile(BESTIARY_PDF, join(sourcesDir, "Shadowdark", "bestiary.pdf"));
+    await sources.writeBytes("Shadowdark/rules.pdf", await RULES);
+    await sources.writeBytes("Shadowdark/bestiary.pdf", await BESTIARY);
 
     const list = grantedTool("planning", "list_sources");
     const listing = String(await list.execute({}));
@@ -796,10 +788,8 @@ describe("source-document tools", () => {
   });
 
   test("an explicit system scopes search and does not widen", async () => {
-    await mkdir(join(sourcesDir, "Shadowdark"), { recursive: true });
-    await mkdir(join(sourcesDir, "Knave"), { recursive: true });
-    await copyFile(RULES_PDF, join(sourcesDir, "Shadowdark", "rules.pdf"));
-    await copyFile(BESTIARY_PDF, join(sourcesDir, "Knave", "bestiary.pdf"));
+    await sources.writeBytes("Shadowdark/rules.pdf", await RULES);
+    await sources.writeBytes("Knave/bestiary.pdf", await BESTIARY);
 
     const search = grantedTool("planning", "search_sources");
     // "grapple" lives only in the Shadowdark rulebook.
@@ -807,13 +797,12 @@ describe("source-document tools", () => {
   });
 
   test("a defaultSystem that matches no folder widens the search and says so", async () => {
-    await mkdir(join(sourcesDir, "Shadowdark"), { recursive: true });
-    await copyFile(RULES_PDF, join(sourcesDir, "Shadowdark", "rules.pdf"));
+    await sources.writeBytes("Shadowdark/rules.pdf", await RULES);
 
     // Campaigns store the system as free text ("D&D 5e"), which need not match
     // a folder name — the tool falls back to the whole library rather than
     // reporting a miss the user can't diagnose.
-    const context = { campaign, ask: stubAskChannel(["ok"]), sourcesDir, defaultSystem: "D&D 5e" };
+    const context = { campaign, ask: stubAskChannel(["ok"]), sources, defaultSystem: "D&D 5e" };
     const search = toolsFor("planning", context).find((t) => t.definition.function.name === "search_sources")!;
 
     const hits = String(await search.execute({ query: "grapple" }));

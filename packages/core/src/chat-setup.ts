@@ -62,7 +62,7 @@ export async function oneshotSetup(
     tools: toolsFor("oneshot", {
       oneshots: workspace.oneshots,
       activeOneshot,
-      sourcesDir: settings.sourcesDir,
+      sources: workspace.sources,
       names: deps.names,
       ...(deps.ask ? { ask: deps.ask } : {}),
       ...(deps.renderMarkdown ? { renderMarkdown: deps.renderMarkdown } : {}),
@@ -85,7 +85,7 @@ export async function sessionSetup(
       campaign: fresh,
       campaigns: workspace.campaigns,
       session,
-      sourcesDir: settings.sourcesDir,
+      sources: workspace.sources,
       defaultSystem: fresh.system,
       names: deps.names,
       ...(deps.ask ? { ask: deps.ask } : {}),

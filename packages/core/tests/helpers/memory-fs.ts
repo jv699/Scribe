@@ -73,7 +73,8 @@ export function makeMemoryFs(name = "memory"): MemoryFs {
       throw new ConflictError(`${path} changed since it was read`);
     }
     const version = stamp();
-    files.set(path, { bytes: bytes.slice(), version, modified: version });
+    // A plain copy: a Buffer's slice() shares memory, and a caller may reuse what it passed.
+    files.set(path, { bytes: new Uint8Array(bytes), version, modified: version });
     return version;
   }
 
@@ -83,7 +84,8 @@ export function makeMemoryFs(name = "memory"): MemoryFs {
       return file ? { text: decoder.decode(file.bytes), version: file.version } : null;
     },
     async readBytes(path) {
-      return fileAt(path)?.bytes.slice() ?? null;
+      const file = fileAt(path);
+      return file ? new Uint8Array(file.bytes) : null;
     },
     async writeText(path, text, opts) {
       return write(path, encoder.encode(text), opts);

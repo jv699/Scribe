@@ -1,7 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { beforeEach, describe, expect, test } from "bun:test";
 
 import { campaignCompletions, filterCompletions, oneshotCompletions } from "../src/completions.ts";
 import type { CompletionItem } from "../src/completions.ts";
@@ -10,23 +7,17 @@ import { createSession, setSessionStatus } from "../src/store/sessions.ts";
 import { saveOneshot } from "../src/store/oneshots.ts";
 import { makeMemoryWorkspace, type MemoryFs } from "./helpers/memory-fs.ts";
 
-let dir: string;
 let campaigns: MemoryFs;
 let oneshots: MemoryFs;
 let campaign: Campaign;
 /** No PDFs — source items are covered by tests/sources.test.ts. */
-let sourcesDir: string;
+let sources: MemoryFs;
 
 beforeEach(async () => {
-  dir = await mkdtemp(join(tmpdir(), "scribe-completions-"));
-  ({ campaigns, oneshots } = makeMemoryWorkspace());
+  ({ campaigns, oneshots, sources } = makeMemoryWorkspace());
   campaign = await createCampaign(campaigns, { name: "CoS", system: "5e", description: "Gothic horror." });
-  sourcesDir = join(dir, "Sources");
 });
 
-afterEach(async () => {
-  await rm(dir, { recursive: true, force: true });
-});
 
 const items: CompletionItem[] = [
   { label: "@background", description: "The campaign premise" },
@@ -62,7 +53,7 @@ describe("campaignCompletions", () => {
   test("offers summaries and sessions with status and plain-language insertions", async () => {
     const session = await createSession(campaigns, campaign, "Death House");
     await setSessionStatus(campaigns, session, "ready");
-    const source = campaignCompletions(campaigns, campaign, sourcesDir)[0]!;
+    const source = campaignCompletions(campaigns, campaign, sources)[0]!;
 
     const all = await source.items("");
     expect(source.trigger).toBe("@");
@@ -78,7 +69,7 @@ describe("campaignCompletions", () => {
   // Resolved per keystroke rather than snapshotted, so sessions added while the
   // chat is open show up without reopening it.
   test("picks up sessions created after the source was built", async () => {
-    const source = campaignCompletions(campaigns, campaign, sourcesDir)[0]!;
+    const source = campaignCompletions(campaigns, campaign, sources)[0]!;
     expect((await source.items("")).map((i) => i.label)).toEqual(["@background", "@story-so-far"]);
 
     await createSession(campaigns, campaign, "Death House");
@@ -89,7 +80,7 @@ describe("campaignCompletions", () => {
 describe("oneshotCompletions", () => {
   test("offers saved drafts with safe plain-language insertions", async () => {
     await saveOneshot(oneshots, { title: "Lighthouse Siege", content: "plan" });
-    const source = oneshotCompletions(oneshots, sourcesDir)[0]!;
+    const source = oneshotCompletions(oneshots, sources)[0]!;
 
     const [item] = await source.items("lighthouse");
     expect(item?.label).toBe("@oneshot-lighthouse-siege");
@@ -98,7 +89,7 @@ describe("oneshotCompletions", () => {
   });
 
   test("picks up drafts created after the completion source was built", async () => {
-    const source = oneshotCompletions(oneshots, sourcesDir)[0]!;
+    const source = oneshotCompletions(oneshots, sources)[0]!;
     expect(await source.items("ritual")).toEqual([]);
 
     await saveOneshot(oneshots, { title: "Moon Ritual", content: "plan" });

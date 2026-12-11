@@ -4,7 +4,7 @@
  * the store looks, and files swapped after they were read.
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, unlink, writeFile } from "node:fs/promises";
+import { copyFile, lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, symlink, unlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describeStoreContract } from "@scribe/core/testing/store-contract.ts";
@@ -13,6 +13,8 @@ import { createCharacter, listCharacters, trashCharacter, updateCharacter } from
 import { createSession, listSessions, readSessionNotes } from "@scribe/core/store/sessions.ts";
 import { findOneshot, listOneshots, saveOneshot, writeOneshot, writeOneshotMap } from "@scribe/core/store/oneshots.ts";
 import { loadInstructions, loadOneshotInstructions, loadPromptOverride } from "@scribe/core/store/instructions.ts";
+import { indexSources } from "@scribe/core/store/sources.ts";
+import { parseFrontmatter } from "@scribe/core/store/frontmatter.ts";
 import { makeNodeFs, type NodeFs } from "../src/platform/node-fs.ts";
 import { nodeWorkspace } from "../src/platform/node-workspace.ts";
 
@@ -229,5 +231,76 @@ describe("one-shots on disk", () => {
       writeOneshotMap(oneshots, (await findOneshot(oneshots, "sunken-abbey"))!, "Sunken Abbey", "map"),
     ).rejects.toThrow("isn't this plan's map");
     expect(await readFile(outside, "utf8")).toBe("must stay untouched");
+  });
+});
+
+describe("sources on disk", () => {
+  const RULES_PDF = join(import.meta.dir, "..", "..", "core", "tests", "fixtures", "rules.pdf");
+  let sourcesDir: string;
+  let sources: NodeFs;
+
+  beforeEach(async () => {
+    sourcesDir = join(dir, "Sources");
+    await mkdir(sourcesDir);
+    sources = makeNodeFs(sourcesDir);
+  });
+
+  test("replaces a cache symlink without overwriting its target", async () => {
+    await copyFile(RULES_PDF, join(sourcesDir, "rules.pdf"));
+    await mkdir(join(sourcesDir, "extracted"));
+    const victim = join(dir, "victim.txt");
+    await writeFile(victim, "must stay untouched", "utf8");
+    const cachePath = join(sourcesDir, "extracted", "rules.md");
+    await symlink(victim, cachePath);
+
+    const [doc] = await indexSources(sources);
+
+    expect(await readFile(victim, "utf8")).toBe("must stay untouched");
+    expect((await lstat(cachePath)).isSymbolicLink()).toBe(false);
+    expect(await readFile(join(sourcesDir, doc!.cachePath), "utf8")).toContain("<!-- page 1 -->");
+  });
+
+  test("refuses to write through a symlinked extracted directory", async () => {
+    await copyFile(RULES_PDF, join(sourcesDir, "rules.pdf"));
+    const outside = join(dir, "outside");
+    await mkdir(outside);
+    await symlink(outside, join(sourcesDir, "extracted"));
+
+    const [doc] = await indexSources(sources);
+
+    expect(doc!.pages).toBe(0);
+    expect(await readdir(outside)).toEqual([]);
+  });
+
+  test("symlinked PDFs and system folders are not part of the library", async () => {
+    const outside = join(dir, "outside");
+    await mkdir(join(outside, "Linked"), { recursive: true });
+    await copyFile(RULES_PDF, join(outside, "Linked", "rules.pdf"));
+    await symlink(join(outside, "Linked"), join(sourcesDir, "Linked"));
+    await symlink(join(outside, "Linked", "rules.pdf"), join(sourcesDir, "loose.pdf"));
+
+    expect(await indexSources(sources)).toEqual([]);
+    expect(await readdir(join(outside, "Linked"))).toEqual(["rules.pdf"]);
+  });
+
+  test("a cache is reused until the PDF's size or modification time changes", async () => {
+    const pdf = join(sourcesDir, "doc.pdf");
+    await copyFile(RULES_PDF, pdf);
+    const [first] = await indexSources(sources);
+    expect(first!.pages).toBe(3);
+    const cache = join(sourcesDir, first!.cachePath);
+    const before = (await stat(cache)).mtimeMs;
+
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    await indexSources(sources);
+    expect((await stat(cache)).mtimeMs).toBe(before);
+
+    // The same bytes, touched: modified differs, so the cache is rebuilt.
+    const future = new Date(Date.now() + 5000);
+    await utimes(pdf, future, future);
+    const [touched] = await indexSources(sources);
+    expect(touched!.pages).toBe(3);
+    const { data } = parseFrontmatter(await readFile(cache, "utf8"));
+    expect(Number(data["mtime"])).toBe((await stat(pdf)).mtimeMs);
   });
 });

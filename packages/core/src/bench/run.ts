@@ -15,8 +15,7 @@ import { baseUrlOrDefault, createOpenAIProvider, modelOrDefault, ProviderHttpErr
 import { tokenPrices, usageCost } from "../provider/pricing.ts";
 import type { ChatMessage, ChatProvider, ModelInfo, UsageInfo } from "../provider/types.ts";
 import { createBenchRunFolder, writeBenchResult } from "../store/bench.ts";
-import type { Settings } from "../store/settings.ts";
-import type { ScribeFs, Workspace } from "../platform/fs.ts";
+import type { Workspace } from "../platform/fs.ts";
 import { indexSources } from "../store/sources.ts";
 
 /** A model that hasn't answered in this long is stopped, so a stuck stream can't bill forever. */
@@ -111,7 +110,6 @@ export interface StartBenchOptions {
   prompt: string;
   /** Every model given runs; the caller picks the ready ones. */
   models: readonly BenchModel[];
-  settings: Settings;
   /** Its `bench` store is where results are saved, each run in a folder of its own. */
   workspace: Workspace;
   createProvider?: (model: BenchModel) => ChatProvider;
@@ -149,7 +147,7 @@ interface MutableRun extends BenchRun {
   note(text: string, tone: "muted" | "danger"): void;
 }
 
-function makeRun(model: BenchModel, settings: Settings, bench: ScribeFs, timeoutMs: number, now: () => number): MutableRun {
+function makeRun(model: BenchModel, workspace: Workspace, timeoutMs: number, now: () => number): MutableRun {
   const listeners = new Set<() => void>();
   const controller = new AbortController();
   const messages: ChatMessage[] = [];
@@ -291,7 +289,7 @@ function makeRun(model: BenchModel, settings: Settings, bench: ScribeFs, timeout
             systemPrompt,
             // Offline names only: every model draws from the same source, with no
             // network or rate limit in the comparison.
-            tools: toolsFor("bench", { sourcesDir: settings.sourcesDir, names: makeNameService() }),
+            tools: toolsFor("bench", { sources: workspace.sources, names: makeNameService() }),
             signal: controller.signal,
             onMessage: (message) => {
               messages.push(message);
@@ -363,7 +361,7 @@ function makeRun(model: BenchModel, settings: Settings, bench: ScribeFs, timeout
 
       if (folder === null) return;
       try {
-        await writeBenchResult(bench, folder, {
+        await writeBenchResult(workspace.bench, folder, {
           model: modelLabel(model),
           baseUrl: baseUrlOrDefault(model.baseUrl),
           status: run.status,
@@ -388,13 +386,13 @@ function makeRun(model: BenchModel, settings: Settings, bench: ScribeFs, timeout
  * extracting a cold library), then build the shared system prompt from the
  * fresh index.
  */
-export async function prepareBenchPrompt(workspace: Workspace, settings: Settings): Promise<string> {
+export async function prepareBenchPrompt(workspace: Workspace): Promise<string> {
   try {
-    await indexSources(settings.sourcesDir);
+    await indexSources(workspace.sources);
   } catch {
     // A missing or unreadable library leaves the source tools with nothing to find.
   }
-  return buildBenchSystemPrompt(workspace, settings);
+  return buildBenchSystemPrompt(workspace);
 }
 
 /**
@@ -407,12 +405,12 @@ export function startBench(options: StartBenchOptions): Bench {
   const now = options.now ?? Date.now;
   const timeoutMs = options.timeoutMs ?? RUN_TIMEOUT_MS;
   const createProvider = options.createProvider ?? providerFor;
-  const runs = options.models.map((model) => makeRun({ ...model }, options.settings, options.workspace.bench, timeoutMs, now));
+  const runs = options.models.map((model) => makeRun({ ...model }, options.workspace, timeoutMs, now));
   let folder: string | null = null;
 
   async function prepare(): Promise<string> {
     if (options.systemPrompt !== undefined) return options.systemPrompt;
-    return prepareBenchPrompt(options.workspace, options.settings);
+    return prepareBenchPrompt(options.workspace);
   }
 
   const done = (async () => {

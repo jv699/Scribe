@@ -18,9 +18,8 @@ import {
 } from "./prompts.ts";
 
 /** Omit the source section when no library is configured or indexed. */
-async function sourcesSection(sourcesDir: string | undefined): Promise<string> {
-  if (!sourcesDir) return "";
-  const docs = await listSources(sourcesDir);
+async function sourcesSection(sources: ScribeFs): Promise<string> {
+  const docs = await listSources(sources);
   if (docs.length === 0) return "";
 
   const bySystem = new Map<string, string[]>();
@@ -107,7 +106,7 @@ async function campaignLayers(
   includeSources: boolean,
 ): Promise<{ base: string; sources: string; instructions: string }> {
   const base = await core(workspace, CORE_CAMPAIGN_PROMPT, settings.systemPromptOverride);
-  const sources = includeSources ? await sourcesSection(settings.sourcesDir) : "";
+  const sources = includeSources ? await sourcesSection(workspace.sources) : "";
   const instructions = instructionsSection(await loadInstructions(workspace.config));
   return { base, sources, instructions };
 }
@@ -165,7 +164,7 @@ export async function buildOneshotSystemPrompt(
     unattended ? CORE_ONESHOT_UNATTENDED_PROMPT : CORE_ONESHOT_PROMPT,
     settings.oneshotPromptOverride,
   );
-  const sources = await sourcesSection(settings.sourcesDir);
+  const sources = await sourcesSection(workspace.sources);
   const instructions = instructionsSection(await loadOneshotInstructions(workspace.config));
   return `${base}${sources}${instructions}`;
 }
@@ -174,8 +173,8 @@ export async function buildOneshotSystemPrompt(
  * ScribeBench shares the one-shot user instructions (house rules apply to any
  * plan) but takes no override file: every model must see the same core.
  */
-export async function buildBenchSystemPrompt(workspace: Workspace, settings: Settings): Promise<string> {
-  const sources = await sourcesSection(settings.sourcesDir);
+export async function buildBenchSystemPrompt(workspace: Workspace): Promise<string> {
+  const sources = await sourcesSection(workspace.sources);
   const instructions = instructionsSection(await loadOneshotInstructions(workspace.config));
   return `${CORE_BENCH_PROMPT}${sources}${instructions}`;
 }

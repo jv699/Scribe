@@ -352,7 +352,6 @@ describe("ScribeBench screen", () => {
         prompt: "Plan a heist",
         systemPrompt: "core",
         models: [{ id: 1, baseUrl: "", apiKeyEnv: "", model: "m1", check: "ready" }],
-        settings,
         workspace: makeMemoryWorkspace(),
         createProvider: () => reasoningProvider(release),
       });

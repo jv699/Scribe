@@ -139,7 +139,7 @@ function logStart(terminal: string | null): void {
 }
 
 // Warm the cache without letting indexing failures block startup.
-void indexSources(settings.sourcesDir).catch((error: unknown) => logError("sources.index-failed", error));
+void indexSources(workspace().sources).catch((error: unknown) => logError("sources.index-failed", error));
 
 let currentScreen: Screen | null = null;
 
@@ -310,7 +310,7 @@ async function showOneshotPlanner(): Promise<void> {
       "Type / for commands (/save keeps the plan, /map draws it) and @ to bring in a saved one-shot or a source.",
     ...(await oneshotSetup(work, settings, activeOneshot, { ask, names: makeNames(settings), renderMarkdown: bunMarkdown })),
     ask,
-    completions: oneshotCompletions(oneshots, settings.sourcesDir),
+    completions: oneshotCompletions(oneshots, work.sources),
     commands: [
       ...oneshotCommands(oneshots, activeOneshot, bunMarkdown),
       thinkingCommand(thinkingSetting("oneshot", "the Drafting Table")),
@@ -359,7 +359,7 @@ async function makeCampaignSessionChat(
     loadTurnContext: () => sessionSetup(work, settings, campaign, session, { ask, names }),
     chatLog: sessionChatLog(work, campaign, session, names),
     ask,
-    completions: campaignCompletions(work.campaigns, campaign, settings.sourcesDir),
+    completions: campaignCompletions(work.campaigns, campaign, work.sources),
     commands: [thinkingCommand(thinkingSetting("campaign", "campaign sessions"))],
     isInputActive: host.isInputActive,
     onInputFocus: host.onInputFocus,

@@ -30,12 +30,12 @@ export const searchSourcesTool: ToolSpec = {
       },
     },
   },
-  create({ sourcesDir, defaultSystem }) {
-    if (!sourcesDir) return null;
+  create({ sources, defaultSystem }) {
+    if (!sources) return null;
     return {
       definition: searchSourcesTool.definition,
       execute: async (args) => {
-        await indexSources(sourcesDir);
+        await indexSources(sources);
 
         const query = stringArg(args, "query").trim();
         if (query === "") return "(provide a search query)";
@@ -48,7 +48,7 @@ export const searchSourcesTool: ToolSpec = {
         const limit = Number.isFinite(limitArg) && limitArg > 0 ? Math.floor(limitArg) : undefined;
 
         const limitOpt = limit !== undefined ? { limit } : {};
-        let hits = await searchSources(sourcesDir, query, {
+        let hits = await searchSources(sources, query, {
           ...(system !== undefined ? { system } : {}),
           ...limitOpt,
         });
@@ -57,7 +57,7 @@ export const searchSourcesTool: ToolSpec = {
         // default-scoped miss and tell the agent.
         let widened = false;
         if (hits.length === 0 && system !== undefined && explicitSystem === "") {
-          hits = await searchSources(sourcesDir, query, limitOpt);
+          hits = await searchSources(sources, query, limitOpt);
           widened = hits.length > 0;
         }
 

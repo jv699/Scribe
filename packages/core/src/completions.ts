@@ -27,8 +27,8 @@ export function filterCompletions(items: CompletionItem[], query: string): Compl
   return items.filter((item) => `${item.label} ${item.description ?? ""}`.toLowerCase().includes(needle));
 }
 
-export async function sourceItems(sourcesDir: string): Promise<CompletionItem[]> {
-  const docs = await listSources(sourcesDir);
+export async function sourceItems(sources: ScribeFs): Promise<CompletionItem[]> {
+  const docs = await listSources(sources);
   return docs.map((doc) => ({
     label: `@${doc.slug}`,
     description: `${doc.system} · ${plural(doc.pages, "page")}`,
@@ -37,7 +37,7 @@ export async function sourceItems(sourcesDir: string): Promise<CompletionItem[]>
 }
 
 /** Re-read libraries per keystroke so new files appear without reopening chat. */
-export function oneshotCompletions(oneshots: ScribeFs, sourcesDir: string): CompletionSource[] {
+export function oneshotCompletions(oneshots: ScribeFs, sources: ScribeFs): CompletionSource[] {
   return [
     {
       trigger: "@",
@@ -49,7 +49,7 @@ export function oneshotCompletions(oneshots: ScribeFs, sourcesDir: string): Comp
             description: `${draft.displayName} · saved one-shot`,
             insert: `the saved one-shot "${draft.slug}"`,
           })),
-          ...(await sourceItems(sourcesDir)),
+          ...(await sourceItems(sources)),
         ];
         return filterCompletions(items, query);
       },
@@ -58,7 +58,7 @@ export function oneshotCompletions(oneshots: ScribeFs, sourcesDir: string): Comp
 }
 
 /** Re-read campaign data per keystroke to include sessions added or edited on disk. */
-export function campaignCompletions(campaigns: ScribeFs, campaign: Campaign, sourcesDir: string): CompletionSource[] {
+export function campaignCompletions(campaigns: ScribeFs, campaign: Campaign, sources: ScribeFs): CompletionSource[] {
   return [
     {
       trigger: "@",
@@ -81,7 +81,7 @@ export function campaignCompletions(campaigns: ScribeFs, campaign: Campaign, sou
             description: `${session.title} · ${session.status}`,
             insert: `session ${session.number} ("${session.title}")`,
           })),
-          ...(await sourceItems(sourcesDir)),
+          ...(await sourceItems(sources)),
         ];
 
         return filterCompletions(items, query);
