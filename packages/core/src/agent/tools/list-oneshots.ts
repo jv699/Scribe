@@ -13,14 +13,14 @@ export const listOneshotsTool: ToolSpec = {
       parameters: { type: "object", properties: {} },
     },
   },
-  create({ oneshotsDir }) {
-    if (!oneshotsDir) return null;
+  create({ oneshots }) {
+    if (!oneshots) return null;
     return {
       definition: listOneshotsTool.definition,
       execute: async () => {
-        const oneshots = await listOneshots(oneshotsDir);
-        if (oneshots.length === 0) return "(no saved one-shots)";
-        return oneshots.map((oneshot) => `- ${oneshot.displayName} (slug: ${oneshot.slug})`).join("\n");
+        const saved = await listOneshots(oneshots);
+        if (saved.length === 0) return "(no saved one-shots)";
+        return saved.map((oneshot) => `- ${oneshot.displayName} (slug: ${oneshot.slug})`).join("\n");
       },
     };
   },

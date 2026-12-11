@@ -89,6 +89,11 @@ export function describeScribeFsContract(backend: string, make: () => Promise<Co
       await expect(fs.writeText("plan.md", "theirs", { expected: null })).rejects.toBeInstanceOf(ConflictError);
       await expect(fs.writeBytes("plan.md", new Uint8Array([1]), { expected: null })).rejects.toBeInstanceOf(ConflictError);
       expect((await fs.readText("plan.md"))?.text).toBe("mine");
+
+      // A folder takes the name too.
+      await fs.makeDir("taken.md");
+      await fs.writeText("taken.md/inside.md", "x");
+      await expect(fs.writeText("taken.md", "x", { expected: null })).rejects.toBeInstanceOf(ConflictError);
     });
 
     test("an expected version writes only over that version", async () => {

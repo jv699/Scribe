@@ -25,6 +25,7 @@ import type { ActiveOneshot } from "@scribe/core/agent/tools/types.ts";
 import { makeAskChannel } from "@scribe/core/agent/ask.ts";
 import { DEFAULT_NAMES_KEY_ENV } from "@scribe/core/names/behind-the-name.ts";
 import type { Session } from "@scribe/core/store/sessions.ts";
+import type { ScribeFs } from "@scribe/core/platform/fs.ts";
 import { indexSources } from "@scribe/core/store/sources.ts";
 import { campaignCompletions, oneshotCompletions } from "@scribe/core/completions.ts";
 import { oneshotCommands, thinkingCommand, type ThinkingSetting } from "@scribe/core/commands.ts";
@@ -34,6 +35,7 @@ import { makeNames, oneshotSetup, sessionChatLog, sessionSetup } from "@scribe/c
 import { configureLogging, log, logError, loggingEnabled, logLevelFrom } from "./log.ts";
 import { VERSION } from "./version.ts";
 import { bunMarkdown, installNodePlatform } from "./platform/index.ts";
+import { nodeWorkspace } from "./platform/node-workspace.ts";
 
 // Core reads keys and logs only through what the host installs.
 installNodePlatform();
@@ -197,7 +199,7 @@ function navigate(fn: () => Promise<unknown>): void {
 }
 
 async function showMainMenu(initialView: MainMenuView = "root"): Promise<void> {
-  const campaigns = await listCampaigns(settings.campaignsDir);
+  const campaigns = await listCampaigns(workspace().campaigns);
   const error = pendingError;
   pendingError = undefined;
   showScreen(
@@ -215,6 +217,11 @@ async function showMainMenu(initialView: MainMenuView = "root"): Promise<void> {
     }),
   );
   introPlayed = true;
+}
+
+/** The stores for the folders the settings name now: Settings can change them. */
+function workspace(): ReturnType<typeof nodeWorkspace> {
+  return nodeWorkspace(settings);
 }
 
 async function showSettingsScreen(): Promise<void> {
@@ -300,6 +307,7 @@ function thinkingSetting(mode: ThinkingMode, where: string): ThinkingSetting {
 async function showOneshotPlanner(): Promise<void> {
   const ask = makeAskChannel();
   const activeOneshot: ActiveOneshot = { current: null };
+  const { oneshots } = workspace();
   const screen = await makeChatScreen(renderer, {
     ...makeChatOptions(),
     title: "Drafting Table",
@@ -307,11 +315,11 @@ async function showOneshotPlanner(): Promise<void> {
     emptyHint:
       "Plan a one-shot or brainstorm an idea: describe what you have in mind and Scribe will help shape it.\n\n" +
       "Type / for commands (/save keeps the plan, /map draws it) and @ to bring in a saved one-shot or a source.",
-    ...(await oneshotSetup(settings, activeOneshot, { ask, names: makeNames(settings), renderMarkdown: bunMarkdown })),
+    ...(await oneshotSetup(oneshots, settings, activeOneshot, { ask, names: makeNames(settings), renderMarkdown: bunMarkdown })),
     ask,
-    completions: oneshotCompletions(settings.oneshotsDir, settings.sourcesDir),
+    completions: oneshotCompletions(oneshots, settings.sourcesDir),
     commands: [
-      ...oneshotCommands(settings.oneshotsDir, activeOneshot, bunMarkdown),
+      ...oneshotCommands(oneshots, activeOneshot, bunMarkdown),
       thinkingCommand(thinkingSetting("oneshot", "the Drafting Table")),
     ],
     onBack: () => navigate(showMainMenu),
@@ -325,18 +333,21 @@ async function showBench(): Promise<void> {
 }
 
 async function showCampaignWorkspace(campaign: Campaign): Promise<void> {
+  const { campaigns } = workspace();
   // Re-read from disk so external edits (and our own changes) are reflected.
-  const fresh = (await loadCampaign(campaign.dir)) ?? campaign;
+  const fresh = (await loadCampaign(campaigns, campaign.dir)) ?? campaign;
   showScreen(
     await makeCampaignWorkspaceScreen(renderer, {
       campaign: fresh,
+      campaigns,
       onBack: () => navigate(() => showMainMenu("campaigns")),
-      makeSessionChat: (session, host) => makeCampaignSessionChat(fresh, session, host),
+      makeSessionChat: (session, host) => makeCampaignSessionChat(campaigns, fresh, session, host),
     }),
   );
 }
 
 async function makeCampaignSessionChat(
+  campaigns: ScribeFs,
   campaign: Campaign,
   session: Session,
   host: SessionChatHost,
@@ -351,10 +362,10 @@ async function makeCampaignSessionChat(
     emptyHint:
       "Plan this session with Scribe: describe what you want to happen and it will draft the notes.\n\n" +
       "Type @ to bring in a past session, the story so far, or a source, and / for commands.",
-    loadTurnContext: () => sessionSetup(settings, campaign, session, { ask, names }),
-    chatLog: sessionChatLog(campaign, session, names),
+    loadTurnContext: () => sessionSetup(campaigns, settings, campaign, session, { ask, names }),
+    chatLog: sessionChatLog(campaigns, campaign, session, names),
     ask,
-    completions: campaignCompletions(campaign, settings.sourcesDir),
+    completions: campaignCompletions(campaigns, campaign, settings.sourcesDir),
     commands: [thinkingCommand(thinkingSetting("campaign", "campaign sessions"))],
     isInputActive: host.isInputActive,
     onInputFocus: host.onInputFocus,
@@ -366,7 +377,7 @@ async function makeCampaignSessionChat(
 const campaignDialog = makeCampaignDialog(renderer, {
   onSubmit: (input) => {
     navigate(async () => {
-      const campaign = await createCampaign(settings.campaignsDir, input);
+      const campaign = await createCampaign(workspace().campaigns, input);
       await showCampaignWorkspace(campaign);
     });
   },

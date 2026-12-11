@@ -1,9 +1,8 @@
-import { basename, dirname, join } from "node:path";
-import { mkdir, readdir } from "node:fs/promises";
+import { errorMessage } from "../format.ts";
 import { isScribePlanPdf } from "../pdf.ts";
+import { UnsafePathError, baseName, dirName, joinPath, type ScribeFs } from "../platform/fs.ts";
 import { parseFrontmatter, serializeFrontmatter, updateFrontmatterFile } from "./frontmatter.ts";
-import { slugify, today } from "./naming.ts";
-import { atomicReplaceRegularFile, createUniqueMarkdown, readRegularFileNoFollow } from "./safe-files.ts";
+import { createUniqueMarkdown, slugify, today } from "./naming.ts";
 
 /**
  * A plan's full-page map lives beside it as `<slug>.map.md`, marked by a
@@ -27,7 +26,7 @@ export interface SavedOneshot {
   /** File name without `.md`; the stable identity exposed to the agent. */
   slug: string;
   displayName: string;
-  /** Absolute runtime path, resolved by the store rather than model input. */
+  /** Logical path in the one-shots store, resolved by the store rather than model input. */
   path: string;
   data: Record<string, string>;
   body: string;
@@ -42,22 +41,24 @@ export function unslugOneshot(fileName: string): string {
   return words.replace(/(^|\s)\S/g, (match) => match.toUpperCase());
 }
 
-export async function listOneshots(dir: string): Promise<SavedOneshot[]> {
+export async function listOneshots(fs: ScribeFs): Promise<SavedOneshot[]> {
   let entries;
   try {
-    entries = await readdir(dir, { withFileTypes: true });
+    entries = await fs.list("");
   } catch {
     return [];
   }
 
   const oneshots: SavedOneshot[] = [];
   for (const entry of entries) {
-    if (!entry.name.endsWith(".md")) continue;
-    const path = join(dir, entry.name);
+    if (entry.kind !== "file" || !entry.name.endsWith(".md")) continue;
+    const path = entry.name;
 
     try {
-      // Revalidate the entry when opening because Dirent metadata can be stale.
-      const { data, body } = parseFrontmatter(await readRegularFileNoFollow(path));
+      // The read checks the entry again: the listing can be stale.
+      const read = await fs.readText(path);
+      if (!read) continue;
+      const { data, body } = parseFrontmatter(read.text);
       if (isOneshotMap(entry.name, data)) continue;
       oneshots.push({
         slug: entry.name.slice(0, -3),
@@ -77,30 +78,24 @@ export async function listOneshots(dir: string): Promise<SavedOneshot[]> {
  * Resolve an exact slug or display name from the scanned library. Ambiguous
  * display names fail closed, and model input is never joined into a path.
  */
-export async function findOneshot(dir: string, identity: string): Promise<SavedOneshot | null> {
+export async function findOneshot(fs: ScribeFs, identity: string): Promise<SavedOneshot | null> {
   const needle = identity.trim().toLowerCase();
   if (needle === "") return null;
-  const oneshots = await listOneshots(dir);
+  const oneshots = await listOneshots(fs);
   const slugMatches = oneshots.filter((oneshot) => oneshot.slug.toLowerCase() === needle);
   if (slugMatches.length !== 0) return slugMatches.length === 1 ? slugMatches[0]! : null;
   const displayMatches = oneshots.filter((oneshot) => oneshot.displayName.toLowerCase() === needle);
   return displayMatches.length === 1 ? displayMatches[0]! : null;
 }
 
-export async function writeOneshot(saved: SavedOneshot, body: string): Promise<SavedOneshot> {
-  const next = await updateFrontmatterFile(saved.path, (data) => ({ data, body }));
+export async function writeOneshot(fs: ScribeFs, saved: SavedOneshot, body: string): Promise<SavedOneshot> {
+  const next = await updateFrontmatterFile(fs, saved.path, (data) => ({ data, body }));
   return { ...saved, data: next.data, body: next.body };
 }
 
 /** A file kept beside the plan under its slug: `<slug>.map.md`, `<slug>.pdf`. */
 function besidePlan(saved: SavedOneshot, suffix: string): string {
-  return join(dirname(saved.path), `${saved.slug}${suffix}`);
-}
-
-/** Replace one of the plan's companion files, which `readExisting` has shown is Scribe's own (or absent). */
-async function replaceBesidePlan(path: string, content: string | Uint8Array): Promise<string> {
-  if (!(await atomicReplaceRegularFile(path, content))) throw new Error("the one-shots folder is not a directory");
-  return path;
+  return joinPath(dirName(saved.path), `${saved.slug}${suffix}`);
 }
 
 /**
@@ -109,46 +104,48 @@ async function replaceBesidePlan(path: string, content: string | Uint8Array): Pr
  * is never ours to replace. Any other failure to read it (permissions, I/O)
  * throws with the real cause instead of passing for someone else's file.
  */
-async function readExisting(path: string): Promise<string | null> {
+async function readExisting(fs: ScribeFs, path: string): Promise<string | null> {
   try {
-    return await readRegularFileNoFollow(path);
+    return (await fs.readText(path))?.text ?? null;
   } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    if (code === "ENOENT") return null;
-    // ELOOP/EMLINK: a symlink refused by O_NOFOLLOW; no code: not a regular file.
-    if (code === undefined || code === "ELOOP" || code === "EMLINK" || code === "EISDIR") return "";
-    throw new Error(`couldn't read the existing ${basename(path)} to check it (${code})`);
+    if (error instanceof UnsafePathError) return "";
+    const code = (error as { code?: unknown } | null)?.code;
+    throw new Error(`couldn't read the existing ${baseName(path)} to check it (${typeof code === "string" ? code : errorMessage(error)})`);
   }
 }
 
 /**
  * Write (or redraw) the plan's map file; `map` is the rendered page, fenced
  * here. Refuses to replace a file at that name that isn't this plan's map.
+ * Returns the map file's logical path.
  */
-export async function writeOneshotMap(saved: SavedOneshot, title: string, map: string): Promise<string> {
+export async function writeOneshotMap(fs: ScribeFs, saved: SavedOneshot, title: string, map: string): Promise<string> {
   const path = besidePlan(saved, ONESHOT_MAP_SUFFIX);
-  const existing = await readExisting(path);
-  if (existing !== null && !isOneshotMap(basename(path), parseFrontmatter(existing).data)) {
-    throw new Error(`${basename(path)} already exists and isn't this plan's map; rename or move it to draw one`);
+  const existing = await readExisting(fs, path);
+  if (existing !== null && !isOneshotMap(baseName(path), parseFrontmatter(existing).data)) {
+    throw new Error(`${baseName(path)} already exists and isn't this plan's map; rename or move it to draw one`);
   }
   const content = serializeFrontmatter({ title, plan: saved.slug, updated: today() }, `\`\`\`text\n${map}\n\`\`\`\n`);
-  return replaceBesidePlan(path, content);
+  await fs.writeText(path, content);
+  return path;
 }
 
 /**
  * The plan's map page, if `<slug>.map.md` is this plan's map (by its `plan:`
  * marker): the fenced text `writeOneshotMap` wrote, or null.
  */
-export async function readOneshotMap(saved: SavedOneshot): Promise<string | null> {
+export async function readOneshotMap(fs: ScribeFs, saved: SavedOneshot): Promise<string | null> {
   const path = besidePlan(saved, ONESHOT_MAP_SUFFIX);
   let content: string;
   try {
-    content = await readRegularFileNoFollow(path);
+    const read = await fs.readText(path);
+    if (!read) return null;
+    content = read.text;
   } catch {
     return null;
   }
   const { data, body } = parseFrontmatter(content);
-  if (!isOneshotMap(basename(path), data)) return null;
+  if (!isOneshotMap(baseName(path), data)) return null;
   const fenced = /^```[^\n]*\n([\s\S]*?)\n```/m.exec(body);
   return fenced ? fenced[1]! : null;
 }
@@ -159,18 +156,18 @@ export async function readOneshotMap(saved: SavedOneshot): Promise<string | null
  * marker `renderPlanPdf` records from `slug`): a PDF the user put there under
  * that name is refused rather than overwritten.
  */
-export async function writeOneshotPdf(saved: SavedOneshot, bytes: Uint8Array): Promise<string> {
+export async function writeOneshotPdf(fs: ScribeFs, saved: SavedOneshot, bytes: Uint8Array): Promise<string> {
   const path = besidePlan(saved, ".pdf");
-  const existing = await readExisting(path);
+  const existing = await readExisting(fs, path);
   if (existing !== null && !isScribePlanPdf(existing, saved.slug)) {
-    throw new Error(`${basename(path)} already exists and wasn't made by Scribe; rename or move it to export a PDF`);
+    throw new Error(`${baseName(path)} already exists and wasn't made by Scribe; rename or move it to export a PDF`);
   }
-  return replaceBesidePlan(path, bytes);
+  await fs.writeBytes(path, bytes);
+  return path;
 }
 
-export async function saveOneshot(dir: string, input: OneshotInput): Promise<string> {
-  await mkdir(dir, { recursive: true });
-
+/** Save a new plan as `<slug>.md` (or `-2`, `-3`…); returns its logical path. */
+export async function saveOneshot(fs: ScribeFs, input: OneshotInput): Promise<string> {
   const slug = slugify(input.title) || "oneshot";
   const data: Record<string, string> = {
     title: input.title,
@@ -180,5 +177,5 @@ export async function saveOneshot(dir: string, input: OneshotInput): Promise<str
   const content = serializeFrontmatter(data, input.content);
 
   // Exclusive creation handles concurrent saves and refuses symlink targets.
-  return createUniqueMarkdown(dir, slug, content);
+  return createUniqueMarkdown(fs, "", slug, content);
 }

@@ -1,3 +1,4 @@
+import type { ScribeFs } from "../../platform/fs.ts";
 import { loadCampaign, type Campaign } from "../../store/campaigns.ts";
 import { findOneshot, type SavedOneshot } from "../../store/oneshots.ts";
 import { listSessions, type Session } from "../../store/sessions.ts";
@@ -29,16 +30,16 @@ export function boolArg(args: Record<string, unknown>, key: string, fallback: bo
 }
 
 /** Re-read from disk so the agent sees its own writes within a turn. */
-export async function findSession(campaignDir: string, number: number): Promise<Session | null> {
+export async function findSession(campaigns: ScribeFs, campaignDir: string, number: number): Promise<Session | null> {
   if (!Number.isInteger(number) || number <= 0) return null;
-  const campaign = await loadCampaign(campaignDir);
+  const campaign = await loadCampaign(campaigns, campaignDir);
   if (!campaign) return null;
-  const sessions = await listSessions(campaign);
+  const sessions = await listSessions(campaigns, campaign);
   return sessions.find((s) => s.number === number) ?? null;
 }
 
-export async function freshCampaign(campaign: Campaign): Promise<Campaign> {
-  return (await loadCampaign(campaign.dir)) ?? campaign;
+export async function freshCampaign(campaigns: ScribeFs, campaign: Campaign): Promise<Campaign> {
+  return (await loadCampaign(campaigns, campaign.dir)) ?? campaign;
 }
 
 /** The Drafting Table's active plan, or why there isn't one to act on. */
@@ -51,10 +52,10 @@ export type ActivePlan =
  * Re-reads the active plan from disk, so whatever acts on it (a map, a PDF)
  * sees edits made outside the app and notices a plan deleted under it.
  */
-export async function activePlan(oneshotsDir: string, active: ActiveOneshot): Promise<ActivePlan> {
+export async function activePlan(oneshots: ScribeFs, active: ActiveOneshot): Promise<ActivePlan> {
   const current = active.current;
   if (!current) return { ok: false, problem: "unsaved" };
-  const plan = await findOneshot(oneshotsDir, current.slug);
+  const plan = await findOneshot(oneshots, current.slug);
   return plan ? { ok: true, plan } : { ok: false, problem: "missing", name: current.displayName };
 }
 

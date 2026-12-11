@@ -62,8 +62,13 @@ export function makeMemoryFs(name = "memory"): MemoryFs {
   }
 
   function write(path: string, bytes: Uint8Array, opts: WriteOptions = {}): string {
+    if (opts.expected === null) {
+      const segments = pathSegments(path);
+      checkParents(segments);
+      // Anything at the name, a folder included, takes it.
+      if (files.has(path) || isDir(path)) throw new ConflictError(`${path} already exists`);
+    }
     const current = fileAt(path);
-    if (opts.expected === null && current) throw new ConflictError(`${path} already exists`);
     if (typeof opts.expected === "string" && current?.version !== opts.expected) {
       throw new ConflictError(`${path} changed since it was read`);
     }

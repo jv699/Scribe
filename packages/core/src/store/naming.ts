@@ -1,3 +1,5 @@
+import { ConflictError, joinPath, type ScribeFs } from "../platform/fs.ts";
+
 export function sanitizeFolderName(name: string): string {
   const cleaned = name
     .replace(/[<>:"\/\\|?*\x00-\x1f]/g, "-")
@@ -29,5 +31,23 @@ export function uniqueName(
   for (let i = 2; ; i++) {
     const candidate = `${desired}${separator}${i}${ext}`;
     if (!existing.includes(candidate)) return candidate;
+  }
+}
+
+/**
+ * Create `<stem>.md` in `dir`, or `<stem>-2.md`, `-3`… if taken. Each is an
+ * exclusive create, so concurrent writers each get their own name and
+ * anything already at a name (a symlink, someone else's file) is left alone.
+ * Returns the logical path written.
+ */
+export async function createUniqueMarkdown(fs: ScribeFs, dir: string, stem: string, content: string): Promise<string> {
+  for (let suffix = 1; ; suffix++) {
+    const path = joinPath(dir, suffix === 1 ? `${stem}.md` : `${stem}-${suffix}.md`);
+    try {
+      await fs.writeText(path, content, { expected: null });
+      return path;
+    } catch (error) {
+      if (!(error instanceof ConflictError)) throw error;
+    }
   }
 }

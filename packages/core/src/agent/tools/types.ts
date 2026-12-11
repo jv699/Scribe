@@ -11,6 +11,7 @@ import type { AskChannel } from "../ask.ts";
 import type { NameService } from "../../names/index.ts";
 import type { AgentTool } from "../loop.ts";
 import type { MarkdownRenderer } from "../../pdf.ts";
+import type { ScribeFs } from "../../platform/fs.ts";
 
 export type { AgentTool, ToolDefinition };
 
@@ -23,8 +24,11 @@ export interface ActiveOneshot {
 /** Fields are optional so context-free tools can resolve without a campaign. */
 export interface ToolContext {
   campaign?: Campaign;
+  /** The store `campaign` lives in; campaign tools need both. */
+  campaigns?: ScribeFs;
   session?: Session;
-  oneshotsDir?: string;
+  /** The one-shots store; the Drafting Table's tools need it. */
+  oneshots?: ScribeFs;
   activeOneshot?: ActiveOneshot;
   sourcesDir?: string;
   defaultSystem?: string;

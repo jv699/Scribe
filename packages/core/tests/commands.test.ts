@@ -1,22 +1,16 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdtemp, rm, unlink } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { beforeEach, describe, expect, test } from "bun:test";
 
 import { MAP_REQUEST, SAVE_REQUEST, oneshotCommands, saveUpdateRequest, thinkingCommand } from "../src/commands.ts";
 import type { ActiveOneshot } from "../src/agent/tools/types.ts";
 import type { ChatCommandContext } from "../src/commands.ts";
 import { findOneshot, saveOneshot } from "../src/store/oneshots.ts";
 import { bunMarkdown } from "./helpers/platform.ts";
+import { makeMemoryWorkspace, type MemoryFs } from "./helpers/memory-fs.ts";
 
-let dir: string;
+let oneshots: MemoryFs;
 
-beforeEach(async () => {
-  dir = await mkdtemp(join(tmpdir(), "scribe-commands-"));
-});
-
-afterEach(async () => {
-  await rm(dir, { recursive: true, force: true });
+beforeEach(() => {
+  oneshots = makeMemoryWorkspace().oneshots;
 });
 
 /** Runs a Drafting Table command against a recording chat, returning what it sent and said. */
@@ -29,7 +23,7 @@ async function runCommand(name: string, active: ActiveOneshot, { hasMessages = t
     hasMessages: () => hasMessages,
     setShowThinking: () => {},
   };
-  const command = oneshotCommands(dir, active, bunMarkdown).find((candidate) => candidate.name === name)!;
+  const command = oneshotCommands(oneshots, active, bunMarkdown).find((candidate) => candidate.name === name)!;
   await command.run(chat);
   return { sent, notices };
 }
@@ -42,16 +36,16 @@ describe("/save", () => {
   });
 
   test("asks to save changes in place once the plan is saved or open", async () => {
-    await saveOneshot(dir, { title: "Abbey", content: "plan" });
-    const result = await runCommand("save", { current: await findOneshot(dir, "abbey") });
+    await saveOneshot(oneshots, { title: "Abbey", content: "plan" });
+    const result = await runCommand("save", { current: await findOneshot(oneshots, "abbey") });
     expect(result).toEqual({ sent: [saveUpdateRequest("Abbey")], notices: [] });
     expect(result.sent[0]).toBe('Save the latest version of this plan to "Abbey".');
   });
 
   test("saves afresh when the open plan was deleted outside the app", async () => {
-    const path = await saveOneshot(dir, { title: "Abbey", content: "plan" });
-    const active: ActiveOneshot = { current: await findOneshot(dir, "abbey") };
-    await unlink(path);
+    const path = await saveOneshot(oneshots, { title: "Abbey", content: "plan" });
+    const active: ActiveOneshot = { current: await findOneshot(oneshots, "abbey") };
+    await oneshots.remove(path);
     expect((await runCommand("save", active)).sent).toEqual([SAVE_REQUEST]);
   });
 
@@ -63,14 +57,14 @@ describe("/save", () => {
   });
 
   test("lists before /map and /pdf", () => {
-    expect(oneshotCommands(dir, { current: null }, bunMarkdown).map((command) => command.name)).toEqual(["save", "map", "pdf"]);
+    expect(oneshotCommands(oneshots, { current: null }, bunMarkdown).map((command) => command.name)).toEqual(["save", "map", "pdf"]);
   });
 });
 
 describe("/map", () => {
   test("asks for the map once the plan is saved with a ## Map schematic", async () => {
-    await saveOneshot(dir, { title: "Abbey", content: "## Map\n\n[1 Gate]" });
-    const result = await runMap({ current: await findOneshot(dir, "abbey") });
+    await saveOneshot(oneshots, { title: "Abbey", content: "## Map\n\n[1 Gate]" });
+    const result = await runMap({ current: await findOneshot(oneshots, "abbey") });
     expect(result).toEqual({ sent: [MAP_REQUEST], notices: [] });
   });
 
@@ -83,8 +77,8 @@ describe("/map", () => {
   });
 
   test("asks for a schematic when the saved plan has none", async () => {
-    await saveOneshot(dir, { title: "Abbey", content: "## Hook\n\nNo map." });
-    const result = await runMap({ current: await findOneshot(dir, "abbey") });
+    await saveOneshot(oneshots, { title: "Abbey", content: "## Hook\n\nNo map." });
+    const result = await runMap({ current: await findOneshot(oneshots, "abbey") });
     expect(result.sent).toEqual([]);
     expect(result.notices[0]?.text).toBe(
       '"Abbey" has no ## Map schematic yet — ask Scribe to add one, then try /map again.',
@@ -92,9 +86,9 @@ describe("/map", () => {
   });
 
   test("notices a plan deleted outside the app", async () => {
-    const path = await saveOneshot(dir, { title: "Abbey", content: "## Map" });
-    const active: ActiveOneshot = { current: await findOneshot(dir, "abbey") };
-    await unlink(path);
+    const path = await saveOneshot(oneshots, { title: "Abbey", content: "## Map" });
+    const active: ActiveOneshot = { current: await findOneshot(oneshots, "abbey") };
+    await oneshots.remove(path);
     const result = await runMap(active);
     expect(result.sent).toEqual([]);
     expect(result.notices).toEqual([{ text: '"Abbey" is no longer in the one-shots folder.', tone: "danger" }]);
@@ -103,13 +97,13 @@ describe("/map", () => {
 
 describe("/pdf", () => {
   test("saves the PDF beside the open plan without a model turn", async () => {
-    await saveOneshot(dir, { title: "Abbey", content: "## Hook\n\nBells at midnight." });
-    const result = await runCommand("pdf", { current: await findOneshot(dir, "abbey") });
+    await saveOneshot(oneshots, { title: "Abbey", content: "## Hook\n\nBells at midnight." });
+    const result = await runCommand("pdf", { current: await findOneshot(oneshots, "abbey") });
     expect(result).toEqual({
       sent: [],
-      notices: [{ text: `Saved a PDF to ${join(dir, "abbey.pdf")} (1 page).`, tone: undefined }],
+      notices: [{ text: "Saved a PDF to oneshots:/abbey.pdf (1 page).", tone: undefined }],
     });
-    expect(await Bun.file(join(dir, "abbey.pdf")).text()).toStartWith("%PDF-1.4");
+    expect(new TextDecoder().decode((await oneshots.readBytes("abbey.pdf"))!)).toStartWith("%PDF-1.4");
   });
 
   test("says to save first when no plan is active", async () => {
@@ -120,18 +114,18 @@ describe("/pdf", () => {
   });
 
   test("reports a plan deleted outside the app", async () => {
-    const path = await saveOneshot(dir, { title: "Abbey", content: "plan" });
-    const active: ActiveOneshot = { current: await findOneshot(dir, "abbey") };
-    await unlink(path);
+    const path = await saveOneshot(oneshots, { title: "Abbey", content: "plan" });
+    const active: ActiveOneshot = { current: await findOneshot(oneshots, "abbey") };
+    await oneshots.remove(path);
     expect((await runCommand("pdf", active)).notices).toEqual([
       { text: '"Abbey" is no longer in the one-shots folder.', tone: "danger" },
     ]);
   });
 
   test("reports a file in the way as a danger notice", async () => {
-    await saveOneshot(dir, { title: "Abbey", content: "plan" });
-    await Bun.write(join(dir, "abbey.pdf"), "not ours");
-    const result = await runCommand("pdf", { current: await findOneshot(dir, "abbey") });
+    await saveOneshot(oneshots, { title: "Abbey", content: "plan" });
+    await oneshots.writeText("abbey.pdf", "not ours");
+    const result = await runCommand("pdf", { current: await findOneshot(oneshots, "abbey") });
     expect(result.notices).toEqual([
       {
         text: "Couldn't save the PDF: abbey.pdf already exists and wasn't made by Scribe; rename or move it to export a PDF",

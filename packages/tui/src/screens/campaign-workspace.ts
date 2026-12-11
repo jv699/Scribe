@@ -14,6 +14,7 @@ import { enableSelectMouse, styleSelectFocus } from "../components/ui.ts";
 import { errorMessage, truncate } from "@scribe/core/format.ts";
 import { createSession, listSessions, type Session } from "@scribe/core/store/sessions.ts";
 import type { Campaign } from "@scribe/core/store/campaigns.ts";
+import type { ScribeFs } from "@scribe/core/platform/fs.ts";
 import { theme } from "../theme.ts";
 import type { ChatScreen, ChatState } from "./chat.ts";
 import {
@@ -37,6 +38,8 @@ export interface SessionChatHost {
 
 export interface CampaignWorkspaceOptions {
   campaign: Campaign;
+  /** The store the campaign lives in. */
+  campaigns: ScribeFs;
   onBack: () => void;
   makeSessionChat: (session: Session, host: SessionChatHost) => Promise<ChatScreen>;
 }
@@ -79,7 +82,7 @@ export async function makeCampaignWorkspaceScreen(
   options: CampaignWorkspaceOptions,
 ): Promise<Screen> {
   const { campaign } = options;
-  let sessions = await listSessions(campaign);
+  let sessions = await listSessions(options.campaigns, campaign);
   let disposed = false;
   let modalOpen = false;
   let creating = false;
@@ -385,6 +388,7 @@ export async function makeCampaignWorkspaceScreen(
 
     const paneOptions = {
       campaign,
+      campaigns: options.campaigns,
       isActive: () => !disposed && pane === "view" && !modalOpen,
       isInteractive: () => !disposed && !modalOpen,
       onBack: () => focusSidebar("destinations"),
@@ -448,10 +452,10 @@ export async function makeCampaignWorkspaceScreen(
       creating = true;
       status.fg = theme.textMuted;
       status.content = "Creating session…";
-      void createSession(campaign, sessionTitle)
+      void createSession(options.campaigns, campaign, sessionTitle)
         .then(async (session) => {
           if (disposed) return;
-          const next = await listSessions(campaign);
+          const next = await listSessions(options.campaigns, campaign);
           if (disposed) return;
           updateSessions(next, session);
           status.content = "";

@@ -22,16 +22,16 @@ export const updateSessionNotesTool: ToolSpec = {
       },
     },
   },
-  create({ campaign }) {
-    if (!campaign) return null;
+  create({ campaign, campaigns }) {
+    if (!campaign || !campaigns) return null;
     return {
       definition: updateSessionNotesTool.definition,
       execute: async (args) => {
         const content = stringArg(args, "content");
         if (content.trim() === "") return "(content cannot be empty)";
-        const session = await findSession(campaign.dir, numberArg(args, "number"));
+        const session = await findSession(campaigns, campaign.dir, numberArg(args, "number"));
         if (!session) return "(session not found)";
-        await writeSessionNotes(session, content);
+        await writeSessionNotes(campaigns, session, content);
         return `Updated notes for session ${session.number} ("${session.title}").`;
       },
     };

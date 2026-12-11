@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -20,6 +20,8 @@ import { saveOneshot } from "../src/store/oneshots.ts";
 import { createSession, listSessions } from "../src/store/sessions.ts";
 import type { ActiveOneshot } from "../src/agent/tools/types.ts";
 import { bunMarkdown } from "./helpers/platform.ts";
+import { makeMemoryWorkspace, type MemoryFs } from "./helpers/memory-fs.ts";
+import { namesIn, textOf } from "./helpers/store-contract.ts";
 
 // --- fake provider helpers ---
 
@@ -65,16 +67,24 @@ let campaignDir: string;
 let campaign: Campaign;
 /** No PDFs by default — enough for the decline/grant assertions; sources tests populate it themselves. */
 let sourcesDir: string;
-let oneshotsDir: string;
+let campaigns: MemoryFs;
+let oneshots: MemoryFs;
 
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), "scribe-agent-"));
-  campaign = await createCampaign(dir, { name: "CoS", system: "5e", description: "Gothic horror." });
+  ({ campaigns, oneshots } = makeMemoryWorkspace());
+  campaign = await createCampaign(campaigns, { name: "CoS", system: "5e", description: "Gothic horror." });
   campaignDir = campaign.dir;
-  await createSession(campaign, "Death House");
+  await createSession(campaigns, campaign, "Death House");
   sourcesDir = join(dir, "Sources");
-  oneshotsDir = join(dir, "One-Shots");
 });
+
+/** A file's bytes as one-byte characters, the way a PDF is inspected. */
+async function latin1Of(fs: MemoryFs, path: string): Promise<string> {
+  const bytes = await fs.readBytes(path);
+  if (!bytes) throw new Error(`${path} doesn't exist`);
+  return Buffer.from(bytes).toString("latin1");
+}
 
 afterEach(async () => {
   await rm(dir, { recursive: true, force: true });
@@ -100,8 +110,9 @@ function stubAskChannel(answers: string[] | null): AskChannel & { asked: AskQues
  */
 const fullContext = () => ({
   campaign,
+  campaigns,
   ask: stubAskChannel(["ok"]),
-  oneshotsDir,
+  oneshots,
   activeOneshot: { current: null } satisfies ActiveOneshot,
   renderMarkdown: bunMarkdown,
   sourcesDir,
@@ -419,21 +430,21 @@ describe("campaign tools", () => {
     const res = await update.execute({ number: 1, content: "## Plan\n\nAmbush!" });
     expect(res).toContain("Updated notes");
 
-    const fresh = (await loadCampaign(campaignDir))!;
-    const sessions = await listSessions(fresh);
-    const raw = await readFile(sessions[0]!.path, "utf8");
+    const fresh = (await loadCampaign(campaigns, campaignDir))!;
+    const sessions = await listSessions(campaigns, fresh);
+    const raw = await textOf(campaigns, sessions[0]!.path);
     expect(raw).toContain("Ambush!");
     expect(raw).toContain("title: Death House"); // frontmatter preserved
   });
 
   test("update_session_notes rejects empty content without erasing the plan", async () => {
     const update = grantedTool("planning", "update_session_notes");
-    const sessions = await listSessions(campaign);
-    const before = await readFile(sessions[0]!.path, "utf8");
+    const sessions = await listSessions(campaigns, campaign);
+    const before = await textOf(campaigns, sessions[0]!.path);
 
     expect(await update.execute({ number: 1, content: "   " })).toBe("(content cannot be empty)");
     expect(await update.execute({ number: 1 })).toBe("(content cannot be empty)");
-    expect(await readFile(sessions[0]!.path, "utf8")).toBe(before);
+    expect(await textOf(campaigns, sessions[0]!.path)).toBe(before);
   });
 
   test("rejects non-numeric session numbers", async () => {
@@ -472,7 +483,7 @@ describe("campaign tools", () => {
     const append = grantedTool("report", "append_campaign_summary");
     expect(await append.execute({ entry: "They defeated the vampire spawn." })).toContain("Appended");
 
-    const fresh = (await loadCampaign(campaignDir))!;
+    const fresh = (await loadCampaign(campaigns, campaignDir))!;
     expect(fresh.storySoFar).toContain("They defeated the vampire spawn.");
   });
 
@@ -493,8 +504,7 @@ describe("campaign tools", () => {
 
 describe("save_session tool", () => {
   test("writes the one-shot file with frontmatter and returns the abbreviated path", async () => {
-    const oneshotsDir = join(dir, "One-Shots");
-    const tool = toolsFor("oneshot", { oneshotsDir })[0]!;
+    const tool = toolsFor("oneshot", { oneshots })[0]!;
     const res = await tool.execute({
       title: "Lighthouse Siege",
       system: "5e",
@@ -504,7 +514,7 @@ describe("save_session tool", () => {
     expect(res).toContain('Saved one-shot "Lighthouse Siege"');
     expect(res).toContain("lighthouse-siege"); // the file name shows in the result
 
-    const raw = await readFile(join(oneshotsDir, "lighthouse-siege.md"), "utf8");
+    const raw = await textOf(oneshots, "lighthouse-siege.md");
     expect(raw).toContain("title: Lighthouse Siege");
     expect(raw).toContain("system: 5e");
     expect(raw).toContain("## Hook");
@@ -512,12 +522,10 @@ describe("save_session tool", () => {
   });
 
   test("empty title or content is rejected without writing a file", async () => {
-    const oneshotsDir = join(dir, "One-Shots");
-    const tool = toolsFor("oneshot", { oneshotsDir })[0]!;
+    const tool = toolsFor("oneshot", { oneshots })[0]!;
     expect(await tool.execute({ title: "   ", content: "x" })).toBe("(title and content cannot be empty)");
     expect(await tool.execute({ title: "T", content: "" })).toBe("(title and content cannot be empty)");
-    const entries = await readdir(oneshotsDir).catch(() => [] as string[]);
-    expect(entries).toEqual([]);
+    expect(await namesIn(oneshots, "")).toEqual([]);
   });
 });
 
@@ -533,7 +541,7 @@ describe("draw_map tool", () => {
   };
 
   function oneshotTools(active: ActiveOneshot) {
-    const tools = toolsFor("oneshot", { oneshotsDir, activeOneshot: active, renderMarkdown: bunMarkdown });
+    const tools = toolsFor("oneshot", { oneshots, activeOneshot: active, renderMarkdown: bunMarkdown });
     return (name: string) => tools.find((tool) => tool.definition.function.name === name)!;
   }
 
@@ -544,42 +552,42 @@ describe("draw_map tool", () => {
       "(no map drawn: save the plan with save_session, or open one with read_oneshot, first)",
     );
 
-    await saveOneshot(oneshotsDir, { title: "Abbey", content: "## Hook\n\nNo map yet." });
+    await saveOneshot(oneshots, { title: "Abbey", content: "## Hook\n\nNo map yet." });
     await pick("read_oneshot").execute({ document: "abbey" });
     expect(await pick("draw_map").execute(layout)).toBe(
       '(no map drawn: "Abbey" has no "## Map" schematic yet; offer to add one first)',
     );
-    expect(await readdir(oneshotsDir)).toEqual(["abbey.md"]);
+    expect(await namesIn(oneshots, "")).toEqual(["abbey.md"]);
   });
 
   test("sees a schematic added since the plan was read", async () => {
-    await saveOneshot(oneshotsDir, { title: "Abbey", content: "No map yet." });
+    await saveOneshot(oneshots, { title: "Abbey", content: "No map yet." });
     const active: ActiveOneshot = { current: null };
     const pick = oneshotTools(active);
     await pick("read_oneshot").execute({ document: "abbey" });
-    await writeFile(join(oneshotsDir, "abbey.md"), `---\ntitle: Abbey\n---\n${schematic}`, "utf8");
+    await oneshots.writeText("abbey.md", `---\ntitle: Abbey\n---\n${schematic}`);
 
     expect(String(await pick("draw_map").execute(layout))).toStartWith('Drew the full-page map for "Abbey"');
   });
 
   test("draws the map into <slug>.map.md beside the plan", async () => {
-    await saveOneshot(oneshotsDir, { title: "Abbey", content: schematic });
+    await saveOneshot(oneshots, { title: "Abbey", content: schematic });
     const active: ActiveOneshot = { current: null };
     const pick = oneshotTools(active);
     await pick("read_oneshot").execute({ document: "abbey" });
 
     const result = String(await pick("draw_map").execute(layout));
     expect(result).toContain("abbey.map.md (2 locations, 1 connections)");
-    const map = await readFile(join(oneshotsDir, "abbey.map.md"), "utf8");
+    const map = await textOf(oneshots, "abbey.map.md");
     expect(map).toContain("plan: abbey");
     expect(map).toContain("ABBEY");
     expect(map).toMatch(/Gate +\|-+D-+\|/);
     // The plan is left as it was.
-    expect(await readFile(join(oneshotsDir, "abbey.md"), "utf8")).toContain(schematic);
+    expect(await textOf(oneshots, "abbey.md")).toContain(schematic);
   });
 
   test("hands layout problems back so the model can retry", async () => {
-    await saveOneshot(oneshotsDir, { title: "Abbey", content: schematic });
+    await saveOneshot(oneshots, { title: "Abbey", content: schematic });
     const active: ActiveOneshot = { current: null };
     const pick = oneshotTools(active);
     await pick("read_oneshot").execute({ document: "abbey" });
@@ -592,7 +600,7 @@ describe("draw_map tool", () => {
       "(no map drawn; fix the layout and call draw_map again:\n" +
         "- location 2: column 1, row 1 is already taken by location 1)",
     );
-    expect(await readdir(oneshotsDir)).toEqual(["abbey.md"]);
+    expect(await namesIn(oneshots, "")).toEqual(["abbey.md"]);
   });
 
   test("save_session makes the saved plan the active one", async () => {
@@ -609,11 +617,11 @@ describe("draw_map tool", () => {
 
 describe("saved one-shot tools", () => {
   test("list, read, and update share one active document and preserve frontmatter", async () => {
-    await saveOneshot(oneshotsDir, { title: "Lighthouse Siege", system: "5e", content: "old lighthouse" });
-    await saveOneshot(oneshotsDir, { title: "Moon Ritual", content: "old ritual" });
+    await saveOneshot(oneshots, { title: "Lighthouse Siege", system: "5e", content: "old lighthouse" });
+    await saveOneshot(oneshots, { title: "Moon Ritual", content: "old ritual" });
     let readName = "";
     const active: ActiveOneshot = { current: null, onRead: (oneshot) => (readName = oneshot.displayName) };
-    const tools = toolsFor("oneshot", { oneshotsDir, activeOneshot: active });
+    const tools = toolsFor("oneshot", { oneshots, activeOneshot: active });
     const pick = (name: string) => tools.find((tool) => tool.definition.function.name === name)!;
 
     expect(String(await pick("list_oneshots").execute({}))).toContain("Lighthouse Siege (slug: lighthouse-siege)");
@@ -633,27 +641,27 @@ describe("saved one-shot tools", () => {
     expect(await pick("update_oneshot").execute({ content: "## Revised\n\nNew lighthouse." })).toBe(
       'Updated saved one-shot "Lighthouse Siege".',
     );
-    const lighthouse = await readFile(join(oneshotsDir, "lighthouse-siege.md"), "utf8");
+    const lighthouse = await textOf(oneshots, "lighthouse-siege.md");
     expect(lighthouse).toContain("title: Lighthouse Siege");
     expect(lighthouse).toContain("system: 5e");
     expect(lighthouse).toContain("## Revised\n\nNew lighthouse.");
 
     await pick("read_oneshot").execute({ document: "Moon Ritual" });
     await pick("update_oneshot").execute({ content: "new ritual" });
-    expect(await readFile(join(oneshotsDir, "moon-ritual.md"), "utf8")).toContain("new ritual");
-    expect(await readFile(join(oneshotsDir, "lighthouse-siege.md"), "utf8")).not.toContain("new ritual");
+    expect(await textOf(oneshots, "moon-ritual.md")).toContain("new ritual");
+    expect(await textOf(oneshots, "lighthouse-siege.md")).not.toContain("new ritual");
   });
 
   test("rejects empty replacement content without changing the active file", async () => {
-    await saveOneshot(oneshotsDir, { title: "Ritual", content: "original" });
+    await saveOneshot(oneshots, { title: "Ritual", content: "original" });
     const active: ActiveOneshot = { current: null };
-    const tools = toolsFor("oneshot", { oneshotsDir, activeOneshot: active });
+    const tools = toolsFor("oneshot", { oneshots, activeOneshot: active });
     const read = tools.find((tool) => tool.definition.function.name === "read_oneshot")!;
     const update = tools.find((tool) => tool.definition.function.name === "update_oneshot")!;
     await read.execute({ document: "ritual" });
 
     expect(await update.execute({ content: "   " })).toBe("(content cannot be empty)");
-    expect(await readFile(join(oneshotsDir, "ritual.md"), "utf8")).toContain("original");
+    expect(await textOf(oneshots, "ritual.md")).toContain("original");
   });
 
   test("the saved-document tools are granted only to the one-shot agent", () => {
@@ -677,7 +685,7 @@ describe("export_pdf tool", () => {
   };
 
   function oneshotTools(active: ActiveOneshot) {
-    const tools = toolsFor("oneshot", { oneshotsDir, activeOneshot: active, renderMarkdown: bunMarkdown });
+    const tools = toolsFor("oneshot", { oneshots, activeOneshot: active, renderMarkdown: bunMarkdown });
     return (name: string) => tools.find((tool) => tool.definition.function.name === name)!;
   }
 
@@ -686,7 +694,7 @@ describe("export_pdf tool", () => {
     expect(await pick("export_pdf").execute({})).toBe(
       "(no PDF made: save the plan with save_session, or open one with read_oneshot, first)",
     );
-    expect(await readdir(oneshotsDir).catch(() => [])).toEqual([]);
+    expect(await namesIn(oneshots, "")).toEqual([]);
   });
 
   test("writes <slug>.pdf beside the plan, adding the map page once one is drawn", async () => {
@@ -694,36 +702,36 @@ describe("export_pdf tool", () => {
     await pick("save_session").execute({ title: "Abbey", content: schematic });
 
     expect(await pick("export_pdf").execute({})).toBe(
-      `Saved a PDF of "Abbey" to ${join(oneshotsDir, "abbey.pdf")} (1 page). Tell the user where it is.`,
+      `Saved a PDF of "Abbey" to oneshots:/abbey.pdf (1 page). Tell the user where it is.`,
     );
-    const pdf = await readFile(join(oneshotsDir, "abbey.pdf"), "latin1");
+    const pdf = await latin1Of(oneshots, "abbey.pdf");
     expect(pdf).toStartWith("%PDF-1.4");
 
     await pick("draw_map").execute(layout);
     expect(String(await pick("export_pdf").execute({}))).toContain("(2 pages, including the map)");
-    expect((await readdir(oneshotsDir)).sort()).toEqual(["abbey.map.md", "abbey.md", "abbey.pdf"]);
+    expect(await namesIn(oneshots, "")).toEqual(["abbey.map.md", "abbey.md", "abbey.pdf"]);
   });
 
   test("won't replace a PDF Scribe didn't make", async () => {
-    await saveOneshot(oneshotsDir, { title: "Abbey", content: "plan" });
-    await writeFile(join(oneshotsDir, "abbey.pdf"), "%PDF-1.7 the user's own scan", "latin1");
+    await saveOneshot(oneshots, { title: "Abbey", content: "plan" });
+    await oneshots.writeBytes("abbey.pdf", new TextEncoder().encode("%PDF-1.7 the user's own scan"));
     const pick = oneshotTools({ current: null });
     await pick("read_oneshot").execute({ document: "abbey" });
 
     expect(await pick("export_pdf").execute({})).toBe(
       "(no PDF made: abbey.pdf already exists and wasn't made by Scribe; rename or move it to export a PDF)",
     );
-    expect(await readFile(join(oneshotsDir, "abbey.pdf"), "latin1")).toBe("%PDF-1.7 the user's own scan");
+    expect(await latin1Of(oneshots, "abbey.pdf")).toBe("%PDF-1.7 the user's own scan");
   });
 
   test("prints the plan as it is on disk", async () => {
-    await saveOneshot(oneshotsDir, { title: "Abbey", content: "Old text." });
+    await saveOneshot(oneshots, { title: "Abbey", content: "Old text." });
     const pick = oneshotTools({ current: null });
     await pick("read_oneshot").execute({ document: "abbey" });
-    await writeFile(join(oneshotsDir, "abbey.md"), "---\ntitle: Abbey\n---\nEdited outside.", "utf8");
+    await oneshots.writeText("abbey.md", "---\ntitle: Abbey\n---\nEdited outside.");
 
     await pick("export_pdf").execute({});
-    const pdf = await readFile(join(oneshotsDir, "abbey.pdf"), "latin1");
+    const pdf = await latin1Of(oneshots, "abbey.pdf");
     expect(pdf).toContain("(Edited outside.)");
     expect(pdf).not.toContain("Old text");
   });
@@ -738,7 +746,7 @@ describe("source-document tools", () => {
     expect(grantedNames("planning")).toEqual(
       expect.arrayContaining(["list_sources", "search_sources", "read_source_pages"]),
     );
-    const oneshotNames = toolsFor("oneshot", { oneshotsDir: join(dir, "One-Shots"), sourcesDir }).map(
+    const oneshotNames = toolsFor("oneshot", { oneshots, sourcesDir }).map(
       (t) => t.definition.function.name,
     );
     expect(oneshotNames).toEqual(
@@ -1046,12 +1054,12 @@ describe("agent gateway", () => {
   });
 
   test("oneshot resolves directory tools and binds read/write when active state is available", () => {
-    expect(toolsFor("oneshot", { oneshotsDir }).map((t) => t.definition.function.name)).toEqual([
+    expect(toolsFor("oneshot", { oneshots }).map((t) => t.definition.function.name)).toEqual([
       "save_session",
       "list_oneshots",
     ]);
     expect(
-      toolsFor("oneshot", { oneshotsDir, activeOneshot: { current: null }, renderMarkdown: bunMarkdown }).map(
+      toolsFor("oneshot", { oneshots, activeOneshot: { current: null }, renderMarkdown: bunMarkdown }).map(
         (t) => t.definition.function.name,
       ),
     ).toEqual(["save_session", "list_oneshots", "read_oneshot", "update_oneshot", "draw_map", "export_pdf"]);

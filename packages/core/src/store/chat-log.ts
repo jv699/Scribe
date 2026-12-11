@@ -1,23 +1,25 @@
-import { dirname, join } from "node:path";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { joinPath, type ScribeFs } from "../platform/fs.ts";
 import type { ChatMessage } from "../provider/types.ts";
 
 export type ChatLogMode = "plan" | "report";
 
+/** The log's logical path in the campaigns store. */
 export function chatLogPath(campaignDir: string, sessionNumber: number, mode: ChatLogMode): string {
-  return join(campaignDir, ".scribe", `${mode}-session-${String(sessionNumber).padStart(3, "0")}.jsonl`);
+  return joinPath(campaignDir, ".scribe", `${mode}-session-${String(sessionNumber).padStart(3, "0")}.jsonl`);
 }
 
 /** Ignores corrupt lines. */
 export async function loadChatLog(
+  fs: ScribeFs,
   campaignDir: string,
   sessionNumber: number,
   mode: ChatLogMode,
 ): Promise<ChatMessage[]> {
-  const path = chatLogPath(campaignDir, sessionNumber, mode);
   let raw: string;
   try {
-    raw = await readFile(path, "utf8");
+    const read = await fs.readText(chatLogPath(campaignDir, sessionNumber, mode));
+    if (!read) return [];
+    raw = read.text;
   } catch {
     return [];
   }
@@ -34,21 +36,21 @@ export async function loadChatLog(
 }
 
 export async function saveChatLog(
+  fs: ScribeFs,
   campaignDir: string,
   sessionNumber: number,
   mode: ChatLogMode,
   messages: ChatMessage[],
 ): Promise<void> {
-  const path = chatLogPath(campaignDir, sessionNumber, mode);
-  await mkdir(dirname(path), { recursive: true });
   const raw = messages.map((m) => JSON.stringify(m)).join("\n");
-  await writeFile(path, raw + (raw ? "\n" : ""), "utf8");
+  await fs.writeText(chatLogPath(campaignDir, sessionNumber, mode), raw + (raw ? "\n" : ""));
 }
 
 export async function clearChatLog(
+  fs: ScribeFs,
   campaignDir: string,
   sessionNumber: number,
   mode: ChatLogMode,
 ): Promise<void> {
-  await rm(chatLogPath(campaignDir, sessionNumber, mode), { force: true });
+  await fs.remove(chatLogPath(campaignDir, sessionNumber, mode));
 }

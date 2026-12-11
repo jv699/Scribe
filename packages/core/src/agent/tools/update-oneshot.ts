@@ -21,15 +21,15 @@ export const updateOneshotTool: ToolSpec = {
       },
     },
   },
-  create({ oneshotsDir, activeOneshot }) {
-    if (!oneshotsDir || !activeOneshot) return null;
+  create({ oneshots, activeOneshot }) {
+    if (!oneshots || !activeOneshot) return null;
     return {
       definition: updateOneshotTool.definition,
       execute: async (args) => {
         if (!activeOneshot.current) return "(read a one-shot before updating it)";
         const content = stringArg(args, "content");
         if (content.trim() === "") return "(content cannot be empty)";
-        activeOneshot.current = await writeOneshot(activeOneshot.current, content);
+        activeOneshot.current = await writeOneshot(oneshots, activeOneshot.current, content);
         return `Updated saved one-shot "${activeOneshot.current.displayName}".`;
       },
     };

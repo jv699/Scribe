@@ -2,7 +2,7 @@
  * Prompts are assembled in precedence order: code-owned core, mode context,
  * then user instructions. Core overrides replace only the first layer.
  */
-import { basename } from "node:path";
+import { baseName, type ScribeFs } from "../platform/fs.ts";
 import type { Campaign } from "../store/campaigns.ts";
 import { listCharacters } from "../store/characters.ts";
 import { loadInstructions, loadOneshotInstructions, loadPromptOverride } from "../store/instructions.ts";
@@ -61,8 +61,8 @@ ${text.trim()}
 `;
 }
 
-async function campaignSection(campaign: Campaign): Promise<string> {
-  const characters = await listCharacters(campaign);
+async function campaignSection(campaigns: ScribeFs, campaign: Campaign): Promise<string> {
+  const characters = await listCharacters(campaigns, campaign);
   const party = characters.length === 0
     ? "(none saved)"
     : characters
@@ -112,19 +112,20 @@ async function campaignLayers(
 }
 
 export async function buildPlanningSystemPrompt(
+  campaigns: ScribeFs,
   campaign: Campaign,
   session: Session,
   settings: Settings,
 ): Promise<string> {
   const { base, sources, instructions } = await campaignLayers(settings, true);
-  const notes = await readSessionNotes(session);
+  const notes = await readSessionNotes(campaigns, session);
 
-  return `${base}${await campaignSection(campaign)}${sources}
+  return `${base}${await campaignSection(campaigns, campaign)}${sources}
 
 # Current Session
 
 You are planning session ${session.number} — "${session.title}".
-Its notes file is ${basename(session.path)}.
+Its notes file is ${baseName(session.path)}.
 
 ${NAMING_RULE}
 Current notes:
@@ -133,13 +134,14 @@ ${instructions}`;
 }
 
 export async function buildReportSystemPrompt(
+  campaigns: ScribeFs,
   campaign: Campaign,
   session: Session,
   settings: Settings,
 ): Promise<string> {
   const { base, instructions } = await campaignLayers(settings, false);
 
-  return `${base}${await campaignSection(campaign)}
+  return `${base}${await campaignSection(campaigns, campaign)}
 
 # Session Report
 

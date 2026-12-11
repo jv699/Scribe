@@ -1,5 +1,6 @@
 // Mentions insert plain-language references that the agent's tools can resolve.
 import { plural } from "./format.ts";
+import type { ScribeFs } from "./platform/fs.ts";
 import { loadCampaign, type Campaign } from "./store/campaigns.ts";
 import { listOneshots } from "./store/oneshots.ts";
 import { listSessions } from "./store/sessions.ts";
@@ -36,12 +37,12 @@ export async function sourceItems(sourcesDir: string): Promise<CompletionItem[]>
 }
 
 /** Re-read libraries per keystroke so new files appear without reopening chat. */
-export function oneshotCompletions(oneshotsDir: string, sourcesDir: string): CompletionSource[] {
+export function oneshotCompletions(oneshots: ScribeFs, sourcesDir: string): CompletionSource[] {
   return [
     {
       trigger: "@",
       items: async (query) => {
-        const drafts = await listOneshots(oneshotsDir);
+        const drafts = await listOneshots(oneshots);
         const items: CompletionItem[] = [
           ...drafts.map((draft) => ({
             label: `@oneshot-${draft.slug}`,
@@ -57,13 +58,13 @@ export function oneshotCompletions(oneshotsDir: string, sourcesDir: string): Com
 }
 
 /** Re-read campaign data per keystroke to include sessions added or edited on disk. */
-export function campaignCompletions(campaign: Campaign, sourcesDir: string): CompletionSource[] {
+export function campaignCompletions(campaigns: ScribeFs, campaign: Campaign, sourcesDir: string): CompletionSource[] {
   return [
     {
       trigger: "@",
       items: async (query) => {
-        const fresh = (await loadCampaign(campaign.dir)) ?? campaign;
-        const sessions = await listSessions(fresh);
+        const fresh = (await loadCampaign(campaigns, campaign.dir)) ?? campaign;
+        const sessions = await listSessions(campaigns, fresh);
         const items: CompletionItem[] = [
           {
             label: "@background",

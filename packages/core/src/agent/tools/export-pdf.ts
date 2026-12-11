@@ -6,14 +6,15 @@
  * Table runs the same export directly, without a model turn.
  */
 import { renderPlanPdf, type MarkdownRenderer } from "../../pdf.ts";
+import type { ScribeFs } from "../../platform/fs.ts";
 import { errorMessage, plural } from "../../format.ts";
 import { readOneshotMap, writeOneshotPdf, type SavedOneshot } from "../../store/oneshots.ts";
-import { abbreviateHome } from "../../store/settings.ts";
 import { activePlan, PLAN_UNSAVED, planMissing, planTitle, type ActivePlan } from "./shared.ts";
 import type { ActiveOneshot, ToolSpec } from "./types.ts";
 
 export type PdfExport =
-  | { ok: true; plan: SavedOneshot; path: string; pages: number; withMap: boolean }
+  /** `where` is the PDF's location for people (the store's `describe`). */
+  | { ok: true; plan: SavedOneshot; where: string; pages: number; withMap: boolean }
   | Extract<ActivePlan, { ok: false }>;
 
 /**
@@ -22,14 +23,14 @@ export type PdfExport =
  * make is in the way.
  */
 export async function exportActivePdf(
-  oneshotsDir: string,
+  oneshots: ScribeFs,
   active: ActiveOneshot,
   renderMarkdown: MarkdownRenderer,
 ): Promise<PdfExport> {
-  const found = await activePlan(oneshotsDir, active);
+  const found = await activePlan(oneshots, active);
   if (!found.ok) return found;
   const { plan } = found;
-  const map = await readOneshotMap(plan);
+  const map = await readOneshotMap(oneshots, plan);
   const pdf = renderPlanPdf({
     title: planTitle(plan),
     body: plan.body,
@@ -37,13 +38,13 @@ export async function exportActivePdf(
     ...(map ? { map } : {}),
     ...(plan.data["system"] ? { subtitle: plan.data["system"] } : {}),
   }, renderMarkdown);
-  const path = await writeOneshotPdf(plan, pdf.bytes);
-  return { ok: true, plan, path, pages: pdf.pages, withMap: map !== null };
+  const path = await writeOneshotPdf(oneshots, plan, pdf.bytes);
+  return { ok: true, plan, where: oneshots.describe(path), pages: pdf.pages, withMap: map !== null };
 }
 
 /** "3 pages, including the map" — shared wording for the tool and /pdf. */
 export function describePdf(result: Extract<PdfExport, { ok: true }>): string {
-  return `${abbreviateHome(result.path)} (${plural(result.pages, "page")}${result.withMap ? ", including the map" : ""})`;
+  return `${result.where} (${plural(result.pages, "page")}${result.withMap ? ", including the map" : ""})`;
 }
 
 export const exportPdfTool: ToolSpec = {
@@ -61,14 +62,14 @@ export const exportPdfTool: ToolSpec = {
       parameters: { type: "object", properties: {} },
     },
   },
-  create({ oneshotsDir, activeOneshot, renderMarkdown }) {
-    if (!oneshotsDir || !activeOneshot || !renderMarkdown) return null;
+  create({ oneshots, activeOneshot, renderMarkdown }) {
+    if (!oneshots || !activeOneshot || !renderMarkdown) return null;
     return {
       definition: exportPdfTool.definition,
       execute: async () => {
         let result: PdfExport;
         try {
-          result = await exportActivePdf(oneshotsDir, activeOneshot, renderMarkdown);
+          result = await exportActivePdf(oneshots, activeOneshot, renderMarkdown);
         } catch (error) {
           return `(no PDF made: ${errorMessage(error)})`;
         }

@@ -105,9 +105,10 @@ export function joinPath(...parts: string[]): string {
   return parts.filter((part) => part !== "").join("/");
 }
 
-/** The last segment of a logical path. */
-export function baseName(path: string): string {
-  return path.slice(path.lastIndexOf("/") + 1);
+/** The last segment of a logical path, without `ext` when it ends with it (and is more than it). */
+export function baseName(path: string, ext?: string): string {
+  const name = path.slice(path.lastIndexOf("/") + 1);
+  return ext && name.endsWith(ext) && name !== ext ? name.slice(0, -ext.length) : name;
 }
 
 /** Everything before the last segment; `""` for a top-level entry. */

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -11,6 +11,7 @@ import { loadChatLog } from "@scribe/core/store/chat-log.ts";
 import { createSession, listSessions, readSessionNotes } from "@scribe/core/store/sessions.ts";
 import type { Settings } from "@scribe/core/store/settings.ts";
 import { installNodePlatform } from "../src/platform/index.ts";
+import { makeNodeFs } from "../src/platform/node-fs.ts";
 
 // The terminal app's keys and log, as src/index.ts installs them.
 installNodePlatform();
@@ -89,13 +90,18 @@ function print(prompt: string, extra: Partial<PrintRequest> = {}): PrintRequest 
   return { prompt, output: "text", ...extra };
 }
 
+/** The campaigns store print mode reads, on disk where Settings say. */
+function campaigns() {
+  return makeNodeFs(settings.campaignsDir);
+}
+
 async function makeCampaign(sessions: string[]): Promise<Campaign> {
-  const campaign = await createCampaign(settings.campaignsDir, {
+  const campaign = await createCampaign(campaigns(), {
     name: "Curse of the Vale",
     system: "5e",
     description: "A haunted valley.",
   });
-  for (const title of sessions) await createSession(campaign, title);
+  for (const title of sessions) await createSession(campaigns(), campaign, title);
   return campaign;
 }
 
@@ -172,9 +178,11 @@ describe("a campaign session", () => {
     expect(provider.received[0]![0]?.content).toContain("Curse of the Vale");
     expect(provider.tools[0]!.map((tool) => tool.function.name)).not.toContain("ask_user");
 
-    const session = (await listSessions(campaign)).find((s) => s.number === 2)!;
-    expect(await readSessionNotes(session)).toContain("The miller lies.");
-    const logged = await loadChatLog(campaign.dir, 2, "plan");
+    const session = (await listSessions(campaigns(), campaign)).find((s) => s.number === 2)!;
+    expect(await readSessionNotes(campaigns(), session)).toContain("The miller lies.");
+    // On disk, where the campaign folder is.
+    expect(await readFile(join(settings.campaignsDir, session.path), "utf8")).toContain("The miller lies.");
+    const logged = await loadChatLog(campaigns(), campaign.dir, 2, "plan");
     expect(logged.map((m) => m.role)).toEqual(["user", "assistant", "tool", "assistant"]);
     expect(logged.at(-1)?.content).toBe("Drafted session 2.");
   });
@@ -205,7 +213,7 @@ describe("a campaign session", () => {
     expect(await runPrint(print("hi", { campaign: campaign.name }), deps(scriptedProvider([[]])))).toBe(1);
     expect(stderr).toContain("has no sessions yet");
 
-    await createSession(campaign, "Arrival");
+    await createSession(campaigns(), campaign, "Arrival");
     stderr = "";
     expect(await runPrint(print("hi", { campaign: campaign.name, session: 4 }), deps(scriptedProvider([[]])))).toBe(1);
     expect(stderr).toContain("has no session 4. Sessions: 1.");
@@ -230,7 +238,7 @@ describe("a campaign session", () => {
     expect(code).toBe(2);
     expect(stdout).toBe("");
     expect(stderr).toContain("upstream exploded");
-    const logged = await loadChatLog(campaign.dir, 1, "plan");
+    const logged = await loadChatLog(campaigns(), campaign.dir, 1, "plan");
     expect(logged.map((m) => m.role)).toEqual(["user", "assistant", "tool"]);
   });
 });

@@ -14,8 +14,10 @@ import type { Campaign } from "../src/store/campaigns.ts";
 import { createCharacter } from "../src/store/characters.ts";
 import type { Session } from "../src/store/sessions.ts";
 import type { Settings } from "../src/store/settings.ts";
+import { makeMemoryWorkspace, type MemoryFs } from "./helpers/memory-fs.ts";
 
 let dir: string;
+let campaigns: MemoryFs;
 let settings: Settings;
 let campaign: Campaign;
 let session: Session;
@@ -49,18 +51,18 @@ beforeEach(async () => {
     planningPreferences: "Keep the pressure high.",
     created: "2026-01-01",
     nextSession: 4,
-    dir: join(dir, "Scribe", "Curse of Strahd"),
+    dir: "Curse of Strahd",
   };
 
-  await mkdir(join(campaign.dir, "sessions"), { recursive: true });
+  campaigns = makeMemoryWorkspace().campaigns;
   session = {
     number: 3,
     title: "The Feast of St. Andral",
     status: "planning",
     created: "2026-01-02",
-    path: join(campaign.dir, "sessions", "003-the-feast.md"),
+    path: "Curse of Strahd/sessions/003-the-feast.md",
   };
-  await Bun.write(session.path, "---\nnumber: 3\n---\n# Draft\n\nThe bones are missing.\n");
+  await campaigns.writeText(session.path, "---\nnumber: 3\n---\n# Draft\n\nThe bones are missing.\n");
 });
 
 afterEach(async () => {
@@ -71,12 +73,12 @@ afterEach(async () => {
 
 describe("prompt assembly", () => {
   test("planning prompt is core + campaign context, with no instructions file", async () => {
-    await createCharacter(campaign, {
+    await createCharacter(campaigns, campaign, {
       name: "Ireena",
       className: "Noble",
       description: "Determined to escape Strahd.",
     });
-    const prompt = await buildPlanningSystemPrompt(campaign, session, settings);
+    const prompt = await buildPlanningSystemPrompt(campaigns, campaign, session, settings);
     expect(prompt).toContain(CORE_CAMPAIGN_PROMPT.trim());
     expect(prompt).toContain("Curse of Strahd");
     expect(prompt).toContain("The party arrived in Vallaki.");
@@ -90,7 +92,7 @@ describe("prompt assembly", () => {
 
   test("user instructions are appended after the campaign context", async () => {
     await writeConfigFile("instructions.md", "Always address the user as Game Master.\n");
-    const prompt = await buildPlanningSystemPrompt(campaign, session, settings);
+    const prompt = await buildPlanningSystemPrompt(campaigns, campaign, session, settings);
 
     expect(prompt).toContain("# User Instructions");
     expect(prompt).toContain("Always address the user as Game Master.");
@@ -101,7 +103,7 @@ describe("prompt assembly", () => {
 
   test("report prompt carries the same core, context, and instructions", async () => {
     await writeConfigFile("instructions.md", "Keep summaries to five bullets.\n");
-    const prompt = await buildReportSystemPrompt(campaign, session, settings);
+    const prompt = await buildReportSystemPrompt(campaigns, campaign, session, settings);
 
     expect(prompt).toContain(CORE_CAMPAIGN_PROMPT.trim());
     expect(prompt).toContain("The party arrived in Vallaki.");
@@ -113,8 +115,8 @@ describe("prompt assembly", () => {
     await mkdir(join(settings.sourcesDir, "5e"), { recursive: true });
     await copyFile(join(import.meta.dir, "fixtures", "rules.pdf"), join(settings.sourcesDir, "5e", "Rules.pdf"));
 
-    const report = await buildReportSystemPrompt(campaign, session, settings);
-    const planning = await buildPlanningSystemPrompt(campaign, session, settings);
+    const report = await buildReportSystemPrompt(campaigns, campaign, session, settings);
+    const planning = await buildPlanningSystemPrompt(campaigns, campaign, session, settings);
 
     expect(report).not.toContain("# Source Documents");
     expect(report).not.toContain("search_sources");
@@ -123,8 +125,8 @@ describe("prompt assembly", () => {
   });
 
   test("only the planning prompt tells the model to use generate_names", async () => {
-    const report = await buildReportSystemPrompt(campaign, session, settings);
-    const planning = await buildPlanningSystemPrompt(campaign, session, settings);
+    const report = await buildReportSystemPrompt(campaigns, campaign, session, settings);
+    const planning = await buildPlanningSystemPrompt(campaigns, campaign, session, settings);
 
     expect(planning).toContain("generate_names");
     expect(report).not.toContain("generate_names");
@@ -163,7 +165,7 @@ describe("prompt assembly", () => {
     await Bun.write(overridePath, "You are a terse assistant.\n");
     await writeConfigFile("instructions.md", "Always address the user as Game Master.\n");
 
-    const prompt = await buildPlanningSystemPrompt(campaign, session, {
+    const prompt = await buildPlanningSystemPrompt(campaigns, campaign, session, {
       ...settings,
       systemPromptOverride: overridePath,
     });
@@ -175,7 +177,7 @@ describe("prompt assembly", () => {
   });
 
   test("an unreadable override falls back to the built-in core", async () => {
-    const prompt = await buildPlanningSystemPrompt(campaign, session, {
+    const prompt = await buildPlanningSystemPrompt(campaigns, campaign, session, {
       ...settings,
       systemPromptOverride: join(dir, "does-not-exist.md"),
     });
