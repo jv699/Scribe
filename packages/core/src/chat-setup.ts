@@ -12,6 +12,7 @@ import { namesInConversation } from "./agent/tools/generate-names.ts";
 import type { ActiveOneshot } from "./agent/tools/types.ts";
 import { DEFAULT_NAMES_KEY_ENV } from "./names/behind-the-name.ts";
 import { makeNameService, type NameService } from "./names/index.ts";
+import type { MarkdownRenderer } from "./pdf.ts";
 import type { ChatMessage } from "./provider/types.ts";
 import { loadCampaign, type Campaign } from "./store/campaigns.ts";
 import { loadChatLog, saveChatLog } from "./store/chat-log.ts";
@@ -31,6 +32,8 @@ export interface AgentSetup {
 export interface SetupDeps {
   names: NameService;
   ask?: AskChannel;
+  /** The host's markdown parser for PDF export; without one, export_pdf drops out. */
+  renderMarkdown?: MarkdownRenderer;
 }
 
 export interface ChatLog {
@@ -60,6 +63,7 @@ export async function oneshotSetup(
       sourcesDir: settings.sourcesDir,
       names: deps.names,
       ...(deps.ask ? { ask: deps.ask } : {}),
+      ...(deps.renderMarkdown ? { renderMarkdown: deps.renderMarkdown } : {}),
     }),
   };
 }

@@ -8,6 +8,7 @@ import { describePdf, exportActivePdf } from "./agent/tools/export-pdf.ts";
 import { activePlan, planMissing } from "./agent/tools/shared.ts";
 import type { ActiveOneshot } from "./agent/tools/types.ts";
 import { errorMessage } from "./format.ts";
+import type { MarkdownRenderer } from "./pdf.ts";
 
 /** What a slash command can do to the chat it runs in. */
 export interface ChatCommandContext {
@@ -81,7 +82,11 @@ export function saveUpdateRequest(displayName: string): string {
  * they can, so a request that can't succeed costs no model turn. /pdf needs no
  * agent at all and runs here.
  */
-export function oneshotCommands(oneshotsDir: string, active: ActiveOneshot): ChatCommand[] {
+export function oneshotCommands(
+  oneshotsDir: string,
+  active: ActiveOneshot,
+  renderMarkdown: MarkdownRenderer,
+): ChatCommand[] {
   return [
     {
       name: "save",
@@ -136,7 +141,7 @@ export function oneshotCommands(oneshotsDir: string, active: ActiveOneshot): Cha
        */
       run: async (chat) => {
         try {
-          const result = await exportActivePdf(oneshotsDir, active);
+          const result = await exportActivePdf(oneshotsDir, active, renderMarkdown);
           if (result.ok) {
             chat.notice(`Saved a PDF to ${describePdf(result)}.`);
           } else if (result.problem === "unsaved") {

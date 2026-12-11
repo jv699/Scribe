@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { runAgent, type AgentTool } from "../src/agent/loop.ts";
+import { runAgent, type AgentTool } from "@scribe/core/agent/loop.ts";
 import {
   configureLogging,
   log,
@@ -13,9 +13,13 @@ import {
   shorten,
   type LogLevel,
 } from "../src/log.ts";
-import { makeBehindTheNameClient } from "../src/names/behind-the-name.ts";
-import { apiKeyFrom, createOpenAIProvider } from "../src/provider/openai.ts";
-import type { ChatProvider } from "../src/provider/types.ts";
+import { makeBehindTheNameClient } from "@scribe/core/names/behind-the-name.ts";
+import { apiKeyFrom, createOpenAIProvider } from "@scribe/core/provider/openai.ts";
+import type { ChatProvider } from "@scribe/core/provider/types.ts";
+import { installNodePlatform } from "../src/platform/index.ts";
+
+// The terminal app's keys and log, as src/index.ts installs them.
+installNodePlatform();
 
 let dir: string;
 let lines: string[];

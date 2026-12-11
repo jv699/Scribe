@@ -7,6 +7,7 @@ import { MAP_REQUEST, SAVE_REQUEST, oneshotCommands, saveUpdateRequest, thinking
 import type { ActiveOneshot } from "../src/agent/tools/types.ts";
 import type { ChatCommandContext } from "../src/commands.ts";
 import { findOneshot, saveOneshot } from "../src/store/oneshots.ts";
+import { bunMarkdown } from "./helpers/platform.ts";
 
 let dir: string;
 
@@ -28,7 +29,7 @@ async function runCommand(name: string, active: ActiveOneshot, { hasMessages = t
     hasMessages: () => hasMessages,
     setShowThinking: () => {},
   };
-  const command = oneshotCommands(dir, active).find((candidate) => candidate.name === name)!;
+  const command = oneshotCommands(dir, active, bunMarkdown).find((candidate) => candidate.name === name)!;
   await command.run(chat);
   return { sent, notices };
 }
@@ -62,7 +63,7 @@ describe("/save", () => {
   });
 
   test("lists before /map and /pdf", () => {
-    expect(oneshotCommands(dir, { current: null }).map((command) => command.name)).toEqual(["save", "map", "pdf"]);
+    expect(oneshotCommands(dir, { current: null }, bunMarkdown).map((command) => command.name)).toEqual(["save", "map", "pdf"]);
   });
 });
 

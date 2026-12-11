@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { abbreviateHome, defaultConfigDir } from "@scribe/core/store/settings.ts";
 import { VERSION } from "./version.ts";
-import { LOG_RETENTION_DAYS } from "@scribe/core/log.ts";
+import { LOG_RETENTION_DAYS } from "./log.ts";
 
 /** Where debug logs go: beside config.json, so SCRIBE_CONFIG_DIR moves them too. */
 export function logsDir(): string {

@@ -10,6 +10,9 @@ import {
 import { checkProvider } from "../src/provider/check.ts";
 import type { ChatEvent, ChatMessage } from "../src/provider/types.ts";
 import type { Settings } from "../src/store/settings.ts";
+import { useEnvKeys } from "./helpers/platform.ts";
+
+useEnvKeys();
 
 /**
  * Mocks an OpenAI-compatible /chat/completions endpoint with Bun.serve to

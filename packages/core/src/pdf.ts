@@ -2,7 +2,8 @@
  * Printable PDFs of saved plans, written from scratch with no dependency.
  *
  * Markdown stays the real copy; a PDF is a printout of it. The plan's
- * markdown is parsed by Bun's built-in parser (`Bun.markdown.render`) into a
+ * markdown is parsed by a callback renderer the host supplies
+ * (`MarkdownRenderer`; the terminal app passes Bun's built-in parser) into a
  * small block tree, laid out onto US Letter pages here, and written as a
  * plain PDF 1.4 file. A full-page map, when there is one, gets its own
  * landscape page in Courier sized so its whole grid fits — which is the point:
@@ -172,7 +173,7 @@ interface TableRow {
   cells: { spans: Span[]; align: "left" | "center" | "right" }[];
 }
 
-// Markers threaded through Bun.markdown.render's string output. Control
+// Markers threaded through the markdown renderer's string output. Control
 // characters are stripped from the input first, so text can't forge them.
 const BOLD_ON = "\x01";
 const BOLD_OFF = "\x02";
@@ -282,8 +283,42 @@ function markHardBreaks(source: string): string {
     .join("\n");
 }
 
+/**
+ * The callbacks `parseMarkdown` hands its renderer: the subset of Bun's
+ * `markdown.render` callbacks it uses, each turning an element's rendered
+ * children (and its details) into a string.
+ */
+export interface MarkdownCallbacks {
+  heading: (children: string, meta: { level: number }) => string;
+  paragraph: (children: string) => string;
+  blockquote: (children: string) => string;
+  code: (children: string) => string;
+  html: (children: string) => string;
+  hr: () => string;
+  listItem: (children: string, meta: { checked?: boolean | undefined }) => string;
+  list: (children: string, meta: { ordered: boolean; start?: number | undefined }) => string;
+  th: (children: string, meta?: { align?: "left" | "center" | "right" | undefined }) => string;
+  td: (children: string, meta?: { align?: "left" | "center" | "right" | undefined }) => string;
+  tr: (children: string) => string;
+  table: (children: string) => string;
+  strong: (children: string) => string;
+  emphasis: (children: string) => string;
+  codespan: (children: string) => string;
+  strikethrough: (children: string) => string;
+  link: (children: string, meta: { href: string }) => string;
+  image: (children: string) => string;
+}
+
+/**
+ * A GFM markdown parser driven by callbacks, with Bun's `markdown.render`'s
+ * contract: each callback's return value replaces its element, and the root's
+ * rendered text is returned. Core has no parser of its own, so the host
+ * supplies one (the terminal app: Bun's `markdown.render`).
+ */
+export type MarkdownRenderer = (source: string, callbacks: MarkdownCallbacks) => string;
+
 /** Parses a plan's markdown body into the blocks the layout understands. */
-export function parseMarkdown(markdown: string): Block[] {
+export function parseMarkdown(markdown: string, render: MarkdownRenderer): Block[] {
   // Keep \t and \n; everything else below 0x20 is reserved for the markers.
   const source = markHardBreaks(markdown.replace(/[\x00-\x08\x0b-\x1f]/g, ""));
   const registry: Block[] = [];
@@ -314,7 +349,7 @@ export function parseMarkdown(markdown: string): Block[] {
   const cell = (children: string, align: TableRow["cells"][number]["align"] = "left") =>
     `\x12${cells.push({ spans: toSpans(children), align }) - 1}\x13`;
 
-  const root = Bun.markdown.render(source, {
+  const root = render(source, {
     heading: (children, meta) => add({ kind: "heading", level: meta.level, spans: toSpans(children) }),
     paragraph: (children) => add({ kind: "paragraph", spans: toSpans(children) }),
     blockquote: (children) => add({ kind: "quote", blocks: blocksOf(children) }),
@@ -929,10 +964,10 @@ function fitText(text: string, font: FontId, size: number, width: number): strin
   return cut.trimEnd() + "\x85";
 }
 
-export function renderPlanPdf(input: PlanPdfInput): PlanPdf {
+export function renderPlanPdf(input: PlanPdfInput, render: MarkdownRenderer): PlanPdf {
   const layout = new Layout();
   const width = LETTER.width - 2 * MARGIN;
-  const blocks = parseMarkdown(input.body);
+  const blocks = parseMarkdown(input.body, render);
   if (blocks[0]?.kind !== "heading" || blocks[0].level !== 1) {
     layout.heading(1, [plain(input.title)], MARGIN, width);
     if (input.subtitle) layout.paragraph([plain(input.subtitle)], MARGIN, width, { gray: MUTED });

@@ -6,7 +6,7 @@
 import { buildBenchSystemPrompt } from "../agent/context.ts";
 import { toolsFor } from "../agent/agents.ts";
 import { makeNameService } from "../names/index.ts";
-import { log, logContent, logError } from "../log.ts";
+import { log, logContent, logError } from "../platform/logger.ts";
 import { dropUnfinishedAssistant, runAgent } from "../agent/loop.ts";
 import { toolLabel, toolPastLabel } from "../agent/tools/index.ts";
 import { errorMessage } from "../format.ts";

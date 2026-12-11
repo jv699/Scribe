@@ -10,6 +10,7 @@ import type { SavedOneshot } from "../../store/oneshots.ts";
 import type { AskChannel } from "../ask.ts";
 import type { NameService } from "../../names/index.ts";
 import type { AgentTool } from "../loop.ts";
+import type { MarkdownRenderer } from "../../pdf.ts";
 
 export type { AgentTool, ToolDefinition };
 
@@ -31,6 +32,8 @@ export interface ToolContext {
   ask?: AskChannel;
   /** Without a service, generate_names is omitted. One per chat: it remembers names already given. */
   names?: NameService;
+  /** The host's markdown parser, which PDF export needs; without one, export_pdf is omitted. */
+  renderMarkdown?: MarkdownRenderer;
 }
 
 export interface ToolSpec {

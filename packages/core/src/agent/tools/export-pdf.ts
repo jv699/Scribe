@@ -5,7 +5,7 @@
  * copy, so a plan must be saved (or opened) first. `/pdf` in the Drafting
  * Table runs the same export directly, without a model turn.
  */
-import { renderPlanPdf } from "../../pdf.ts";
+import { renderPlanPdf, type MarkdownRenderer } from "../../pdf.ts";
 import { errorMessage, plural } from "../../format.ts";
 import { readOneshotMap, writeOneshotPdf, type SavedOneshot } from "../../store/oneshots.ts";
 import { abbreviateHome } from "../../store/settings.ts";
@@ -21,7 +21,11 @@ export type PdfExport =
  * the app are printed) and writes its PDF. Throws when a file Scribe didn't
  * make is in the way.
  */
-export async function exportActivePdf(oneshotsDir: string, active: ActiveOneshot): Promise<PdfExport> {
+export async function exportActivePdf(
+  oneshotsDir: string,
+  active: ActiveOneshot,
+  renderMarkdown: MarkdownRenderer,
+): Promise<PdfExport> {
   const found = await activePlan(oneshotsDir, active);
   if (!found.ok) return found;
   const { plan } = found;
@@ -32,7 +36,7 @@ export async function exportActivePdf(oneshotsDir: string, active: ActiveOneshot
     slug: plan.slug,
     ...(map ? { map } : {}),
     ...(plan.data["system"] ? { subtitle: plan.data["system"] } : {}),
-  });
+  }, renderMarkdown);
   const path = await writeOneshotPdf(plan, pdf.bytes);
   return { ok: true, plan, path, pages: pdf.pages, withMap: map !== null };
 }
@@ -57,14 +61,14 @@ export const exportPdfTool: ToolSpec = {
       parameters: { type: "object", properties: {} },
     },
   },
-  create({ oneshotsDir, activeOneshot }) {
-    if (!oneshotsDir || !activeOneshot) return null;
+  create({ oneshotsDir, activeOneshot, renderMarkdown }) {
+    if (!oneshotsDir || !activeOneshot || !renderMarkdown) return null;
     return {
       definition: exportPdfTool.definition,
       execute: async () => {
         let result: PdfExport;
         try {
-          result = await exportActivePdf(oneshotsDir, activeOneshot);
+          result = await exportActivePdf(oneshotsDir, activeOneshot, renderMarkdown);
         } catch (error) {
           return `(no PDF made: ${errorMessage(error)})`;
         }

@@ -12,6 +12,10 @@ import type { Settings } from "@scribe/core/store/settings.ts";
 import { RGBA } from "@opentui/core";
 import { theme } from "../src/theme.ts";
 import { setupRenderer, wait, type RendererHarness } from "./helpers/renderer.ts";
+import { installNodePlatform } from "../src/platform/index.ts";
+
+// The terminal app's keys and log, as src/index.ts installs them.
+installNodePlatform();
 
 let renderer: RendererHarness["renderer"];
 let keys: RendererHarness["keys"];

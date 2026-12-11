@@ -19,6 +19,7 @@ import { createCampaign, loadCampaign, type Campaign } from "../src/store/campai
 import { saveOneshot } from "../src/store/oneshots.ts";
 import { createSession, listSessions } from "../src/store/sessions.ts";
 import type { ActiveOneshot } from "../src/agent/tools/types.ts";
+import { bunMarkdown } from "./helpers/platform.ts";
 
 // --- fake provider helpers ---
 
@@ -102,6 +103,7 @@ const fullContext = () => ({
   ask: stubAskChannel(["ok"]),
   oneshotsDir,
   activeOneshot: { current: null } satisfies ActiveOneshot,
+  renderMarkdown: bunMarkdown,
   sourcesDir,
   defaultSystem: campaign.system,
 });
@@ -531,7 +533,7 @@ describe("draw_map tool", () => {
   };
 
   function oneshotTools(active: ActiveOneshot) {
-    const tools = toolsFor("oneshot", { oneshotsDir, activeOneshot: active });
+    const tools = toolsFor("oneshot", { oneshotsDir, activeOneshot: active, renderMarkdown: bunMarkdown });
     return (name: string) => tools.find((tool) => tool.definition.function.name === name)!;
   }
 
@@ -675,7 +677,7 @@ describe("export_pdf tool", () => {
   };
 
   function oneshotTools(active: ActiveOneshot) {
-    const tools = toolsFor("oneshot", { oneshotsDir, activeOneshot: active });
+    const tools = toolsFor("oneshot", { oneshotsDir, activeOneshot: active, renderMarkdown: bunMarkdown });
     return (name: string) => tools.find((tool) => tool.definition.function.name === name)!;
   }
 
@@ -1049,7 +1051,7 @@ describe("agent gateway", () => {
       "list_oneshots",
     ]);
     expect(
-      toolsFor("oneshot", { oneshotsDir, activeOneshot: { current: null } }).map(
+      toolsFor("oneshot", { oneshotsDir, activeOneshot: { current: null }, renderMarkdown: bunMarkdown }).map(
         (t) => t.definition.function.name,
       ),
     ).toEqual(["save_session", "list_oneshots", "read_oneshot", "update_oneshot", "draw_map", "export_pdf"]);

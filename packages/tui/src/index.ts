@@ -31,8 +31,12 @@ import { oneshotCommands, thinkingCommand, type ThinkingSetting } from "@scribe/
 import { logsDir, parseCli } from "./cli.ts";
 import { EXIT_FAILED, PIPED_WAIT_MS, readPiped, runPrint } from "./headless.ts";
 import { makeNames, oneshotSetup, sessionChatLog, sessionSetup } from "@scribe/core/chat-setup.ts";
-import { configureLogging, log, logError, loggingEnabled, logLevelFrom } from "@scribe/core/log.ts";
+import { configureLogging, log, logError, loggingEnabled, logLevelFrom } from "./log.ts";
 import { VERSION } from "./version.ts";
+import { bunMarkdown, installNodePlatform } from "./platform/index.ts";
+
+// Core reads keys and logs only through what the host installs.
+installNodePlatform();
 
 // Answer --help/--version and refuse non-terminals before taking over the screen.
 const cli = parseCli(Bun.argv.slice(2), process.stdout.isTTY === true && process.stdin.isTTY === true);
@@ -303,11 +307,11 @@ async function showOneshotPlanner(): Promise<void> {
     emptyHint:
       "Plan a one-shot or brainstorm an idea: describe what you have in mind and Scribe will help shape it.\n\n" +
       "Type / for commands (/save keeps the plan, /map draws it) and @ to bring in a saved one-shot or a source.",
-    ...(await oneshotSetup(settings, activeOneshot, { ask, names: makeNames(settings) })),
+    ...(await oneshotSetup(settings, activeOneshot, { ask, names: makeNames(settings), renderMarkdown: bunMarkdown })),
     ask,
     completions: oneshotCompletions(settings.oneshotsDir, settings.sourcesDir),
     commands: [
-      ...oneshotCommands(settings.oneshotsDir, activeOneshot),
+      ...oneshotCommands(settings.oneshotsDir, activeOneshot, bunMarkdown),
       thinkingCommand(thinkingSetting("oneshot", "the Drafting Table")),
     ],
     onBack: () => navigate(showMainMenu),

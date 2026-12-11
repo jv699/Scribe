@@ -10,7 +10,8 @@ import type { ActiveOneshot } from "@scribe/core/agent/tools/types.ts";
 import { makeNames, oneshotSetup, sessionChatLog, sessionSetup, type AgentSetup, type ChatLog } from "@scribe/core/chat-setup.ts";
 import { combinePrompt, type OutputFormat } from "./cli.ts";
 import { errorMessage, plural } from "@scribe/core/format.ts";
-import { log, since } from "@scribe/core/log.ts";
+import { log, since } from "./log.ts";
+import { bunMarkdown } from "./platform/markdown.ts";
 import { baseUrlProblem, keyVarUnsetProblem } from "@scribe/core/provider/check.ts";
 import { createProviderFromSettings, resolveProvider } from "@scribe/core/provider/openai.ts";
 import type { ChatMessage, ChatProvider, UsageInfo } from "@scribe/core/provider/types.ts";
@@ -240,7 +241,7 @@ async function resolveTarget(request: PrintRequest, settings: Settings): Promise
   const names = makeNames(settings);
   if (request.campaign === undefined) {
     const activeOneshot: ActiveOneshot = { current: null };
-    return { agent: "oneshot", setup: await oneshotSetup(settings, activeOneshot, { names }) };
+    return { agent: "oneshot", setup: await oneshotSetup(settings, activeOneshot, { names, renderMarkdown: bunMarkdown }) };
   }
 
   const campaign = await findCampaign(settings.campaignsDir, request.campaign);

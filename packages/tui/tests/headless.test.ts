@@ -10,6 +10,10 @@ import { createCampaign, type Campaign } from "@scribe/core/store/campaigns.ts";
 import { loadChatLog } from "@scribe/core/store/chat-log.ts";
 import { createSession, listSessions, readSessionNotes } from "@scribe/core/store/sessions.ts";
 import type { Settings } from "@scribe/core/store/settings.ts";
+import { installNodePlatform } from "../src/platform/index.ts";
+
+// The terminal app's keys and log, as src/index.ts installs them.
+installNodePlatform();
 
 const text = (delta: string): ChatEvent => ({ type: "text", delta });
 const call = (id: string, name: string, args: unknown): ChatEvent => ({
