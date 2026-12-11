@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { abbreviateHome, defaultConfigDir } from "@scribe/core/store/settings.ts";
+import { abbreviateHome, defaultConfigDir } from "./platform/settings-file.ts";
 import { VERSION } from "./version.ts";
 import { LOG_RETENTION_DAYS } from "./log.ts";
 

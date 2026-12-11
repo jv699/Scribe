@@ -44,11 +44,11 @@ function fileSegments(path: string): { parents: string[]; name: string } {
   return { parents: segments, name };
 }
 
-/** Open a regular file without following a symlink at its name. */
-async function openRegular(path: string, name: string, flags: number, mode?: number): Promise<FileHandle> {
+/** Open a regular file without following a symlink at its name (unless `follow`). */
+async function openRegular(path: string, name: string, flags: number, mode?: number, follow = false): Promise<FileHandle> {
   let file: FileHandle;
   try {
-    file = await open(path, flags | constants.O_NOFOLLOW, mode);
+    file = await open(path, follow ? flags : flags | constants.O_NOFOLLOW, mode);
   } catch (error) {
     // ELOOP/EMLINK: O_NOFOLLOW refused a symlink.
     const code = errorCode(error);
@@ -79,7 +79,17 @@ export interface NodeFs extends ScribeFs {
   readonly root: string;
 }
 
-export function makeNodeFs(root: string): NodeFs {
+export interface NodeFsOptions {
+  /**
+   * Read a file through a symlink at its name. Only for the config folder,
+   * which holds the user's own files (instructions kept in a dotfiles repo
+   * are commonly linked in) and nothing the model can address. Folders are
+   * still checked, and writes never follow a link.
+   */
+  readThroughLinks?: boolean;
+}
+
+export function makeNodeFs(root: string, options: NodeFsOptions = {}): NodeFs {
   /**
    * The real directory `segments` name under the root, or null when one of
    * them doesn't exist (and `create` is off). Anything in the way that isn't
@@ -114,7 +124,13 @@ export function makeNodeFs(root: string): NodeFs {
     let file: FileHandle;
     try {
       // O_NONBLOCK: a FIFO swapped in after discovery can't block the read.
-      file = await openRegular(join(dir, name), name, constants.O_RDONLY | constants.O_NONBLOCK);
+      file = await openRegular(
+        join(dir, name),
+        name,
+        constants.O_RDONLY | constants.O_NONBLOCK,
+        undefined,
+        options.readThroughLinks,
+      );
     } catch (error) {
       if (errorCode(error) === "ENOENT") return null;
       throw error;

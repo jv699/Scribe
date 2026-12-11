@@ -350,7 +350,7 @@ export async function makeBenchScreen(renderer: CliRenderer, options: BenchScree
     modalOpen = true;
     let systemPrompt: string;
     try {
-      systemPrompt = await prepareBenchPrompt(settings);
+      systemPrompt = await prepareBenchPrompt(options.workspace, settings);
     } catch (error) {
       modalOpen = false;
       return deck?.refuse(`Couldn't prepare the run: ${errorMessage(error)}`);
@@ -373,7 +373,7 @@ export async function makeBenchScreen(renderer: CliRenderer, options: BenchScree
     if (disposed) return;
     for (const unsubscribe of unsubscribes) unsubscribe();
     editing.clear();
-    bench = startBench({ prompt, systemPrompt, models: ready, settings, bench: options.workspace.bench });
+    bench = startBench({ prompt, systemPrompt, models: ready, settings, workspace: options.workspace });
     unsubscribes = bench.runs.map((run) => run.subscribe(scheduleRefresh));
     // Elapsed times tick even when nothing streams.
     if (!ticker) ticker = setInterval(scheduleRefresh, 1000);

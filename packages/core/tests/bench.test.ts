@@ -8,21 +8,20 @@ import { ProviderHttpError } from "../src/provider/openai.ts";
 import type { ChatEvent, ChatMessage, ChatProvider } from "../src/provider/types.ts";
 import { createBenchRunFolder, writeBenchResult } from "../src/store/bench.ts";
 import { parseFrontmatter } from "../src/store/frontmatter.ts";
-import { makeMemoryWorkspace, type MemoryFs } from "./helpers/memory-fs.ts";
+import { makeMemoryWorkspace, type MemoryFs, type MemoryWorkspace } from "./helpers/memory-fs.ts";
 import { namesIn, textOf } from "./helpers/store-contract.ts";
 import type { Settings } from "../src/store/settings.ts";
 
 let dir: string;
 let settings: Settings;
+let workspace: MemoryWorkspace;
 /** The bench store results are saved in. */
 let results: MemoryFs;
-let realConfigDir: string | undefined;
 
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), "scribe-bench-"));
-  results = makeMemoryWorkspace().bench;
-  realConfigDir = process.env["SCRIBE_CONFIG_DIR"];
-  process.env["SCRIBE_CONFIG_DIR"] = join(dir, "config");
+  workspace = makeMemoryWorkspace();
+  results = workspace.bench;
   settings = {
     campaignsDir: join(dir, "Scribe"),
     oneshotsDir: join(dir, "Scribe", "One-Shots"),
@@ -32,8 +31,6 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  if (realConfigDir === undefined) delete process.env["SCRIBE_CONFIG_DIR"];
-  else process.env["SCRIBE_CONFIG_DIR"] = realConfigDir;
   await rm(dir, { recursive: true, force: true });
 });
 
@@ -134,7 +131,7 @@ describe("bench runs", () => {
       ["b", replying("Answer B", 40, seen)],
     ]);
     const started = Date.now();
-    const bench = startBench({ bench: results,
+    const bench = startBench({ workspace,
       prompt: "Plan a one-shot",
       models: [model("a", { info: { id: "a", pricing: { promptPerToken: 0.000001, completionPerToken: 0.000002 } } }), model("b")],
       settings,
@@ -161,7 +158,7 @@ describe("bench runs", () => {
   });
 
   test("the timeline shows the reply only after the Thought row it followed", async () => {
-    const bench = startBench({ bench: results, prompt: "hi", models: [model("a")], settings, createProvider: () => replying("Hello") });
+    const bench = startBench({ workspace, prompt: "hi", models: [model("a")], settings, createProvider: () => replying("Hello") });
     await bench.done;
     const kinds = bench.runs[0]!.timeline.map((entry) =>
       entry.kind === "activity" ? `activity:${entry.activity.past}` : `${entry.kind}:${"message" in entry ? entry.message.role : ""}`,
@@ -179,7 +176,7 @@ describe("bench runs", () => {
         yield text("Hello");
       },
     };
-    const bench = startBench({ bench: results, prompt: "hi", models: [model("a")], settings, createProvider: () => provider });
+    const bench = startBench({ workspace, prompt: "hi", models: [model("a")], settings, createProvider: () => provider });
     await bench.done;
     const run = bench.runs[0]!;
     const thoughts = run.timeline.flatMap((entry) => (entry.kind === "activity" ? [entry.activity] : []));
@@ -196,7 +193,7 @@ describe("bench runs", () => {
         yield text("Part two.");
       },
     };
-    const bench = startBench({ bench: results, prompt: "hi", models: [model("a")], settings, createProvider: () => provider });
+    const bench = startBench({ workspace, prompt: "hi", models: [model("a")], settings, createProvider: () => provider });
     const run = bench.runs[0]!;
     // Whenever the run says it's writing, no thinking row may still be open.
     let openWhileWriting = false;
@@ -222,7 +219,7 @@ describe("bench runs", () => {
         yield text("Done.");
       },
     };
-    const bench = startBench({ bench: results, prompt: "hi", models: [model("a")], settings, createProvider: () => provider });
+    const bench = startBench({ workspace, prompt: "hi", models: [model("a")], settings, createProvider: () => provider });
     await bench.done;
     const run = bench.runs[0]!;
     expect(run.status).toBe("done");
@@ -232,7 +229,7 @@ describe("bench runs", () => {
   });
 
   test("cancelling one run leaves the others running", async () => {
-    const bench = startBench({ bench: results,
+    const bench = startBench({ workspace,
       prompt: "hi",
       models: [model("slow"), model("fast")],
       settings,
@@ -249,7 +246,7 @@ describe("bench runs", () => {
 
   test("cancelling before anything starts settles every run without a request", async () => {
     let requests = 0;
-    const bench = startBench({ bench: results,
+    const bench = startBench({ workspace,
       prompt: "hi",
       models: [model("a"), model("b")],
       settings,
@@ -265,7 +262,7 @@ describe("bench runs", () => {
   });
 
   test("a model whose provider can't be created fails alone; the rest still run", async () => {
-    const bench = startBench({ bench: results,
+    const bench = startBench({ workspace,
       prompt: "hi",
       models: [model("broken"), model("fine")],
       settings,
@@ -284,7 +281,7 @@ describe("bench runs", () => {
 
   test("a prebuilt system prompt is used as given", async () => {
     const seen: string[] = [];
-    const bench = startBench({ bench: results,
+    const bench = startBench({ workspace,
       prompt: "hi",
       systemPrompt: "PREBUILT",
       models: [model("a")],
@@ -296,7 +293,7 @@ describe("bench runs", () => {
   });
 
   test("a run past its timeout is stopped and marked timed out", async () => {
-    const bench = startBench({ bench: results, prompt: "hi", models: [model("a")], settings, createProvider: () => hanging, timeoutMs: 30 });
+    const bench = startBench({ workspace, prompt: "hi", models: [model("a")], settings, createProvider: () => hanging, timeoutMs: 30 });
     await bench.done;
     expect(bench.runs[0]!.status).toBe("timed-out");
     expect(bench.runs[0]!.error).toContain("Stopped after");
@@ -308,7 +305,7 @@ describe("bench runs", () => {
         throw error;
       },
     });
-    const bench = startBench({ bench: results,
+    const bench = startBench({ workspace,
       prompt: "hi",
       models: [model("limited"), model("broken")],
       settings,

@@ -13,7 +13,7 @@ import type { ActiveOneshot } from "./agent/tools/types.ts";
 import { DEFAULT_NAMES_KEY_ENV } from "./names/behind-the-name.ts";
 import { makeNameService, type NameService } from "./names/index.ts";
 import type { MarkdownRenderer } from "./pdf.ts";
-import type { ScribeFs } from "./platform/fs.ts";
+import type { Workspace } from "./platform/fs.ts";
 import type { ChatMessage } from "./provider/types.ts";
 import { loadCampaign, type Campaign } from "./store/campaigns.ts";
 import { loadChatLog, saveChatLog } from "./store/chat-log.ts";
@@ -52,15 +52,15 @@ export function makeNames(settings: Settings): NameService {
 
 /** The Drafting Table. `activeOneshot` is the plan the tools act on, shared with the screen's commands. */
 export async function oneshotSetup(
-  oneshots: ScribeFs,
+  workspace: Workspace,
   settings: Settings,
   activeOneshot: ActiveOneshot,
   deps: SetupDeps,
 ): Promise<AgentSetup> {
   return {
-    systemPrompt: unattendedIfNoAsk(await buildOneshotSystemPrompt(settings, !deps.ask), deps),
+    systemPrompt: unattendedIfNoAsk(await buildOneshotSystemPrompt(workspace, settings, !deps.ask), deps),
     tools: toolsFor("oneshot", {
-      oneshots,
+      oneshots: workspace.oneshots,
       activeOneshot,
       sourcesDir: settings.sourcesDir,
       names: deps.names,
@@ -72,18 +72,18 @@ export async function oneshotSetup(
 
 /** A campaign session's planning chat, re-reading the campaign so each turn sees the latest edits. */
 export async function sessionSetup(
-  campaigns: ScribeFs,
+  workspace: Workspace,
   settings: Settings,
   campaign: Campaign,
   session: Session,
   deps: SetupDeps,
 ): Promise<AgentSetup> {
-  const fresh = (await loadCampaign(campaigns, campaign.dir)) ?? campaign;
+  const fresh = (await loadCampaign(workspace.campaigns, campaign.dir)) ?? campaign;
   return {
-    systemPrompt: unattendedIfNoAsk(await buildPlanningSystemPrompt(campaigns, fresh, session, settings), deps),
+    systemPrompt: unattendedIfNoAsk(await buildPlanningSystemPrompt(workspace, fresh, session, settings), deps),
     tools: toolsFor("planning", {
       campaign: fresh,
-      campaigns,
+      campaigns: workspace.campaigns,
       session,
       sourcesDir: settings.sourcesDir,
       defaultSystem: fresh.system,
@@ -99,7 +99,8 @@ function unattendedIfNoAsk(prompt: string, deps: SetupDeps): string {
 }
 
 /** A session's planning conversation on disk. Loading it also tells `names` what it already offered. */
-export function sessionChatLog(campaigns: ScribeFs, campaign: Campaign, session: Session, names: NameService): ChatLog {
+export function sessionChatLog(workspace: Workspace, campaign: Campaign, session: Session, names: NameService): ChatLog {
+  const campaigns = workspace.campaigns;
   return {
     load: async () => {
       const messages = await loadChatLog(campaigns, campaign.dir, session.number, "plan");

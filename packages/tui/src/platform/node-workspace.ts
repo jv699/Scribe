@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import type { Workspace } from "@scribe/core/platform/fs.ts";
-import { defaultConfigDir, type Settings } from "@scribe/core/store/settings.ts";
+import type { Settings } from "@scribe/core/store/settings.ts";
+import { defaultConfigDir } from "./settings-file.ts";
 import { makeNodeFs, type NodeFs } from "./node-fs.ts";
 
 export interface NodeWorkspace extends Workspace {
@@ -22,7 +23,8 @@ export function nodeWorkspace(settings: Settings, configDir: string = defaultCon
     oneshots: makeNodeFs(settings.oneshotsDir),
     sources: makeNodeFs(settings.sourcesDir),
     bench: makeNodeFs(settings.benchDir),
-    config: makeNodeFs(configDir),
+    // The user's instruction files, read as before: through a link if they are one.
+    config: makeNodeFs(configDir, { readThroughLinks: true }),
     // A config-file path the user chose, read as given: it may live anywhere.
     readPromptOverride: (ref) => readFile(ref, "utf8").catch(() => null),
   };

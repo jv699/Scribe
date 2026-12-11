@@ -136,14 +136,16 @@ export function makeMemoryFs(name = "memory"): MemoryFs {
   };
 }
 
-/** A workspace of memory stores; prompt overrides are read from `config`. */
-export function makeMemoryWorkspace(): Workspace & {
+export interface MemoryWorkspace extends Workspace {
   campaigns: MemoryFs;
   oneshots: MemoryFs;
   sources: MemoryFs;
   bench: MemoryFs;
   config: MemoryFs;
-} {
+}
+
+/** A workspace of memory stores; prompt overrides are read from `config`. */
+export function makeMemoryWorkspace(): MemoryWorkspace {
   const config = makeMemoryFs("config");
   return {
     campaigns: makeMemoryFs("campaigns"),

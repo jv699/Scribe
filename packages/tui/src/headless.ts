@@ -19,7 +19,8 @@ import { createProviderFromSettings, resolveProvider } from "@scribe/core/provid
 import type { ChatMessage, ChatProvider, UsageInfo } from "@scribe/core/provider/types.ts";
 import { listCampaigns, type Campaign } from "@scribe/core/store/campaigns.ts";
 import { listSessions, type Session } from "@scribe/core/store/sessions.ts";
-import { abbreviateHome, defaultConfigPath, type ConfigStatus, type Settings } from "@scribe/core/store/settings.ts";
+import type { Settings } from "@scribe/core/store/settings.ts";
+import { abbreviateHome, defaultConfigPath, type ConfigStatus } from "./platform/settings-file.ts";
 
 export interface PrintRequest {
   /** The prompt argument; null when there was none. */
@@ -247,7 +248,7 @@ async function resolveTarget(request: PrintRequest, settings: Settings, workspac
     const activeOneshot: ActiveOneshot = { current: null };
     return {
       agent: "oneshot",
-      setup: await oneshotSetup(workspace.oneshots, settings, activeOneshot, { names, renderMarkdown: bunMarkdown }),
+      setup: await oneshotSetup(workspace, settings, activeOneshot, { names, renderMarkdown: bunMarkdown }),
     };
   }
 
@@ -256,8 +257,8 @@ async function resolveTarget(request: PrintRequest, settings: Settings, workspac
   const session = await findSession(campaigns, campaign, request.session);
   return {
     agent: "planning",
-    setup: await sessionSetup(campaigns, settings, campaign, session, { names }),
-    chatLog: sessionChatLog(campaigns, campaign, session, names),
+    setup: await sessionSetup(workspace, settings, campaign, session, { names }),
+    chatLog: sessionChatLog(workspace, campaign, session, names),
     campaign,
     session,
   };

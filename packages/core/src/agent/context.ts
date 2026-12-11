@@ -2,7 +2,7 @@
  * Prompts are assembled in precedence order: code-owned core, mode context,
  * then user instructions. Core overrides replace only the first layer.
  */
-import { baseName, type ScribeFs } from "../platform/fs.ts";
+import { baseName, type ScribeFs, type Workspace } from "../platform/fs.ts";
 import type { Campaign } from "../store/campaigns.ts";
 import { listCharacters } from "../store/characters.ts";
 import { loadInstructions, loadOneshotInstructions, loadPromptOverride } from "../store/instructions.ts";
@@ -45,8 +45,8 @@ ${lines.join("\n")}
 `;
 }
 
-async function core(builtIn: string, overridePath: string | undefined): Promise<string> {
-  return (await loadPromptOverride(overridePath)) ?? builtIn;
+async function core(workspace: Workspace, builtIn: string, overridePath: string | undefined): Promise<string> {
+  return (await loadPromptOverride(workspace, overridePath)) ?? builtIn;
 }
 
 function instructionsSection(text: string): string {
@@ -102,25 +102,26 @@ ${campaign.planningPreferences.trim() || "(none)"}
 
 /** Report mode omits sources because it has no source tools. */
 async function campaignLayers(
+  workspace: Workspace,
   settings: Settings,
   includeSources: boolean,
 ): Promise<{ base: string; sources: string; instructions: string }> {
-  const base = await core(CORE_CAMPAIGN_PROMPT, settings.systemPromptOverride);
+  const base = await core(workspace, CORE_CAMPAIGN_PROMPT, settings.systemPromptOverride);
   const sources = includeSources ? await sourcesSection(settings.sourcesDir) : "";
-  const instructions = instructionsSection(await loadInstructions());
+  const instructions = instructionsSection(await loadInstructions(workspace.config));
   return { base, sources, instructions };
 }
 
 export async function buildPlanningSystemPrompt(
-  campaigns: ScribeFs,
+  workspace: Workspace,
   campaign: Campaign,
   session: Session,
   settings: Settings,
 ): Promise<string> {
-  const { base, sources, instructions } = await campaignLayers(settings, true);
-  const notes = await readSessionNotes(campaigns, session);
+  const { base, sources, instructions } = await campaignLayers(workspace, settings, true);
+  const notes = await readSessionNotes(workspace.campaigns, session);
 
-  return `${base}${await campaignSection(campaigns, campaign)}${sources}
+  return `${base}${await campaignSection(workspace.campaigns, campaign)}${sources}
 
 # Current Session
 
@@ -134,14 +135,14 @@ ${instructions}`;
 }
 
 export async function buildReportSystemPrompt(
-  campaigns: ScribeFs,
+  workspace: Workspace,
   campaign: Campaign,
   session: Session,
   settings: Settings,
 ): Promise<string> {
-  const { base, instructions } = await campaignLayers(settings, false);
+  const { base, instructions } = await campaignLayers(workspace, settings, false);
 
-  return `${base}${await campaignSection(campaigns, campaign)}
+  return `${base}${await campaignSection(workspace.campaigns, campaign)}
 
 # Session Report
 
@@ -154,13 +155,18 @@ ${instructions}`;
 }
 
 /** `unattended` (print mode) uses the core that delivers a finished plan instead of exploring one. */
-export async function buildOneshotSystemPrompt(settings: Settings, unattended = false): Promise<string> {
+export async function buildOneshotSystemPrompt(
+  workspace: Workspace,
+  settings: Settings,
+  unattended = false,
+): Promise<string> {
   const base = await core(
+    workspace,
     unattended ? CORE_ONESHOT_UNATTENDED_PROMPT : CORE_ONESHOT_PROMPT,
     settings.oneshotPromptOverride,
   );
   const sources = await sourcesSection(settings.sourcesDir);
-  const instructions = instructionsSection(await loadOneshotInstructions());
+  const instructions = instructionsSection(await loadOneshotInstructions(workspace.config));
   return `${base}${sources}${instructions}`;
 }
 
@@ -168,8 +174,8 @@ export async function buildOneshotSystemPrompt(settings: Settings, unattended = 
  * ScribeBench shares the one-shot user instructions (house rules apply to any
  * plan) but takes no override file: every model must see the same core.
  */
-export async function buildBenchSystemPrompt(settings: Settings): Promise<string> {
+export async function buildBenchSystemPrompt(workspace: Workspace, settings: Settings): Promise<string> {
   const sources = await sourcesSection(settings.sourcesDir);
-  const instructions = instructionsSection(await loadOneshotInstructions());
+  const instructions = instructionsSection(await loadOneshotInstructions(workspace.config));
   return `${CORE_BENCH_PROMPT}${sources}${instructions}`;
 }

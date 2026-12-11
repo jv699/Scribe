@@ -16,7 +16,7 @@ import { tokenPrices, usageCost } from "../provider/pricing.ts";
 import type { ChatMessage, ChatProvider, ModelInfo, UsageInfo } from "../provider/types.ts";
 import { createBenchRunFolder, writeBenchResult } from "../store/bench.ts";
 import type { Settings } from "../store/settings.ts";
-import type { ScribeFs } from "../platform/fs.ts";
+import type { ScribeFs, Workspace } from "../platform/fs.ts";
 import { indexSources } from "../store/sources.ts";
 
 /** A model that hasn't answered in this long is stopped, so a stuck stream can't bill forever. */
@@ -112,8 +112,8 @@ export interface StartBenchOptions {
   /** Every model given runs; the caller picks the ready ones. */
   models: readonly BenchModel[];
   settings: Settings;
-  /** Where results are saved: each run gets a folder in it. */
-  bench: ScribeFs;
+  /** Its `bench` store is where results are saved, each run in a folder of its own. */
+  workspace: Workspace;
   createProvider?: (model: BenchModel) => ChatProvider;
   /**
    * The system prompt, when the caller already built it (after indexing the
@@ -388,13 +388,13 @@ function makeRun(model: BenchModel, settings: Settings, bench: ScribeFs, timeout
  * extracting a cold library), then build the shared system prompt from the
  * fresh index.
  */
-export async function prepareBenchPrompt(settings: Settings): Promise<string> {
+export async function prepareBenchPrompt(workspace: Workspace, settings: Settings): Promise<string> {
   try {
     await indexSources(settings.sourcesDir);
   } catch {
     // A missing or unreadable library leaves the source tools with nothing to find.
   }
-  return buildBenchSystemPrompt(settings);
+  return buildBenchSystemPrompt(workspace, settings);
 }
 
 /**
@@ -407,12 +407,12 @@ export function startBench(options: StartBenchOptions): Bench {
   const now = options.now ?? Date.now;
   const timeoutMs = options.timeoutMs ?? RUN_TIMEOUT_MS;
   const createProvider = options.createProvider ?? providerFor;
-  const runs = options.models.map((model) => makeRun({ ...model }, options.settings, options.bench, timeoutMs, now));
+  const runs = options.models.map((model) => makeRun({ ...model }, options.settings, options.workspace.bench, timeoutMs, now));
   let folder: string | null = null;
 
   async function prepare(): Promise<string> {
     if (options.systemPrompt !== undefined) return options.systemPrompt;
-    return prepareBenchPrompt(options.settings);
+    return prepareBenchPrompt(options.workspace, options.settings);
   }
 
   const done = (async () => {
@@ -427,7 +427,7 @@ export function startBench(options: StartBenchOptions): Bench {
     }
     let folderError: string | null = null;
     try {
-      folder = await createBenchRunFolder(options.bench, options.prompt, runs.length);
+      folder = await createBenchRunFolder(options.workspace.bench, options.prompt, runs.length);
     } catch (err) {
       folderError = errorMessage(err);
     }

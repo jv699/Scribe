@@ -17,6 +17,7 @@ import {
   updateCampaignDetails,
   updateCampaignMeta,
 } from "../../src/store/campaigns.ts";
+import { loadInstructions, loadOneshotInstructions, loadPromptOverride } from "../../src/store/instructions.ts";
 import { createCharacter, listCharacters, trashCharacter, updateCharacter } from "../../src/store/characters.ts";
 import { createSession, listSessions, readSessionNotes, setSessionStatus, trashSession } from "../../src/store/sessions.ts";
 import { chatLogPath, clearChatLog, loadChatLog, saveChatLog } from "../../src/store/chat-log.ts";
@@ -31,6 +32,8 @@ import {
 
 export interface StoreFixture {
   workspace: Workspace;
+  /** Put a prompt-override file where the workspace can read it; returns its reference. */
+  placeOverride: (text: string) => Promise<string>;
   cleanup?: () => Promise<void>;
 }
 
@@ -49,13 +52,14 @@ export async function namesIn(fs: ScribeFs, dir: string): Promise<string[]> {
 export function describeStoreContract(backend: string, make: () => Promise<StoreFixture>): void {
   describe(`store on ${backend}`, () => {
     let workspace: Workspace;
+    let placeOverride: StoreFixture["placeOverride"];
     let cleanup: (() => Promise<void>) | undefined;
     /** The campaigns store. */
     let fs: ScribeFs;
     let oneshots: ScribeFs;
 
     beforeEach(async () => {
-      ({ workspace, cleanup } = await make());
+      ({ workspace, placeOverride, cleanup } = await make());
       fs = workspace.campaigns;
       oneshots = workspace.oneshots;
     });
@@ -89,6 +93,31 @@ export function describeStoreContract(backend: string, make: () => Promise<Store
           "gone.md doesn't exist",
         );
         expect(await fs.readText("gone.md")).toBeNull();
+      });
+    });
+
+    describe("user instructions", () => {
+      test("missing instructions read as empty and are never created", async () => {
+        expect(await loadInstructions(workspace.config)).toBe("");
+        expect(await loadOneshotInstructions(workspace.config)).toBe("");
+        // The whole point of the rework: no file is written, so nothing can go stale.
+        expect(await workspace.config.list("")).toEqual([]);
+      });
+
+      test("reads existing instruction files verbatim, each mode its own", async () => {
+        await workspace.config.writeText("instructions.md", "Always speak like a pirate.\n");
+        await workspace.config.writeText("oneshot-instructions.md", "Prefer four-hour adventures.\n");
+        expect(await loadInstructions(workspace.config)).toBe("Always speak like a pirate.\n");
+        expect(await loadOneshotInstructions(workspace.config)).toBe("Prefer four-hour adventures.\n");
+      });
+
+      test("prompt override reads the file, or null when unset/missing/blank", async () => {
+        const ref = await placeOverride("You are a minimal assistant.\n");
+        expect(await loadPromptOverride(workspace, ref)).toBe("You are a minimal assistant.\n");
+
+        expect(await loadPromptOverride(workspace, undefined)).toBeNull();
+        expect(await loadPromptOverride(workspace, `${ref}.missing`)).toBeNull();
+        expect(await loadPromptOverride(workspace, await placeOverride("   \n"))).toBeNull();
       });
     });
 

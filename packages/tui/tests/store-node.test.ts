@@ -12,6 +12,7 @@ import { createCampaign, listCampaigns } from "@scribe/core/store/campaigns.ts";
 import { createCharacter, listCharacters, trashCharacter, updateCharacter } from "@scribe/core/store/characters.ts";
 import { createSession, listSessions, readSessionNotes } from "@scribe/core/store/sessions.ts";
 import { findOneshot, listOneshots, saveOneshot, writeOneshot, writeOneshotMap } from "@scribe/core/store/oneshots.ts";
+import { loadInstructions, loadOneshotInstructions, loadPromptOverride } from "@scribe/core/store/instructions.ts";
 import { makeNodeFs, type NodeFs } from "../src/platform/node-fs.ts";
 import { nodeWorkspace } from "../src/platform/node-workspace.ts";
 
@@ -32,7 +33,17 @@ async function tempWorkspace() {
 
 describeStoreContract("node", async () => {
   const { dir, workspace } = await tempWorkspace();
-  return { workspace, cleanup: () => rm(dir, { recursive: true, force: true }) };
+  let count = 0;
+  return {
+    workspace,
+    // An override is a path the user put in config.json: anywhere at all.
+    placeOverride: async (text) => {
+      const path = join(dir, `core-${++count}.md`);
+      await writeFile(path, text, "utf8");
+      return path;
+    },
+    cleanup: () => rm(dir, { recursive: true, force: true }),
+  };
 });
 
 let dir: string;
@@ -54,6 +65,33 @@ beforeEach(async () => {
 
 afterEach(async () => {
   await rm(dir, { recursive: true, force: true });
+});
+
+describe("user instructions on disk", () => {
+  test("are read from the config folder, and through a symlink, as before", async () => {
+    const temp = await tempWorkspace();
+    const config = join(temp.dir, "config");
+    await mkdir(config);
+    const dotfiles = join(temp.dir, "dotfiles-instructions.md");
+    await writeFile(dotfiles, "Linked from my dotfiles.\n", "utf8");
+    await symlink(dotfiles, join(config, "instructions.md"));
+    await writeFile(join(config, "oneshot-instructions.md"), "Plain file.\n", "utf8");
+
+    expect(await loadInstructions(temp.workspace.config)).toBe("Linked from my dotfiles.\n");
+    expect(await loadOneshotInstructions(temp.workspace.config)).toBe("Plain file.\n");
+    await rm(temp.dir, { recursive: true, force: true });
+  });
+
+  test("an override path is read as given, through links and outside every folder", async () => {
+    const outside = join(dir, "elsewhere", "core.md");
+    await mkdir(join(dir, "elsewhere"));
+    await writeFile(outside, "You are a minimal assistant.\n", "utf8");
+    const linked = join(dir, "linked-core.md");
+    await symlink(outside, linked);
+    const workspace = nodeWorkspace({ campaignsDir: campaignsDir, oneshotsDir, sourcesDir: dir, benchDir: dir }, dir);
+    expect(await loadPromptOverride(workspace, outside)).toBe("You are a minimal assistant.\n");
+    expect(await loadPromptOverride(workspace, linked)).toBe("You are a minimal assistant.\n");
+  });
 });
 
 describe("characters on disk", () => {

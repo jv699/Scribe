@@ -353,7 +353,7 @@ describe("ScribeBench screen", () => {
         systemPrompt: "core",
         models: [{ id: 1, baseUrl: "", apiKeyEnv: "", model: "m1", check: "ready" }],
         settings,
-        bench: makeMemoryWorkspace().bench,
+        workspace: makeMemoryWorkspace(),
         createProvider: () => reasoningProvider(release),
       });
       const run = bench.runs[0]!;
