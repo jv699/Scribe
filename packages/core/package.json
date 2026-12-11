@@ -5,7 +5,8 @@
   "type": "module",
   "private": true,
   "exports": {
-    "./*": "./src/*"
+    "./*": "./src/*",
+    "./testing/*": "./tests/helpers/*"
   },
   "dependencies": {
     "unpdf": "^1.8.0"
