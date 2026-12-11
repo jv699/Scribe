@@ -23,6 +23,7 @@ import { createSession, setSessionStatus, trashSession, writeSessionNotes } from
 import { createCharacter, trashCharacter, updateCharacter } from "@scribe/core/store/characters.ts";
 import { saveChatLog } from "@scribe/core/store/chat-log.ts";
 import { findOneshot, saveOneshot, writeOneshot, writeOneshotMap, writeOneshotPdf } from "@scribe/core/store/oneshots.ts";
+import { createBenchRunFolder, writeBenchResult } from "@scribe/core/store/bench.ts";
 import { renderPlanPdf } from "@scribe/core/pdf.ts";
 import { parseMapSpec, renderMap } from "@scribe/core/map.ts";
 import { bunMarkdown } from "../src/platform/markdown.ts";
@@ -67,6 +68,7 @@ beforeAll(async () => {
   try {
     await campaignOperations();
     await oneshotOperations();
+    await benchOperations();
   } finally {
     setSystemTime();
   }
@@ -153,6 +155,27 @@ async function oneshotOperations(): Promise<void> {
   await writeOneshotPdf(fs, rewritten, pdf.bytes);
 }
 
+async function benchOperations(): Promise<void> {
+  const fs = workspace.bench;
+  const folder = await createBenchRunFolder(fs, "Plan a heist in a floating city, with ünïcödé!", 3);
+  await createBenchRunFolder(fs, "Plan a heist in a floating city, with ünïcödé!", 3);
+  const result = {
+    model: "openai/gpt-5",
+    baseUrl: "https://openrouter.ai/api/v1",
+    status: "done",
+    durationMs: 12345.6,
+    promptTokens: 1200,
+    completionTokens: 3400,
+    cost: 0.0123456789,
+    toolCalls: 2,
+    body: "  The plan.\n\nWith detail.  ",
+  };
+  await writeBenchResult(fs, folder, result);
+  await writeBenchResult(fs, folder, { ...result, status: "failed", body: "Error: boom" });
+  const { cost: _cost, ...unpriced } = result;
+  await writeBenchResult(fs, folder, { ...unpriced, model: "prompt" });
+}
+
 /** The golden entries under one top-level folder. */
 async function expectSameTree(top: string): Promise<void> {
   const golden = (await goldenManifest()).filter((entry) => entry.startsWith(`${top}/`));
@@ -173,5 +196,9 @@ describe("byte-identical to the pre-ScribeFs store", () => {
 
   test("one-shots: save, save again, rewrite, map file, PDF", async () => {
     await expectSameTree("One-Shots");
+  });
+
+  test("bench: run folders, results, a repeated model, a model named prompt", async () => {
+    await expectSameTree("Bench");
   });
 });

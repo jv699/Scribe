@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { startBench, type Bench, type StartBenchOptions } from "@scribe/core/bench/run.ts";
+import { makeMemoryWorkspace } from "@scribe/core/testing/memory-fs.ts";
+import { nodeWorkspace } from "../src/platform/node-workspace.ts";
 import type { ChatProvider } from "@scribe/core/provider/types.ts";
 import { makeBenchScreen, type BenchScreenOptions } from "../src/screens/bench.ts";
 import { makeRunPane } from "../src/screens/bench-views.ts";
@@ -71,6 +73,7 @@ async function mount(
   let backs = 0;
   screen = await makeBenchScreen(renderer, {
     settings,
+    workspace: nodeWorkspace(settings, join(dir, "config")),
     onBack: () => backs++,
     checkProvider: async () => null,
     loadModels: async () => [{ id: "m1", pricing: { promptPerToken: 0.000001, completionPerToken: 0.000004 } }],
@@ -291,7 +294,8 @@ describe("ScribeBench screen", () => {
     expect(transcript).not.toContain("one-shot");
 
     const folder = benches[0]!.folder()!;
-    expect((await readdir(folder)).sort()).toEqual(["m1.md", "prompt.md"]);
+    // The folder is named in the bench store; on disk it sits in the bench folder.
+    expect((await readdir(join(settings.benchDir, folder))).sort()).toEqual(["m1.md", "prompt.md"]);
   });
 
   test("leaving mid-run asks first, then cancels what is running", async () => {
@@ -349,6 +353,7 @@ describe("ScribeBench screen", () => {
         systemPrompt: "core",
         models: [{ id: 1, baseUrl: "", apiKeyEnv: "", model: "m1", check: "ready" }],
         settings,
+        bench: makeMemoryWorkspace().bench,
         createProvider: () => reasoningProvider(release),
       });
       const run = bench.runs[0]!;

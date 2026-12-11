@@ -329,7 +329,7 @@ async function showOneshotPlanner(): Promise<void> {
 }
 
 async function showBench(): Promise<void> {
-  showScreen(await makeBenchScreen(renderer, { settings, onBack: () => navigate(showMainMenu) }));
+  showScreen(await makeBenchScreen(renderer, { settings, workspace: workspace(), onBack: () => navigate(showMainMenu) }));
 }
 
 async function showCampaignWorkspace(campaign: Campaign): Promise<void> {

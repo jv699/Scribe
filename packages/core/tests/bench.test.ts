@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -8,14 +8,19 @@ import { ProviderHttpError } from "../src/provider/openai.ts";
 import type { ChatEvent, ChatMessage, ChatProvider } from "../src/provider/types.ts";
 import { createBenchRunFolder, writeBenchResult } from "../src/store/bench.ts";
 import { parseFrontmatter } from "../src/store/frontmatter.ts";
+import { makeMemoryWorkspace, type MemoryFs } from "./helpers/memory-fs.ts";
+import { namesIn, textOf } from "./helpers/store-contract.ts";
 import type { Settings } from "../src/store/settings.ts";
 
 let dir: string;
 let settings: Settings;
+/** The bench store results are saved in. */
+let results: MemoryFs;
 let realConfigDir: string | undefined;
 
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), "scribe-bench-"));
+  results = makeMemoryWorkspace().bench;
   realConfigDir = process.env["SCRIBE_CONFIG_DIR"];
   process.env["SCRIBE_CONFIG_DIR"] = join(dir, "config");
   settings = {
@@ -76,12 +81,12 @@ function waitFor(run: BenchRun, predicate: () => boolean): Promise<void> {
 
 describe("bench store", () => {
   test("a run folder holds the prompt, and the same model twice gets two files", async () => {
-    const folder = await createBenchRunFolder(join(dir, "Bench"), "Plan a heist on a sky-barge!", 2);
+    const folder = await createBenchRunFolder(results, "Plan a heist on a sky-barge!", 2);
     expect(folder).toContain("plan-a-heist-on-a-sky-barge");
-    const second = await createBenchRunFolder(join(dir, "Bench"), "Plan a heist on a sky-barge!", 2);
+    const second = await createBenchRunFolder(results, "Plan a heist on a sky-barge!", 2);
     expect(second).not.toBe(folder);
 
-    const prompt = parseFrontmatter(await readFile(join(folder, "prompt.md"), "utf8"));
+    const prompt = parseFrontmatter(await textOf(results, `${folder}/prompt.md`));
     expect(prompt.data["models"]).toBe("2");
     expect(prompt.body.trim()).toBe("Plan a heist on a sky-barge!");
 
@@ -96,17 +101,17 @@ describe("bench store", () => {
       toolCalls: 2,
       body: "# The Sky-Barge Job",
     };
-    const first = await writeBenchResult(folder, result);
-    const again = await writeBenchResult(folder, result);
+    const first = await writeBenchResult(results, folder, result);
+    const again = await writeBenchResult(results, folder, result);
     expect(first).not.toBe(again);
-    const parsed = parseFrontmatter(await readFile(first, "utf8"));
+    const parsed = parseFrontmatter(await textOf(results, first));
     expect(parsed.data).toMatchObject({ model: "openai/gpt-4o", status: "done", durationMs: "1234", cost: "0.001200" });
     expect(parsed.body.trim()).toBe("# The Sky-Barge Job");
   });
 
   test("a model named 'prompt' can't overwrite the run's prompt file", async () => {
-    const folder = await createBenchRunFolder(join(dir, "Bench"), "x", 1);
-    const path = await writeBenchResult(folder, {
+    const folder = await createBenchRunFolder(results, "x", 1);
+    const path = await writeBenchResult(results, folder, {
       model: "prompt",
       baseUrl: "",
       status: "done",
@@ -116,8 +121,8 @@ describe("bench store", () => {
       toolCalls: 0,
       body: "answer",
     });
-    expect(path).not.toBe(join(folder, "prompt.md"));
-    expect(await readFile(join(folder, "prompt.md"), "utf8")).toContain("x");
+    expect(path).not.toBe(`${folder}/prompt.md`);
+    expect(await textOf(results, `${folder}/prompt.md`)).toContain("x");
   });
 });
 
@@ -129,7 +134,7 @@ describe("bench runs", () => {
       ["b", replying("Answer B", 40, seen)],
     ]);
     const started = Date.now();
-    const bench = startBench({
+    const bench = startBench({ bench: results,
       prompt: "Plan a one-shot",
       models: [model("a", { info: { id: "a", pricing: { promptPerToken: 0.000001, completionPerToken: 0.000002 } } }), model("b")],
       settings,
@@ -150,13 +155,13 @@ describe("bench runs", () => {
     expect(bench.runs[1]!.cost).toBeUndefined();
 
     const folder = bench.folder()!;
-    const files = (await readdir(folder)).sort();
+    const files = await namesIn(results, folder);
     expect(files).toEqual(["a.md", "b.md", "prompt.md"]);
-    expect(await readFile(join(folder, "a.md"), "utf8")).toContain("Answer A");
+    expect(await textOf(results, `${folder}/a.md`)).toContain("Answer A");
   });
 
   test("the timeline shows the reply only after the Thought row it followed", async () => {
-    const bench = startBench({ prompt: "hi", models: [model("a")], settings, createProvider: () => replying("Hello") });
+    const bench = startBench({ bench: results, prompt: "hi", models: [model("a")], settings, createProvider: () => replying("Hello") });
     await bench.done;
     const kinds = bench.runs[0]!.timeline.map((entry) =>
       entry.kind === "activity" ? `activity:${entry.activity.past}` : `${entry.kind}:${"message" in entry ? entry.message.role : ""}`,
@@ -174,7 +179,7 @@ describe("bench runs", () => {
         yield text("Hello");
       },
     };
-    const bench = startBench({ prompt: "hi", models: [model("a")], settings, createProvider: () => provider });
+    const bench = startBench({ bench: results, prompt: "hi", models: [model("a")], settings, createProvider: () => provider });
     await bench.done;
     const run = bench.runs[0]!;
     const thoughts = run.timeline.flatMap((entry) => (entry.kind === "activity" ? [entry.activity] : []));
@@ -191,7 +196,7 @@ describe("bench runs", () => {
         yield text("Part two.");
       },
     };
-    const bench = startBench({ prompt: "hi", models: [model("a")], settings, createProvider: () => provider });
+    const bench = startBench({ bench: results, prompt: "hi", models: [model("a")], settings, createProvider: () => provider });
     const run = bench.runs[0]!;
     // Whenever the run says it's writing, no thinking row may still be open.
     let openWhileWriting = false;
@@ -217,7 +222,7 @@ describe("bench runs", () => {
         yield text("Done.");
       },
     };
-    const bench = startBench({ prompt: "hi", models: [model("a")], settings, createProvider: () => provider });
+    const bench = startBench({ bench: results, prompt: "hi", models: [model("a")], settings, createProvider: () => provider });
     await bench.done;
     const run = bench.runs[0]!;
     expect(run.status).toBe("done");
@@ -227,7 +232,7 @@ describe("bench runs", () => {
   });
 
   test("cancelling one run leaves the others running", async () => {
-    const bench = startBench({
+    const bench = startBench({ bench: results,
       prompt: "hi",
       models: [model("slow"), model("fast")],
       settings,
@@ -239,12 +244,12 @@ describe("bench runs", () => {
     await bench.done;
     expect(slow.status).toBe("cancelled");
     expect(bench.runs[1]!.status).toBe("done");
-    expect(await readFile(join(bench.folder()!, "slow.md"), "utf8")).toContain("status: cancelled");
+    expect(await textOf(results, `${bench.folder()!}/slow.md`)).toContain("status: cancelled");
   });
 
   test("cancelling before anything starts settles every run without a request", async () => {
     let requests = 0;
-    const bench = startBench({
+    const bench = startBench({ bench: results,
       prompt: "hi",
       models: [model("a"), model("b")],
       settings,
@@ -260,7 +265,7 @@ describe("bench runs", () => {
   });
 
   test("a model whose provider can't be created fails alone; the rest still run", async () => {
-    const bench = startBench({
+    const bench = startBench({ bench: results,
       prompt: "hi",
       models: [model("broken"), model("fine")],
       settings,
@@ -279,7 +284,7 @@ describe("bench runs", () => {
 
   test("a prebuilt system prompt is used as given", async () => {
     const seen: string[] = [];
-    const bench = startBench({
+    const bench = startBench({ bench: results,
       prompt: "hi",
       systemPrompt: "PREBUILT",
       models: [model("a")],
@@ -291,7 +296,7 @@ describe("bench runs", () => {
   });
 
   test("a run past its timeout is stopped and marked timed out", async () => {
-    const bench = startBench({ prompt: "hi", models: [model("a")], settings, createProvider: () => hanging, timeoutMs: 30 });
+    const bench = startBench({ bench: results, prompt: "hi", models: [model("a")], settings, createProvider: () => hanging, timeoutMs: 30 });
     await bench.done;
     expect(bench.runs[0]!.status).toBe("timed-out");
     expect(bench.runs[0]!.error).toContain("Stopped after");
@@ -303,7 +308,7 @@ describe("bench runs", () => {
         throw error;
       },
     });
-    const bench = startBench({
+    const bench = startBench({ bench: results,
       prompt: "hi",
       models: [model("limited"), model("broken")],
       settings,
