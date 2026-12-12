@@ -4,15 +4,24 @@
   "workspaces": {
     "": {
       "name": "scribe",
-      "dependencies": {
-        "@opentui/core": "^0.5.1",
-        "unpdf": "^1.8.0",
-      },
       "devDependencies": {
         "@types/bun": "1.3.14",
       },
       "peerDependencies": {
         "typescript": "^5",
+      },
+    },
+    "packages/core": {
+      "name": "@scribe/core",
+      "dependencies": {
+        "unpdf": "^1.8.0",
+      },
+    },
+    "packages/tui": {
+      "name": "@scribe/tui",
+      "dependencies": {
+        "@opentui/core": "^0.5.1",
+        "@scribe/core": "workspace:*",
       },
     },
   },
@@ -34,6 +43,10 @@
     "@opentui/core-win32-arm64": ["@opentui/core-win32-arm64@0.5.1", "", { "os": "win32", "cpu": "arm64" }, "sha512-AgeTjZbdMxSiuBjyLvcug91qd1Ds6Dlg5z4lCInqL7mPQicDEnKZs5lF2FAaktcU7RPi2wLybbQ/vM0NbpXYmw=="],
 
     "@opentui/core-win32-x64": ["@opentui/core-win32-x64@0.5.1", "", { "os": "win32", "cpu": "x64" }, "sha512-VttbQHVoZQ5uW5IcQeUHPEx/WFQ2mMflukhhbBjpNSdZOPdzmmC4QGFPQznJVwuzXTnjQ2Nll4AY0ROJ/Q3nkw=="],
+
+    "@scribe/core": ["@scribe/core@workspace:packages/core"],
+
+    "@scribe/tui": ["@scribe/tui@workspace:packages/tui"],
 
     "@types/bun": ["@types/bun@1.3.14", "", { "dependencies": { "bun-types": "1.3.14" } }, "sha512-h1hFqFVcvAvD9j9K7ZW7vd82aSA+rTdznZa+5bwvCwqSB1jmmfLcbIWhOLx1/+boy/xmjgCs/OMUL8hRJSmnPw=="],
 

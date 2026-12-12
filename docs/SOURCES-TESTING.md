@@ -49,7 +49,7 @@ inflection it happens to think in; the book uses another.
   a slightly reworded question then works.
 - **Fix if real**: a crude suffix-stripper (Porter-lite) applied to both query
   and page tokens, or prefix matching on terms over ~5 chars. Contained
-  entirely in `tokenize()` in `src/store/sources.ts`.
+  entirely in `tokenize()` in `packages/core/src/store/sources.ts`.
 
 ### 2. A page is a coarse retrieval unit
 
@@ -84,7 +84,7 @@ the entire context window on a typical local Ollama model.
   after reading a range. Local/small models only; won't reproduce on a hosted
   frontier model.
 - **Fix if real**: cap by characters rather than page count in
-  `readSourcePages` (`MAX_PAGE_SPAN` in `src/store/sources.ts`).
+  `readSourcePages` (`MAX_PAGE_SPAN` in `packages/core/src/store/sources.ts`).
 
 ### 5. Scanned PDFs cache as empty and fail silently
 
