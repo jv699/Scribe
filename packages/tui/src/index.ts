@@ -300,7 +300,6 @@ async function showOneshotPlanner(): Promise<void> {
   const ask = makeAskChannel();
   const activeOneshot: ActiveOneshot = { current: null };
   const work = workspace();
-  const { oneshots } = work;
   const screen = await makeChatScreen(renderer, {
     ...makeChatOptions(),
     title: "Drafting Table",
@@ -310,9 +309,9 @@ async function showOneshotPlanner(): Promise<void> {
       "Type / for commands (/save keeps the plan, /map draws it) and @ to bring in a saved one-shot or a source.",
     ...(await oneshotSetup(work, settings, activeOneshot, { ask, names: makeNames(settings), renderMarkdown: bunMarkdown })),
     ask,
-    completions: oneshotCompletions(oneshots, work.sources),
+    completions: oneshotCompletions(work),
     commands: [
-      ...oneshotCommands(oneshots, activeOneshot, bunMarkdown),
+      ...oneshotCommands(work, activeOneshot, bunMarkdown),
       thinkingCommand(thinkingSetting("oneshot", "the Drafting Table")),
     ],
     onBack: () => navigate(showMainMenu),
@@ -359,7 +358,7 @@ async function makeCampaignSessionChat(
     loadTurnContext: () => sessionSetup(work, settings, campaign, session, { ask, names }),
     chatLog: sessionChatLog(work, campaign, session, names),
     ask,
-    completions: campaignCompletions(work.campaigns, campaign, work.sources),
+    completions: campaignCompletions(work, campaign),
     commands: [thinkingCommand(thinkingSetting("campaign", "campaign sessions"))],
     isInputActive: host.isInputActive,
     onInputFocus: host.onInputFocus,

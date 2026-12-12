@@ -5,12 +5,14 @@ import type { ActiveOneshot } from "../src/agent/tools/types.ts";
 import type { ChatCommandContext } from "../src/commands.ts";
 import { findOneshot, saveOneshot } from "../src/store/oneshots.ts";
 import { bunMarkdown } from "./helpers/platform.ts";
-import { makeMemoryWorkspace, type MemoryFs } from "./helpers/memory-fs.ts";
+import { makeMemoryWorkspace, type MemoryFs, type MemoryWorkspace } from "./helpers/memory-fs.ts";
 
+let workspace: MemoryWorkspace;
 let oneshots: MemoryFs;
 
 beforeEach(() => {
-  oneshots = makeMemoryWorkspace().oneshots;
+  workspace = makeMemoryWorkspace();
+  oneshots = workspace.oneshots;
 });
 
 /** Runs a Drafting Table command against a recording chat, returning what it sent and said. */
@@ -23,7 +25,7 @@ async function runCommand(name: string, active: ActiveOneshot, { hasMessages = t
     hasMessages: () => hasMessages,
     setShowThinking: () => {},
   };
-  const command = oneshotCommands(oneshots, active, bunMarkdown).find((candidate) => candidate.name === name)!;
+  const command = oneshotCommands(workspace, active, bunMarkdown).find((candidate) => candidate.name === name)!;
   await command.run(chat);
   return { sent, notices };
 }
@@ -57,7 +59,7 @@ describe("/save", () => {
   });
 
   test("lists before /map and /pdf", () => {
-    expect(oneshotCommands(oneshots, { current: null }, bunMarkdown).map((command) => command.name)).toEqual(["save", "map", "pdf"]);
+    expect(oneshotCommands(workspace, { current: null }, bunMarkdown).map((command) => command.name)).toEqual(["save", "map", "pdf"]);
   });
 });
 

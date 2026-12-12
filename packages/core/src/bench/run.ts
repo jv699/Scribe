@@ -289,7 +289,7 @@ function makeRun(model: BenchModel, workspace: Workspace, timeoutMs: number, now
             systemPrompt,
             // Offline names only: every model draws from the same source, with no
             // network or rate limit in the comparison.
-            tools: toolsFor("bench", { sources: workspace.sources, names: makeNameService() }),
+            tools: toolsFor("bench", { workspace, names: makeNameService() }),
             signal: controller.signal,
             onMessage: (message) => {
               messages.push(message);

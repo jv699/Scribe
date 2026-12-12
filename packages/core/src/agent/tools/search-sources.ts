@@ -30,8 +30,9 @@ export const searchSourcesTool: ToolSpec = {
       },
     },
   },
-  create({ sources, defaultSystem }) {
-    if (!sources) return null;
+  create({ workspace, defaultSystem }) {
+    if (!workspace) return null;
+    const { sources } = workspace;
     return {
       definition: searchSourcesTool.definition,
       execute: async (args) => {

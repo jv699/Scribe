@@ -15,6 +15,11 @@ import { findOneshot, listOneshots, saveOneshot, writeOneshot, writeOneshotMap }
 import { loadInstructions, loadOneshotInstructions, loadPromptOverride } from "@scribe/core/store/instructions.ts";
 import { indexSources } from "@scribe/core/store/sources.ts";
 import { parseFrontmatter } from "@scribe/core/store/frontmatter.ts";
+import { toolsFor } from "@scribe/core/agent/agents.ts";
+import type { ActiveOneshot } from "@scribe/core/agent/tools/types.ts";
+import { oneshotCommands } from "@scribe/core/commands.ts";
+import { abbreviateHome } from "../src/platform/home.ts";
+import { bunMarkdown } from "../src/platform/markdown.ts";
 import { makeNodeFs, type NodeFs } from "../src/platform/node-fs.ts";
 import { nodeWorkspace } from "../src/platform/node-workspace.ts";
 
@@ -175,6 +180,23 @@ describe("campaigns and sessions on disk", () => {
 });
 
 describe("one-shots on disk", () => {
+  test("tools and /pdf name the real file, as the terminal app always showed it", async () => {
+    const workspace = nodeWorkspace(
+      { campaignsDir, oneshotsDir, sourcesDir: join(dir, "Sources"), benchDir: join(dir, "Bench") },
+      join(dir, "config"),
+    );
+    const active: ActiveOneshot = { current: null };
+    const tools = toolsFor("oneshot", { workspace, activeOneshot: active, renderMarkdown: bunMarkdown });
+    const save = tools.find((tool) => tool.definition.function.name === "save_session")!;
+    expect(await save.execute({ title: "Abbey", content: "## Hook\n\nBells." })).toBe(
+      `Saved one-shot "Abbey" to ${abbreviateHome(join(oneshotsDir, "abbey.md"))}`,
+    );
+    const pdf = oneshotCommands(workspace, active, bunMarkdown).find((command) => command.name === "pdf")!;
+    const notices: string[] = [];
+    await pdf.run({ send: () => {}, notice: (text) => void notices.push(text), hasMessages: () => true, setShowThinking: () => {} });
+    expect(notices).toEqual([`Saved a PDF to ${abbreviateHome(join(oneshotsDir, "abbey.pdf"))} (1 page).`]);
+  });
+
   test("a symlink occupying a save candidate is preserved and the next suffix is used", async () => {
     const outside = join(dir, "outside.md");
     await mkdir(oneshotsDir);

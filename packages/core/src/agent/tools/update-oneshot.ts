@@ -21,8 +21,9 @@ export const updateOneshotTool: ToolSpec = {
       },
     },
   },
-  create({ oneshots, activeOneshot }) {
-    if (!oneshots || !activeOneshot) return null;
+  create({ workspace, activeOneshot }) {
+    if (!workspace || !activeOneshot) return null;
+    const { oneshots } = workspace;
     return {
       definition: updateOneshotTool.definition,
       execute: async (args) => {

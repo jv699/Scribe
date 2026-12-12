@@ -60,9 +60,8 @@ export async function oneshotSetup(
   return {
     systemPrompt: unattendedIfNoAsk(await buildOneshotSystemPrompt(workspace, settings, !deps.ask), deps),
     tools: toolsFor("oneshot", {
-      oneshots: workspace.oneshots,
+      workspace,
       activeOneshot,
-      sources: workspace.sources,
       names: deps.names,
       ...(deps.ask ? { ask: deps.ask } : {}),
       ...(deps.renderMarkdown ? { renderMarkdown: deps.renderMarkdown } : {}),
@@ -83,9 +82,8 @@ export async function sessionSetup(
     systemPrompt: unattendedIfNoAsk(await buildPlanningSystemPrompt(workspace, fresh, session, settings), deps),
     tools: toolsFor("planning", {
       campaign: fresh,
-      campaigns: workspace.campaigns,
+      workspace,
       session,
-      sources: workspace.sources,
       defaultSystem: fresh.system,
       names: deps.names,
       ...(deps.ask ? { ask: deps.ask } : {}),

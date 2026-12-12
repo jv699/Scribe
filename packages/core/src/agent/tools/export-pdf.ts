@@ -62,8 +62,9 @@ export const exportPdfTool: ToolSpec = {
       parameters: { type: "object", properties: {} },
     },
   },
-  create({ oneshots, activeOneshot, renderMarkdown }) {
-    if (!oneshots || !activeOneshot || !renderMarkdown) return null;
+  create({ workspace, activeOneshot, renderMarkdown }) {
+    if (!workspace || !activeOneshot || !renderMarkdown) return null;
+    const { oneshots } = workspace;
     return {
       definition: exportPdfTool.definition,
       execute: async () => {

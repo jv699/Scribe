@@ -9,7 +9,7 @@ import { activePlan, planMissing } from "./agent/tools/shared.ts";
 import type { ActiveOneshot } from "./agent/tools/types.ts";
 import { errorMessage } from "./format.ts";
 import type { MarkdownRenderer } from "./pdf.ts";
-import type { ScribeFs } from "./platform/fs.ts";
+import type { Workspace } from "./platform/fs.ts";
 
 /** What a slash command can do to the chat it runs in. */
 export interface ChatCommandContext {
@@ -84,7 +84,7 @@ export function saveUpdateRequest(displayName: string): string {
  * agent at all and runs here.
  */
 export function oneshotCommands(
-  oneshots: ScribeFs,
+  { oneshots }: Workspace,
   active: ActiveOneshot,
   renderMarkdown: MarkdownRenderer,
 ): ChatCommand[] {

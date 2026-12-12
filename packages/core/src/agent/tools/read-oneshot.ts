@@ -21,8 +21,9 @@ export const readOneshotTool: ToolSpec = {
       },
     },
   },
-  create({ oneshots, activeOneshot }) {
-    if (!oneshots || !activeOneshot) return null;
+  create({ workspace, activeOneshot }) {
+    if (!workspace || !activeOneshot) return null;
+    const { oneshots } = workspace;
     return {
       definition: readOneshotTool.definition,
       execute: async (args) => {

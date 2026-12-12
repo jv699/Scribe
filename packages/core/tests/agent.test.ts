@@ -19,7 +19,7 @@ import { saveOneshot } from "../src/store/oneshots.ts";
 import { createSession, listSessions } from "../src/store/sessions.ts";
 import type { ActiveOneshot } from "../src/agent/tools/types.ts";
 import { bunMarkdown } from "./helpers/platform.ts";
-import { makeMemoryWorkspace, type MemoryFs } from "./helpers/memory-fs.ts";
+import { makeMemoryWorkspace, type MemoryFs, type MemoryWorkspace } from "./helpers/memory-fs.ts";
 import { namesIn, textOf } from "./helpers/store-contract.ts";
 
 // --- fake provider helpers ---
@@ -63,13 +63,15 @@ const echoTool: AgentTool = {
 
 let campaignDir: string;
 let campaign: Campaign;
+let workspace: MemoryWorkspace;
 let campaigns: MemoryFs;
 let oneshots: MemoryFs;
 /** No PDFs by default — enough for the decline/grant assertions; sources tests populate it themselves. */
 let sources: MemoryFs;
 
 beforeEach(async () => {
-  ({ campaigns, oneshots, sources } = makeMemoryWorkspace());
+  workspace = makeMemoryWorkspace();
+  ({ campaigns, oneshots, sources } = workspace);
   campaign = await createCampaign(campaigns, { name: "CoS", system: "5e", description: "Gothic horror." });
   campaignDir = campaign.dir;
   await createSession(campaigns, campaign, "Death House");
@@ -103,12 +105,10 @@ function stubAskChannel(answers: string[] | null): AskChannel & { asked: AskQues
  */
 const fullContext = () => ({
   campaign,
-  campaigns,
+  workspace,
   ask: stubAskChannel(["ok"]),
-  oneshots,
   activeOneshot: { current: null } satisfies ActiveOneshot,
   renderMarkdown: bunMarkdown,
-  sources,
   defaultSystem: campaign.system,
 });
 
@@ -497,7 +497,7 @@ describe("campaign tools", () => {
 
 describe("save_session tool", () => {
   test("writes the one-shot file with frontmatter and returns the abbreviated path", async () => {
-    const tool = toolsFor("oneshot", { oneshots })[0]!;
+    const tool = toolsFor("oneshot", { workspace })[0]!;
     const res = await tool.execute({
       title: "Lighthouse Siege",
       system: "5e",
@@ -515,7 +515,7 @@ describe("save_session tool", () => {
   });
 
   test("empty title or content is rejected without writing a file", async () => {
-    const tool = toolsFor("oneshot", { oneshots })[0]!;
+    const tool = toolsFor("oneshot", { workspace })[0]!;
     expect(await tool.execute({ title: "   ", content: "x" })).toBe("(title and content cannot be empty)");
     expect(await tool.execute({ title: "T", content: "" })).toBe("(title and content cannot be empty)");
     expect(await namesIn(oneshots, "")).toEqual([]);
@@ -534,7 +534,7 @@ describe("draw_map tool", () => {
   };
 
   function oneshotTools(active: ActiveOneshot) {
-    const tools = toolsFor("oneshot", { oneshots, activeOneshot: active, renderMarkdown: bunMarkdown });
+    const tools = toolsFor("oneshot", { workspace, activeOneshot: active, renderMarkdown: bunMarkdown });
     return (name: string) => tools.find((tool) => tool.definition.function.name === name)!;
   }
 
@@ -614,7 +614,7 @@ describe("saved one-shot tools", () => {
     await saveOneshot(oneshots, { title: "Moon Ritual", content: "old ritual" });
     let readName = "";
     const active: ActiveOneshot = { current: null, onRead: (oneshot) => (readName = oneshot.displayName) };
-    const tools = toolsFor("oneshot", { oneshots, activeOneshot: active });
+    const tools = toolsFor("oneshot", { workspace, activeOneshot: active });
     const pick = (name: string) => tools.find((tool) => tool.definition.function.name === name)!;
 
     expect(String(await pick("list_oneshots").execute({}))).toContain("Lighthouse Siege (slug: lighthouse-siege)");
@@ -648,7 +648,7 @@ describe("saved one-shot tools", () => {
   test("rejects empty replacement content without changing the active file", async () => {
     await saveOneshot(oneshots, { title: "Ritual", content: "original" });
     const active: ActiveOneshot = { current: null };
-    const tools = toolsFor("oneshot", { oneshots, activeOneshot: active });
+    const tools = toolsFor("oneshot", { workspace, activeOneshot: active });
     const read = tools.find((tool) => tool.definition.function.name === "read_oneshot")!;
     const update = tools.find((tool) => tool.definition.function.name === "update_oneshot")!;
     await read.execute({ document: "ritual" });
@@ -678,7 +678,7 @@ describe("export_pdf tool", () => {
   };
 
   function oneshotTools(active: ActiveOneshot) {
-    const tools = toolsFor("oneshot", { oneshots, activeOneshot: active, renderMarkdown: bunMarkdown });
+    const tools = toolsFor("oneshot", { workspace, activeOneshot: active, renderMarkdown: bunMarkdown });
     return (name: string) => tools.find((tool) => tool.definition.function.name === name)!;
   }
 
@@ -739,7 +739,7 @@ describe("source-document tools", () => {
     expect(grantedNames("planning")).toEqual(
       expect.arrayContaining(["list_sources", "search_sources", "read_source_pages"]),
     );
-    const oneshotNames = toolsFor("oneshot", { oneshots, sources }).map(
+    const oneshotNames = toolsFor("oneshot", { workspace }).map(
       (t) => t.definition.function.name,
     );
     expect(oneshotNames).toEqual(
@@ -750,7 +750,7 @@ describe("source-document tools", () => {
     }
   });
 
-  test("all three tools decline a context with no sources store", () => {
+  test("all three tools decline a context with no workspace", () => {
     const names = toolsFor("planning", { campaign, ask: stubAskChannel(["ok"]) }).map(
       (t) => t.definition.function.name,
     );
@@ -802,7 +802,7 @@ describe("source-document tools", () => {
     // Campaigns store the system as free text ("D&D 5e"), which need not match
     // a folder name — the tool falls back to the whole library rather than
     // reporting a miss the user can't diagnose.
-    const context = { campaign, ask: stubAskChannel(["ok"]), sources, defaultSystem: "D&D 5e" };
+    const context = { campaign, workspace, ask: stubAskChannel(["ok"]), defaultSystem: "D&D 5e" };
     const search = toolsFor("planning", context).find((t) => t.definition.function.name === "search_sources")!;
 
     const hits = String(await search.execute({ query: "grapple" }));
@@ -1043,16 +1043,19 @@ describe("agent gateway", () => {
   });
 
   test("oneshot resolves directory tools and binds read/write when active state is available", () => {
-    expect(toolsFor("oneshot", { oneshots }).map((t) => t.definition.function.name)).toEqual([
+    // The workspace carries the source library too, so its tools come along with the one-shots store.
+    const sourceTools = ["list_sources", "search_sources", "read_source_pages"];
+    expect(toolsFor("oneshot", { workspace }).map((t) => t.definition.function.name)).toEqual([
       "save_session",
       "list_oneshots",
+      ...sourceTools,
     ]);
     expect(
-      toolsFor("oneshot", { oneshots, activeOneshot: { current: null }, renderMarkdown: bunMarkdown }).map(
+      toolsFor("oneshot", { workspace, activeOneshot: { current: null }, renderMarkdown: bunMarkdown }).map(
         (t) => t.definition.function.name,
       ),
-    ).toEqual(["save_session", "list_oneshots", "read_oneshot", "update_oneshot", "draw_map", "export_pdf"]);
-    // Declines without a dir — plain streaming remains the fallback.
+    ).toEqual(["save_session", "list_oneshots", "read_oneshot", "update_oneshot", "draw_map", "export_pdf", ...sourceTools]);
+    // Declines without a workspace — plain streaming remains the fallback.
     expect(toolsFor("oneshot", {})).toEqual([]);
     expect(toolsFor("oneshot", { campaign })).toEqual([]);
   });

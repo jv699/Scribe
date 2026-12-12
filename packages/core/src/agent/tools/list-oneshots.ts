@@ -13,8 +13,9 @@ export const listOneshotsTool: ToolSpec = {
       parameters: { type: "object", properties: {} },
     },
   },
-  create({ oneshots }) {
-    if (!oneshots) return null;
+  create({ workspace }) {
+    if (!workspace) return null;
+    const { oneshots } = workspace;
     return {
       definition: listOneshotsTool.definition,
       execute: async () => {

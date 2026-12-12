@@ -1,6 +1,6 @@
 // Mentions insert plain-language references that the agent's tools can resolve.
 import { plural } from "./format.ts";
-import type { ScribeFs } from "./platform/fs.ts";
+import type { ScribeFs, Workspace } from "./platform/fs.ts";
 import { loadCampaign, type Campaign } from "./store/campaigns.ts";
 import { listOneshots } from "./store/oneshots.ts";
 import { listSessions } from "./store/sessions.ts";
@@ -37,7 +37,7 @@ export async function sourceItems(sources: ScribeFs): Promise<CompletionItem[]> 
 }
 
 /** Re-read libraries per keystroke so new files appear without reopening chat. */
-export function oneshotCompletions(oneshots: ScribeFs, sources: ScribeFs): CompletionSource[] {
+export function oneshotCompletions({ oneshots, sources }: Workspace): CompletionSource[] {
   return [
     {
       trigger: "@",
@@ -58,7 +58,7 @@ export function oneshotCompletions(oneshots: ScribeFs, sources: ScribeFs): Compl
 }
 
 /** Re-read campaign data per keystroke to include sessions added or edited on disk. */
-export function campaignCompletions(campaigns: ScribeFs, campaign: Campaign, sources: ScribeFs): CompletionSource[] {
+export function campaignCompletions({ campaigns, sources }: Workspace, campaign: Campaign): CompletionSource[] {
   return [
     {
       trigger: "@",

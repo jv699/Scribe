@@ -22,8 +22,9 @@ export const listSourcesTool: ToolSpec = {
       },
     },
   },
-  create({ sources }) {
-    if (!sources) return null;
+  create({ workspace }) {
+    if (!workspace) return null;
+    const { sources } = workspace;
     return {
       definition: listSourcesTool.definition,
       execute: async (args) => {

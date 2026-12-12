@@ -5,16 +5,16 @@ import type { CompletionItem } from "../src/completions.ts";
 import { createCampaign, type Campaign } from "../src/store/campaigns.ts";
 import { createSession, setSessionStatus } from "../src/store/sessions.ts";
 import { saveOneshot } from "../src/store/oneshots.ts";
-import { makeMemoryWorkspace, type MemoryFs } from "./helpers/memory-fs.ts";
+import { makeMemoryWorkspace, type MemoryFs, type MemoryWorkspace } from "./helpers/memory-fs.ts";
 
+let workspace: MemoryWorkspace;
 let campaigns: MemoryFs;
 let oneshots: MemoryFs;
 let campaign: Campaign;
-/** No PDFs — source items are covered by tests/sources.test.ts. */
-let sources: MemoryFs;
 
 beforeEach(async () => {
-  ({ campaigns, oneshots, sources } = makeMemoryWorkspace());
+  workspace = makeMemoryWorkspace();
+  ({ campaigns, oneshots } = workspace);
   campaign = await createCampaign(campaigns, { name: "CoS", system: "5e", description: "Gothic horror." });
 });
 
@@ -53,7 +53,7 @@ describe("campaignCompletions", () => {
   test("offers summaries and sessions with status and plain-language insertions", async () => {
     const session = await createSession(campaigns, campaign, "Death House");
     await setSessionStatus(campaigns, session, "ready");
-    const source = campaignCompletions(campaigns, campaign, sources)[0]!;
+    const source = campaignCompletions(workspace, campaign)[0]!;
 
     const all = await source.items("");
     expect(source.trigger).toBe("@");
@@ -69,7 +69,7 @@ describe("campaignCompletions", () => {
   // Resolved per keystroke rather than snapshotted, so sessions added while the
   // chat is open show up without reopening it.
   test("picks up sessions created after the source was built", async () => {
-    const source = campaignCompletions(campaigns, campaign, sources)[0]!;
+    const source = campaignCompletions(workspace, campaign)[0]!;
     expect((await source.items("")).map((i) => i.label)).toEqual(["@background", "@story-so-far"]);
 
     await createSession(campaigns, campaign, "Death House");
@@ -80,7 +80,7 @@ describe("campaignCompletions", () => {
 describe("oneshotCompletions", () => {
   test("offers saved drafts with safe plain-language insertions", async () => {
     await saveOneshot(oneshots, { title: "Lighthouse Siege", content: "plan" });
-    const source = oneshotCompletions(oneshots, sources)[0]!;
+    const source = oneshotCompletions(workspace)[0]!;
 
     const [item] = await source.items("lighthouse");
     expect(item?.label).toBe("@oneshot-lighthouse-siege");
@@ -89,7 +89,7 @@ describe("oneshotCompletions", () => {
   });
 
   test("picks up drafts created after the completion source was built", async () => {
-    const source = oneshotCompletions(oneshots, sources)[0]!;
+    const source = oneshotCompletions(workspace)[0]!;
     expect(await source.items("ritual")).toEqual([]);
 
     await saveOneshot(oneshots, { title: "Moon Ritual", content: "plan" });

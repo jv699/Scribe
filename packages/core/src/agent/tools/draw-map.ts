@@ -90,8 +90,9 @@ export const drawMapTool: ToolSpec = {
       },
     },
   },
-  create({ oneshots, activeOneshot }) {
-    if (!oneshots || !activeOneshot) return null;
+  create({ workspace, activeOneshot }) {
+    if (!workspace || !activeOneshot) return null;
+    const { oneshots } = workspace;
     return {
       definition: drawMapTool.definition,
       execute: async (args) => {

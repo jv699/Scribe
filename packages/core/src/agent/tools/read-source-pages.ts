@@ -28,8 +28,9 @@ export const readSourcePagesTool: ToolSpec = {
       },
     },
   },
-  create({ sources }) {
-    if (!sources) return null;
+  create({ workspace }) {
+    if (!workspace) return null;
+    const { sources } = workspace;
     return {
       definition: readSourcePagesTool.definition,
       execute: async (args) => {

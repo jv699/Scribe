@@ -23,8 +23,9 @@ export const appendCampaignSummaryTool: ToolSpec = {
       },
     },
   },
-  create({ campaign, campaigns }) {
-    if (!campaign || !campaigns) return null;
+  create({ campaign, workspace }) {
+    if (!campaign || !workspace) return null;
+    const { campaigns } = workspace;
     return {
       definition: appendCampaignSummaryTool.definition,
       execute: async (args) => {

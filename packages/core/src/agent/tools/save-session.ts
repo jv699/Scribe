@@ -32,8 +32,9 @@ export const saveSessionTool: ToolSpec = {
       },
     },
   },
-  create({ oneshots, activeOneshot }) {
-    if (!oneshots) return null;
+  create({ workspace, activeOneshot }) {
+    if (!workspace) return null;
+    const { oneshots } = workspace;
     return {
       definition: saveSessionTool.definition,
       execute: async (args) => {
