@@ -358,20 +358,44 @@ test("an unset key variable exits 1 without a request", async () => {
 });
 
 describe("scribe -p as a process", () => {
-  /** A fake OpenAI-compatible server that streams one SSE reply and records the request bodies. */
-  function fakeServer(reply: string) {
+  /** A tool call the fake server streams instead of text. */
+  interface FakeToolCall {
+    id: string;
+    name: string;
+    args: unknown;
+  }
+
+  /**
+   * A fake OpenAI-compatible server that streams each reply in turn as SSE (the last one repeats) and
+   * records the request bodies. A reply is text, or a tool call.
+   */
+  function fakeServer(...replies: (string | FakeToolCall)[]) {
     const bodies: { messages: ChatMessage[]; model: string }[] = [];
+    const event = (delta: unknown) => `data: ${JSON.stringify({ choices: [{ delta }] })}\n\n`;
     const server = Bun.serve({
       port: 0,
       async fetch(req) {
         if (new URL(req.url).pathname !== "/v1/chat/completions") return new Response("not found", { status: 404 });
         bodies.push((await req.json()) as (typeof bodies)[number]);
-        const chunks = [...reply.split(/(?<= )/), null].map((delta) =>
-          delta === null
-            ? "data: [DONE]\n\n"
-            : `data: ${JSON.stringify({ choices: [{ delta: { content: delta } }] })}\n\n`,
-        );
-        return new Response(chunks.join(""), { headers: { "content-type": "text/event-stream" } });
+        const reply = replies[Math.min(bodies.length - 1, replies.length - 1)]!;
+        const chunks =
+          typeof reply === "string"
+            ? reply.split(/(?<= )/).map((content) => event({ content }))
+            : [
+                event({
+                  tool_calls: [
+                    {
+                      index: 0,
+                      id: reply.id,
+                      type: "function",
+                      function: { name: reply.name, arguments: JSON.stringify(reply.args) },
+                    },
+                  ],
+                }),
+              ];
+        return new Response([...chunks, "data: [DONE]\n\n"].join(""), {
+          headers: { "content-type": "text/event-stream" },
+        });
       },
     });
     return { server, bodies };
@@ -416,6 +440,33 @@ describe("scribe -p as a process", () => {
         role: "user",
         content: "Draft from these notes\n\nThe miller lies.",
       });
+    } finally {
+      server.stop(true);
+    }
+  });
+
+  test("writes a session's notes to disk through a real HTTP provider", async () => {
+    const campaign = await makeCampaign(["Arrival", "The Mill"]);
+    const { server, bodies } = fakeServer(
+      { id: "c1", name: "update_session_notes", args: { number: 2, content: "## Plan\n\nThe miller lies." } },
+      "Drafted session 2.",
+    );
+    try {
+      const configDir = await writeConfig(`http://localhost:${server.port}/v1`);
+      const { out, err, code } = await scribe(
+        ["-p", "Plan the mill", "--campaign", "curse of the vale"],
+        configDir,
+      );
+
+      expect(err).toBe("");
+      expect(code).toBe(0);
+      expect(out).toBe("Drafted session 2.\n");
+      expect(bodies).toHaveLength(2);
+      expect(bodies[1]?.messages.at(-1)).toMatchObject({ role: "tool", tool_call_id: "c1" });
+      const session = (await listSessions(campaigns(), campaign)).find((s) => s.number === 2)!;
+      expect(await readFile(join(settings.campaignsDir, session.path), "utf8")).toContain("The miller lies.");
+      const logged = await loadChatLog(campaigns(), campaign.dir, 2, "plan");
+      expect(logged.at(-1)?.content).toBe("Drafted session 2.");
     } finally {
       server.stop(true);
     }
