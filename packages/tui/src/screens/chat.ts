@@ -426,6 +426,11 @@ export async function makeChatScreen(renderer: CliRenderer, options: ChatScreenO
     options.onBack();
   }
 
+  /** A history that couldn't be saved says so in the transcript; the chat carries on. */
+  function saveFailed(error: unknown): void {
+    if (!disposed) transcript.addNotice(`Couldn't save this conversation: ${errorMessage(error)}`, "danger");
+  }
+
   function clearConversation(): void {
     messages.length = 0;
     // reset() destroys UI-only activity rows; discard the handle first.
@@ -433,7 +438,7 @@ export async function makeChatScreen(renderer: CliRenderer, options: ChatScreenO
     thinking = null;
     transcript.reset();
     render();
-    if (options.chatLog) void options.chatLog.save(messages);
+    if (options.chatLog) void options.chatLog.save(messages).catch(saveFailed);
   }
 
   function confirmClear(): void {
@@ -676,8 +681,9 @@ export async function makeChatScreen(renderer: CliRenderer, options: ChatScreenO
         if (options.chatLog) {
           try {
             await options.chatLog.save(messages);
-          } catch {
-            // Persisting history must not break the turn.
+          } catch (error) {
+            // Persisting history must not break the turn, but it must not fail unseen.
+            saveFailed(error);
           }
         }
       }
@@ -753,7 +759,8 @@ export async function makeChatScreen(renderer: CliRenderer, options: ChatScreenO
     renderer.keyInput.off("keypress", onKeypress);
     syntaxStyle.destroy();
     if (options.chatLog && messages.length > 0) {
-      void options.chatLog.save(messages);
+      // Nowhere left to say so; every turn's save already did.
+      void options.chatLog.save(messages).catch(() => {});
     }
   }
 

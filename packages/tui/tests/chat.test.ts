@@ -1811,6 +1811,27 @@ describe("chat screen", () => {
     await renderOnce();
     expect(stored.some((m) => m.content === "new msg")).toBe(true);
   });
+
+  test("a history that can't be saved says so in the transcript, and the chat carries on", async () => {
+    const chatLog: ChatLogStore = {
+      load: async () => [],
+      save: async () => {
+        throw new Error("plan.jsonl is a link or isn't a regular file, so Scribe won't replace it.");
+      },
+    };
+    current = await makeChatScreen(renderer, { provider: okProvider, chatLog, onBack: () => {} });
+    renderer.root.add(current.node);
+    current.focus?.();
+    await renderOnce();
+
+    await keys.typeText("new msg", 5);
+    keys.pressEnter();
+    await wait();
+    await renderOnce();
+    const frame = captureCharFrame();
+    expect(frame).toContain("Couldn't save this conversation: plan.jsonl is a link");
+    expect(frame).toContain("new msg");
+  });
   describe("message queuing", () => {
     /**
      * Each request waits for `release()` (tests decide when a turn ends instead

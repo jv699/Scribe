@@ -16,16 +16,16 @@ import {
   parseMapSpec,
   renderMap,
 } from "../../map.ts";
+import type { ScribeFs } from "../../platform/fs.ts";
 import { writeOneshotMap } from "../../store/oneshots.ts";
-import { abbreviateHome } from "../../store/settings.ts";
 import { activePlan, PLAN_UNSAVED, planMissing, planTitle, type ActivePlan } from "./shared.ts";
 import type { ActiveOneshot, ToolSpec } from "./types.ts";
 
 export type MapReadiness = ActivePlan | { ok: false; problem: "no-schematic"; name: string };
 
 /** The active plan, as long as it also carries the schematic a map is drawn from. */
-export async function mapReadiness(oneshotsDir: string, active: ActiveOneshot): Promise<MapReadiness> {
-  const found = await activePlan(oneshotsDir, active);
+export async function mapReadiness(oneshots: ScribeFs, active: ActiveOneshot): Promise<MapReadiness> {
+  const found = await activePlan(oneshots, active);
   if (found.ok && !hasMapSchematic(found.plan.body)) {
     return { ok: false, problem: "no-schematic", name: found.plan.displayName };
   }
@@ -90,12 +90,13 @@ export const drawMapTool: ToolSpec = {
       },
     },
   },
-  create({ oneshotsDir, activeOneshot }) {
-    if (!oneshotsDir || !activeOneshot) return null;
+  create({ workspace, activeOneshot }) {
+    if (!workspace || !activeOneshot) return null;
+    const { oneshots } = workspace;
     return {
       definition: drawMapTool.definition,
       execute: async (args) => {
-        const readiness = await mapReadiness(oneshotsDir, activeOneshot);
+        const readiness = await mapReadiness(oneshots, activeOneshot);
         if (!readiness.ok) {
           switch (readiness.problem) {
             case "unsaved":
@@ -112,9 +113,9 @@ export const drawMapTool: ToolSpec = {
         const page = renderMap(spec.value);
         if (!page.ok) return layoutProblems(page.errors);
         const { title, locations, connections } = spec.value;
-        const path = await writeOneshotMap(plan, title, page.value);
+        const path = await writeOneshotMap(oneshots, plan, title, page.value);
         return (
-          `Drew the full-page map for "${plan.displayName}" to ${abbreviateHome(path)} ` +
+          `Drew the full-page map for "${plan.displayName}" to ${oneshots.describe(path)} ` +
           `(${locations.length} locations, ${connections.length} connections). ` +
           "It is saved beside the plan; tell the user where it is rather than reproducing it."
         );

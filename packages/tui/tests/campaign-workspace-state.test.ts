@@ -11,16 +11,19 @@ import type { Screen } from "../src/screens/screen.ts";
 import { createCampaign } from "@scribe/core/store/campaigns.ts";
 import { createSession } from "@scribe/core/store/sessions.ts";
 import { setupRenderer, wait } from "./helpers/renderer.ts";
+import { makeNodeFs, type NodeFs } from "../src/platform/node-fs.ts";
 
 let renderer: TestRenderer;
 let captureCharFrame: () => string;
 let renderOnce: () => Promise<void>;
 let testDir: string;
+let fs: NodeFs;
 let screen: Screen | null;
 
 beforeEach(async () => {
   ({ renderer, captureCharFrame, renderOnce } = await setupRenderer({ width: 100, height: 30 }));
   testDir = await mkdtemp(join(tmpdir(), "scribe-workspace-state-"));
+  fs = makeNodeFs(testDir);
   screen = null;
 });
 
@@ -31,13 +34,14 @@ afterEach(async () => {
 });
 
 test("a campaign view immediately detaches state from a canceled pending chat", async () => {
-  const campaign = await createCampaign(testDir, { name: "Crossroads", system: "5e", description: "" });
-  await createSession(campaign, "Slow Road");
-  await createSession(campaign, "Open Road");
+  const campaign = await createCampaign(fs, { name: "Crossroads", system: "5e", description: "" });
+  await createSession(fs, campaign, "Slow Road");
+  await createSession(fs, campaign, "Open Road");
   let pendingHost: SessionChatHost | null = null;
   let rejectPending!: (error: Error) => void;
 
   screen = await makeCampaignWorkspaceScreen(renderer, {
+    campaigns: fs,
     campaign,
     onBack: () => {},
     makeSessionChat: (session, host) => {
@@ -79,11 +83,12 @@ test("a campaign view immediately detaches state from a canceled pending chat", 
 });
 
 test("a mounted chat keeps updating its state while hidden behind a campaign view", async () => {
-  const campaign = await createCampaign(testDir, { name: "Crossroads", system: "5e", description: "" });
-  await createSession(campaign, "Open Road");
+  const campaign = await createCampaign(fs, { name: "Crossroads", system: "5e", description: "" });
+  await createSession(fs, campaign, "Open Road");
   let chatHost!: SessionChatHost;
 
   screen = await makeCampaignWorkspaceScreen(renderer, {
+    campaigns: fs,
     campaign,
     onBack: () => {},
     makeSessionChat: (_session, host) => {

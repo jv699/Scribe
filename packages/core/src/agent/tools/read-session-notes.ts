@@ -18,13 +18,14 @@ export const readSessionNotesTool: ToolSpec = {
       },
     },
   },
-  create({ campaign }) {
-    if (!campaign) return null;
+  create({ campaign, workspace }) {
+    if (!campaign || !workspace) return null;
+    const { campaigns } = workspace;
     return {
       definition: readSessionNotesTool.definition,
       execute: async (args) => {
-        const session = await findSession(campaign.dir, numberArg(args, "number"));
-        return session ? await readSessionNotes(session) : "(session not found)";
+        const session = await findSession(campaigns, campaign.dir, numberArg(args, "number"));
+        return session ? await readSessionNotes(campaigns, session) : "(session not found)";
       },
     };
   },

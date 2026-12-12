@@ -1,18 +1,15 @@
-import { constants } from "node:fs";
-import { basename, dirname, join } from "node:path";
-import { mkdir, readdir, rename, type FileHandle } from "node:fs/promises";
-import type { Campaign } from "./campaigns.ts";
-import { parseFrontmatter, serializeFrontmatter, updateFrontmatterFile } from "./frontmatter.ts";
+import { baseName, dirName, joinPath, type ScribeFs } from "../platform/fs.ts";
+import { assertCampaignFolder, type Campaign } from "./campaigns.ts";
+import { parseFrontmatter, serializeFrontmatter } from "./frontmatter.ts";
 import { slugify, uniqueName } from "./naming.ts";
-import { isDirectoryNoFollow, openRegularFileNoFollow, readRegularFileNoFollow } from "./safe-files.ts";
 
 export interface Character {
   name: string;
   className: string;
   description: string;
-  /** Absolute runtime path. The filename remains stable when the character is renamed. */
+  /** Logical path in the campaigns store. The filename remains stable when the character is renamed. */
   path: string;
-  /** Raw file contents used for best-effort edit conflict detection. */
+  /** The file's version when it was read, for edit conflict detection. */
   revision: string;
 }
 
@@ -24,54 +21,46 @@ export interface CharacterInput {
 
 const CHARACTERS_DIR = "characters";
 
-function characterFromMarkdown(path: string, content: string): Character {
+function characterFromMarkdown(path: string, content: string, version: string): Character {
   const { data, body } = parseFrontmatter(content);
   return {
-    name: data["name"] ?? basename(path, ".md"),
+    name: data["name"] ?? baseName(path, ".md"),
     className: data["class"] ?? "",
     description: body.trim(),
     path,
-    revision: content,
+    revision: version,
   };
 }
 
-async function assertCharacterPath(campaign: Campaign, path: string): Promise<void> {
-  if (dirname(path) !== join(campaign.dir, CHARACTERS_DIR)) {
+async function assertCharacterPath(fs: ScribeFs, campaign: Campaign, path: string): Promise<void> {
+  if (dirName(path) !== joinPath(campaign.dir, CHARACTERS_DIR)) {
     throw new Error("Character does not belong to this campaign.");
   }
-  if (!(await isDirectoryNoFollow(campaign.dir).catch(() => false))) {
-    throw new Error("Campaign folder is unavailable.");
-  }
-  if (!(await isDirectoryNoFollow(dirname(path)).catch(() => false))) {
-    throw new Error("characters is not a safe directory.");
-  }
+  await assertCampaignFolder(fs, campaign);
 }
 
-async function ensureChildDirectory(parent: string, name: string): Promise<string> {
-  if (!(await isDirectoryNoFollow(parent).catch(() => false))) throw new Error("Campaign folder is unavailable.");
-  const path = join(parent, name);
-  await mkdir(path).catch((error: NodeJS.ErrnoException) => {
-    if (error.code !== "EEXIST") throw error;
-  });
-  if (!(await isDirectoryNoFollow(path).catch(() => false))) throw new Error(`${name} is not a safe directory.`);
-  return path;
+/** The file as it is now, refusing one that changed since `character` was read. */
+async function readUnchanged(fs: ScribeFs, character: Character, action: string): Promise<{ text: string; version: string }> {
+  const current = await fs.readText(character.path);
+  if (current?.version !== character.revision) throw new Error(`Character changed on disk; reload before ${action}.`);
+  return current;
 }
 
-export async function listCharacters(campaign: Campaign): Promise<Character[]> {
-  const charactersDir = join(campaign.dir, CHARACTERS_DIR);
+export async function listCharacters(fs: ScribeFs, campaign: Campaign): Promise<Character[]> {
+  const charactersDir = joinPath(campaign.dir, CHARACTERS_DIR);
   let entries;
   try {
-    if (!(await isDirectoryNoFollow(campaign.dir)) || !(await isDirectoryNoFollow(charactersDir))) return [];
-    entries = await readdir(charactersDir, { withFileTypes: true });
+    entries = await fs.list(charactersDir);
   } catch {
     return [];
   }
   const characters: Character[] = [];
   for (const entry of entries) {
-    if (!entry.isFile() || !entry.name.endsWith(".md")) continue;
-    const path = join(charactersDir, entry.name);
+    if (entry.kind !== "file" || !entry.name.endsWith(".md")) continue;
+    const path = joinPath(charactersDir, entry.name);
     try {
-      characters.push(characterFromMarkdown(path, await readRegularFileNoFollow(path)));
+      const read = await fs.readText(path);
+      if (read) characters.push(characterFromMarkdown(path, read.text, read.version));
     } catch {
       // Keep readable characters when one entry fails.
     }
@@ -81,52 +70,44 @@ export async function listCharacters(campaign: Campaign): Promise<Character[]> {
   );
 }
 
-export async function createCharacter(campaign: Campaign, input: CharacterInput): Promise<Character> {
-  const charactersDir = await ensureChildDirectory(campaign.dir, CHARACTERS_DIR);
-  const existing = await readdir(charactersDir);
+export async function createCharacter(fs: ScribeFs, campaign: Campaign, input: CharacterInput): Promise<Character> {
+  await assertCampaignFolder(fs, campaign);
+  const charactersDir = joinPath(campaign.dir, CHARACTERS_DIR);
+  await fs.makeDir(charactersDir);
+  const existing = (await fs.list(charactersDir)).map((entry) => entry.name);
   const base = slugify(input.name) || "character";
   const fileName = uniqueName(base, existing, { ext: ".md", separator: "-" });
-  const path = join(charactersDir, fileName);
+  const path = joinPath(charactersDir, fileName);
   const content = serializeFrontmatter({ name: input.name, class: input.className }, `${input.description.trim()}\n`);
-  let file: FileHandle | undefined;
-  try {
-    file = await openRegularFileNoFollow(
-      path,
-      constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL,
-      0o666,
-    );
-    await file.writeFile(content, "utf8");
-  } finally {
-    await file?.close();
-  }
-  return characterFromMarkdown(path, content);
+  const version = await fs.writeText(path, content, { expected: null });
+  return characterFromMarkdown(path, content, version);
 }
 
 export async function updateCharacter(
+  fs: ScribeFs,
   campaign: Campaign,
   character: Character,
   input: CharacterInput,
 ): Promise<Character> {
-  await assertCharacterPath(campaign, character.path);
-  const current = await readRegularFileNoFollow(character.path);
-  if (current !== character.revision) throw new Error("Character changed on disk; reload before saving.");
-  const next = await updateFrontmatterFile(character.path, (data) => ({
-    data: { ...data, name: input.name, class: input.className },
-    body: `${input.description.trim()}\n`,
-  }));
-  return characterFromMarkdown(character.path, serializeFrontmatter(next.data, next.body));
+  await assertCharacterPath(fs, campaign, character.path);
+  const current = await readUnchanged(fs, character, "saving");
+  const { data } = parseFrontmatter(current.text);
+  const content = serializeFrontmatter(
+    { ...data, name: input.name, class: input.className },
+    `${input.description.trim()}\n`,
+  );
+  const version = await fs.writeText(character.path, content, { expected: current.version });
+  return characterFromMarkdown(character.path, content, version);
 }
 
-export async function trashCharacter(campaign: Campaign, character: Character): Promise<void> {
-  await assertCharacterPath(campaign, character.path);
-  const current = await readRegularFileNoFollow(character.path);
-  if (current !== character.revision) throw new Error("Character changed on disk; reload before removing.");
-  const scribeDir = await ensureChildDirectory(campaign.dir, ".scribe");
-  const trashRoot = await ensureChildDirectory(scribeDir, "trash");
-  const trashDir = await ensureChildDirectory(trashRoot, "characters");
-  const existing = await readdir(trashDir);
-  const original = basename(character.path);
+export async function trashCharacter(fs: ScribeFs, campaign: Campaign, character: Character): Promise<void> {
+  await assertCharacterPath(fs, campaign, character.path);
+  await readUnchanged(fs, character, "removing");
+  const trashDir = joinPath(campaign.dir, ".scribe", "trash", CHARACTERS_DIR);
+  await fs.makeDir(trashDir);
+  const existing = (await fs.list(trashDir)).map((entry) => entry.name);
+  const original = baseName(character.path);
   const stem = original.endsWith(".md") ? original.slice(0, -3) : original;
   const target = uniqueName(stem, existing, { ext: ".md", separator: "-" });
-  await rename(character.path, join(trashDir, target));
+  await fs.move(character.path, joinPath(trashDir, target));
 }

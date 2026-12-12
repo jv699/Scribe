@@ -1,6 +1,5 @@
 /** Flat `key: value` frontmatter; deliberately not YAML. */
-import { constants } from "node:fs";
-import { openRegularFileNoFollow } from "./safe-files.ts";
+import { baseName, type ScribeFs } from "../platform/fs.ts";
 
 export interface FrontmatterDoc {
   data: Record<string, string>;
@@ -51,26 +50,20 @@ export function serializeFrontmatter(data: Record<string, string>, body: string)
   return lines.join("\n") + body.replace(/^\n+/, "");
 }
 
+/**
+ * Read a file, transform its frontmatter and body, and write it back — only
+ * if nothing changed it in between (a `ConflictError` otherwise). Returns
+ * what was written and its new version.
+ */
 export async function updateFrontmatterFile(
+  fs: ScribeFs,
   path: string,
   update: (data: Record<string, string>, body: string) => FrontmatterDoc,
-): Promise<FrontmatterDoc> {
-  // One descriptor prevents a symlink swap between the read and write.
-  const file = await openRegularFileNoFollow(path, constants.O_RDWR);
-  try {
-    const { data, body } = parseFrontmatter(await file.readFile("utf8"));
-    const next = update(data, body);
-    const content = Buffer.from(serializeFrontmatter(next.data, next.body), "utf8");
-
-    await file.truncate(0);
-    let offset = 0;
-    while (offset < content.length) {
-      const { bytesWritten } = await file.write(content, offset, content.length - offset, offset);
-      if (bytesWritten === 0) throw new Error("could not finish writing frontmatter file");
-      offset += bytesWritten;
-    }
-    return next;
-  } finally {
-    await file.close();
-  }
+): Promise<FrontmatterDoc & { version: string }> {
+  const current = await fs.readText(path);
+  if (!current) throw new Error(`${baseName(path)} doesn't exist`);
+  const { data, body } = parseFrontmatter(current.text);
+  const next = update(data, body);
+  const version = await fs.writeText(path, serializeFrontmatter(next.data, next.body), { expected: current.version });
+  return { ...next, version };
 }

@@ -3,11 +3,9 @@
  * prompt and one markdown file per model. Written as each model finishes, so
  * a run that cost money is on disk even if the user leaves straight away.
  */
-import { join } from "node:path";
-import { mkdir } from "node:fs/promises";
+import { ConflictError, joinPath, type ScribeFs } from "../platform/fs.ts";
 import { serializeFrontmatter } from "./frontmatter.ts";
-import { slugify, today } from "./naming.ts";
-import { createUniqueMarkdown } from "./safe-files.ts";
+import { createUniqueMarkdown, slugify, today } from "./naming.ts";
 
 /** How much of the prompt names the run folder. */
 const PROMPT_SLUG_LENGTH = 40;
@@ -26,26 +24,31 @@ export interface BenchResult {
   body: string;
 }
 
-/** Create `<date>-<prompt slug>/` with its `prompt.md`; returns the folder. */
-export async function createBenchRunFolder(benchDir: string, prompt: string, models: number): Promise<string> {
-  await mkdir(benchDir, { recursive: true });
+/**
+ * Create `<date>-<prompt slug>/` with its `prompt.md`; returns the folder, a
+ * logical path in the bench store. A name already in use (by anything) is
+ * passed over, and creating `prompt.md` exclusively is what claims the folder,
+ * so two runs started together each get their own.
+ */
+export async function createBenchRunFolder(fs: ScribeFs, prompt: string, models: number): Promise<string> {
   const slug = slugify(prompt.slice(0, PROMPT_SLUG_LENGTH)) || "run";
   const stem = `${today()}-${slug}`;
+  const taken = new Set((await fs.list("")).map((entry) => entry.name));
+  const content = serializeFrontmatter({ date: today(), models: String(models) }, `${prompt.trim()}\n`);
   for (let suffix = 1; ; suffix++) {
-    const folder = join(benchDir, suffix === 1 ? stem : `${stem}-${suffix}`);
+    const folder = suffix === 1 ? stem : `${stem}-${suffix}`;
+    if (taken.has(folder)) continue;
     try {
-      await mkdir(folder);
+      await fs.writeText(joinPath(folder, "prompt.md"), content, { expected: null });
+      return folder;
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "EEXIST") continue;
-      throw error;
+      if (!(error instanceof ConflictError)) throw error;
     }
-    await createUniqueMarkdown(folder, "prompt", serializeFrontmatter({ date: today(), models: String(models) }, `${prompt.trim()}\n`));
-    return folder;
   }
 }
 
 /** Write one model's result beside the prompt; the same model twice gets `-2`. */
-export async function writeBenchResult(folder: string, result: BenchResult): Promise<string> {
+export async function writeBenchResult(fs: ScribeFs, folder: string, result: BenchResult): Promise<string> {
   const data: Record<string, string> = {
     model: result.model,
     baseUrl: result.baseUrl,
@@ -58,5 +61,5 @@ export async function writeBenchResult(folder: string, result: BenchResult): Pro
   data["toolCalls"] = String(result.toolCalls);
   const stem = slugify(result.model) || "model";
   // "prompt" is taken by the run's own prompt file.
-  return createUniqueMarkdown(folder, stem === "prompt" ? "prompt-model" : stem, serializeFrontmatter(data, `${result.body.trim()}\n`));
+  return createUniqueMarkdown(fs, folder, stem === "prompt" ? "prompt-model" : stem, serializeFrontmatter(data, `${result.body.trim()}\n`));
 }

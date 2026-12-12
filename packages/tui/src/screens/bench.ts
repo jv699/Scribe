@@ -25,7 +25,8 @@ import { checkProvider as checkProviderDefault, type ProviderFields } from "@scr
 import { listModelInfos, resolveProvider } from "@scribe/core/provider/openai.ts";
 import { tokenPrices } from "@scribe/core/provider/pricing.ts";
 import type { ModelInfo } from "@scribe/core/provider/types.ts";
-import { abbreviateHome, showsThinking, type Settings } from "@scribe/core/store/settings.ts";
+import { showsThinking, type Settings } from "@scribe/core/store/settings.ts";
+import type { Workspace } from "@scribe/core/platform/fs.ts";
 import { theme } from "../theme.ts";
 import {
   makeFlightDeck,
@@ -46,6 +47,8 @@ const CONFIRM_MODEL_LINES = 6;
 
 export interface BenchScreenOptions {
   settings: Settings;
+  /** Where runs are saved (its `bench` store). */
+  workspace: Workspace;
   onBack: () => void;
   /** Injectable for tests; defaults to the real connection check. */
   checkProvider?: (fields: ProviderFields) => Promise<string | null>;
@@ -82,7 +85,8 @@ function priceLine(model: BenchModel): string {
   return `${perMillion(prices.promptPerToken)} in / ${perMillion(prices.completionPerToken)} out per 1M`;
 }
 
-export function benchConfirmBody(ready: readonly BenchModel[], inputChars: number, benchDir: string): string {
+/** `where` is the results folder as the user knows it. */
+export function benchConfirmBody(ready: readonly BenchModel[], inputChars: number, where: string): string {
   const nameWidth = Math.min(24, Math.max(...ready.map((model) => modelLabel(model).length)));
   const lines = ready
     .slice(0, CONFIRM_MODEL_LINES)
@@ -102,7 +106,7 @@ export function benchConfirmBody(ready: readonly BenchModel[], inputChars: numbe
       "Tool calls resend the conversation, so expect several times that.",
     );
   }
-  lines.push(`Results are saved to ${abbreviateHome(benchDir)}.`);
+  lines.push(`Results are saved to ${where}.`);
   return lines.join("\n");
 }
 
@@ -346,7 +350,7 @@ export async function makeBenchScreen(renderer: CliRenderer, options: BenchScree
     modalOpen = true;
     let systemPrompt: string;
     try {
-      systemPrompt = await prepareBenchPrompt(settings);
+      systemPrompt = await prepareBenchPrompt(options.workspace);
     } catch (error) {
       modalOpen = false;
       return deck?.refuse(`Couldn't prepare the run: ${errorMessage(error)}`);
@@ -355,7 +359,7 @@ export async function makeBenchScreen(renderer: CliRenderer, options: BenchScree
     showConfirmDialog(renderer, {
       width: 68,
       title: `Run ${plural(ready.length, "model")} on this prompt?`,
-      body: benchConfirmBody(ready, systemPrompt.length + prompt.length, settings.benchDir),
+      body: benchConfirmBody(ready, systemPrompt.length + prompt.length, options.workspace.bench.describe("")),
       confirmLabel: "Run",
       onConfirm: () => launch(prompt, systemPrompt, ready),
       onClose: () => {
@@ -369,7 +373,7 @@ export async function makeBenchScreen(renderer: CliRenderer, options: BenchScree
     if (disposed) return;
     for (const unsubscribe of unsubscribes) unsubscribe();
     editing.clear();
-    bench = startBench({ prompt, systemPrompt, models: ready, settings });
+    bench = startBench({ prompt, systemPrompt, models: ready, workspace: options.workspace });
     unsubscribes = bench.runs.map((run) => run.subscribe(scheduleRefresh));
     // Elapsed times tick even when nothing streams.
     if (!ticker) ticker = setInterval(scheduleRefresh, 1000);

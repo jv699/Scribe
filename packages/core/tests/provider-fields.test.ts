@@ -4,6 +4,9 @@ import { DEFAULT_BASE_URL, DEFAULT_MODEL, resolveProvider } from "../src/provide
 import { tokenPrices, usageCost } from "../src/provider/pricing.ts";
 import { dropUnfinishedAssistant, toolCallIds } from "../src/agent/loop.ts";
 import type { ChatMessage } from "../src/provider/types.ts";
+import { useEnvKeys } from "./helpers/platform.ts";
+
+useEnvKeys();
 
 const VAR = "SCRIBE_TEST_RESOLVE_KEY";
 

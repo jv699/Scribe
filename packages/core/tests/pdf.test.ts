@@ -1,7 +1,18 @@
 import { describe, expect, test } from "bun:test";
 
 import { PAGE_HEIGHT, PAGE_WIDTH, parseMapSpec, renderMap } from "../src/map.ts";
-import { isScribePlanPdf, parseMarkdown, renderPlanPdf, textWidth, toWinAnsi } from "../src/pdf.ts";
+import {
+  isScribePlanPdf,
+  parseMarkdown as parseWith,
+  renderPlanPdf as renderWith,
+  textWidth,
+  toWinAnsi,
+  type PlanPdfInput,
+} from "../src/pdf.ts";
+import { bunMarkdown } from "./helpers/platform.ts";
+
+const parseMarkdown = (markdown: string) => parseWith(markdown, bunMarkdown);
+const renderPlanPdf = (input: PlanPdfInput) => renderWith(input, bunMarkdown);
 
 /** The PDF as text; Scribe's PDFs are 7-bit throughout. */
 function source(bytes: Uint8Array): string {

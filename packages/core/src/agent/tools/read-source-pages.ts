@@ -28,12 +28,13 @@ export const readSourcePagesTool: ToolSpec = {
       },
     },
   },
-  create({ sourcesDir }) {
-    if (!sourcesDir) return null;
+  create({ workspace }) {
+    if (!workspace) return null;
+    const { sources } = workspace;
     return {
       definition: readSourcePagesTool.definition,
       execute: async (args) => {
-        await indexSources(sourcesDir);
+        await indexSources(sources);
 
         const document = stringArg(args, "document").trim();
         const from = numberArg(args, "from");
@@ -43,7 +44,7 @@ export const readSourcePagesTool: ToolSpec = {
         if (document === "") return "(name a document — call list_sources to see what is available)";
         if (!Number.isFinite(from)) return "(give a first page number)";
 
-        const result = await readSourcePages(sourcesDir, document, from, to);
+        const result = await readSourcePages(sources, document, from, to);
         if (!result) return "(no such source document — call list_sources to see what is available)";
 
         return `${result.doc.title} (${result.doc.system}):\n\n${result.text}`;

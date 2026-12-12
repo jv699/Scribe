@@ -1,19 +1,28 @@
-/** PDF extraction stays in this module; callers identify documents by slug or title, never path. */
-import type { Stats } from "node:fs";
-import { basename, dirname, extname, join } from "node:path";
-import { readdir, readFile, stat } from "node:fs/promises";
+/**
+ * The source-document library: PDFs in the sources store, `<System>/Book.pdf`
+ * (loose ones filed under "Unsorted"), each with a page-text cache beside it
+ * in `extracted/`. Callers identify documents by slug or title, never path.
+ *
+ * Two parts: `extractPdfPages` turns PDF bytes into page text (this module is
+ * the only one that imports `unpdf`), and the rest decides where the cache
+ * lives and when it is stale, through `ScribeFs` alone.
+ */
 import { extractText } from "unpdf";
+import { baseName, dirName, extName, isUnsafePath, joinPath, type FsEntry, type ScribeFs } from "../platform/fs.ts";
 import { parseFrontmatter, serializeFrontmatter } from "./frontmatter.ts";
 import { slugify, uniqueName } from "./naming.ts";
-import { atomicReplaceRegularFile, isDirectoryNoFollow, readRegularFileNoFollow } from "./safe-files.ts";
 
 export interface SourceDoc {
   slug: string;
   title: string;
   system: string;
+  /** Logical paths in the sources store. */
   pdfPath: string;
   cachePath: string;
   pages: number;
+  /** The PDF as `ScribeFs.list` reported it when the library was scanned: what staleness is judged by. */
+  size: number;
+  modified: string;
 }
 
 export interface SourceHit {
@@ -28,82 +37,93 @@ const UNSORTED = "Unsorted";
 const MAX_PAGE_SPAN = 10;
 const EXTRACT_CONCURRENCY = 3;
 
-async function readCache(path: string): Promise<string> {
-  const cacheDir = dirname(path);
-  if (!(await isDirectoryNoFollow(cacheDir))) {
-    throw new Error("source cache directory is not a regular directory");
-  }
-  return readRegularFileNoFollow(path);
+/** A PDF's page text, page 1 first. Throws when the bytes aren't a PDF it can read. */
+export async function extractPdfPages(bytes: Uint8Array): Promise<{ totalPages: number; pages: string[] }> {
+  // A copy: the parser may take over (detach) the buffer it is given.
+  const extracted = await extractText(new Uint8Array(bytes), { mergePages: false });
+  return { totalPages: extracted.totalPages, pages: extracted.text };
 }
 
-async function writeCache(path: string, content: string): Promise<boolean> {
-  // A sibling temporary keeps a failed refresh from truncating a good cache.
-  return atomicReplaceRegularFile(path, content);
-}
-
-function cacheMatchesPdf(data: Record<string, string>, pdf: Stats): boolean {
-  const cachedSize = Number(data["size"]);
-  const cachedMtime = Number(data["mtime"]);
-  return (
-    Number.isFinite(cachedSize) &&
-    Number.isFinite(cachedMtime) &&
-    cachedSize === pdf.size &&
-    cachedMtime === pdf.mtimeMs
-  );
-}
-
-async function readFreshCache(doc: SourceDoc): Promise<ReturnType<typeof parseFrontmatter> | null> {
+/** The cache file's text, or null when there is none (or it can't be read safely). */
+async function readCache(fs: ScribeFs, path: string): Promise<string | null> {
   try {
-    const pdf = await stat(doc.pdfPath);
-    const parsed = parseFrontmatter(await readCache(doc.cachePath));
-    return cacheMatchesPdf(parsed.data, pdf) ? parsed : null;
+    return (await fs.readText(path))?.text ?? null;
   } catch {
     return null;
   }
 }
 
+/**
+ * Whether a cache was made from the PDF as it is now: the same size and
+ * modification stamp. Stamps compare as text, or as numbers when both are
+ * (a stamp written as `1767323045000` matches one listed as `1767323045000.0`).
+ */
+function cacheMatchesPdf(data: Record<string, string>, pdf: { size: number; modified: string }): boolean {
+  const cachedSize = Number(data["size"]);
+  const cachedMtime = data["mtime"];
+  if (!Number.isFinite(cachedSize) || cachedSize !== pdf.size) return false;
+  // A backend that reports no stamp never has a fresh cache.
+  if (cachedMtime === undefined || pdf.modified === "") return false;
+  if (cachedMtime === pdf.modified) return true;
+  const cachedNumber = Number(cachedMtime);
+  const listedNumber = Number(pdf.modified);
+  return cachedMtime.trim() !== "" && Number.isFinite(cachedNumber) && cachedNumber === listedNumber;
+}
+
+async function readFreshCache(fs: ScribeFs, doc: SourceDoc): Promise<ReturnType<typeof parseFrontmatter> | null> {
+  const cache = await readCache(fs, doc.cachePath);
+  if (cache === null) return null;
+  const parsed = parseFrontmatter(cache);
+  return cacheMatchesPdf(parsed.data, doc) ? parsed : null;
+}
+
 function isPdf(name: string): boolean {
-  return extname(name).toLowerCase() === ".pdf";
+  return extName(name).toLowerCase() === ".pdf";
 }
 
 interface DiscoveredPdf {
   system: string;
   pdfPath: string;
   fileName: string;
+  size: number;
+  modified: string;
 }
 
-async function discoverPdfs(sourcesDir: string): Promise<DiscoveredPdf[]> {
-  let topEntries;
+/** A folder's entries in name order, or none when it can't be listed. */
+async function sortedEntries(fs: ScribeFs, dir: string): Promise<FsEntry[] | null> {
   try {
-    topEntries = await readdir(sourcesDir, { withFileTypes: true });
+    return (await fs.list(dir)).sort((a, b) => a.name.localeCompare(b.name));
   } catch {
-    return [];
+    return null;
   }
-  topEntries = topEntries.slice().sort((a, b) => a.name.localeCompare(b.name));
+}
+
+function discovered(system: string, dir: string, entry: FsEntry): DiscoveredPdf {
+  return {
+    system,
+    pdfPath: joinPath(dir, entry.name),
+    fileName: entry.name,
+    size: entry.size ?? 0,
+    modified: entry.modified ?? "",
+  };
+}
+
+async function discoverPdfs(fs: ScribeFs): Promise<DiscoveredPdf[]> {
+  const topEntries = await sortedEntries(fs, "");
+  if (!topEntries) return [];
 
   const results: DiscoveredPdf[] = [];
 
   for (const entry of topEntries) {
-    if (entry.isFile() && isPdf(entry.name)) {
-      results.push({ system: UNSORTED, pdfPath: join(sourcesDir, entry.name), fileName: entry.name });
-    }
+    if (entry.kind === "file" && isPdf(entry.name)) results.push(discovered(UNSORTED, "", entry));
   }
 
   for (const entry of topEntries) {
-    if (!entry.isDirectory() || entry.name.startsWith(".") || entry.name === EXTRACTED_DIR) continue;
-
-    const sysDir = join(sourcesDir, entry.name);
-    let subEntries;
-    try {
-      subEntries = await readdir(sysDir, { withFileTypes: true });
-    } catch {
-      continue;
-    }
-    subEntries = subEntries.slice().sort((a, b) => a.name.localeCompare(b.name));
+    if (entry.kind !== "dir" || entry.name.startsWith(".") || entry.name === EXTRACTED_DIR) continue;
+    const subEntries = await sortedEntries(fs, entry.name);
+    if (!subEntries) continue;
     for (const sub of subEntries) {
-      if (sub.isFile() && isPdf(sub.name)) {
-        results.push({ system: entry.name, pdfPath: join(sysDir, sub.name), fileName: sub.name });
-      }
+      if (sub.kind === "file" && isPdf(sub.name)) results.push(discovered(entry.name, entry.name, sub));
     }
   }
 
@@ -114,14 +134,14 @@ async function discoverPdfs(sourcesDir: string): Promise<DiscoveredPdf[]> {
  * Assigns globally unique, deterministic slugs before filtering by system, so
  * scoped and unscoped calls agree on document identity.
  */
-async function buildIndex(sourcesDir: string, systemFilter?: string): Promise<SourceDoc[]> {
-  const discovered = await discoverPdfs(sourcesDir);
+async function buildIndex(fs: ScribeFs, systemFilter?: string): Promise<SourceDoc[]> {
+  const found = await discoverPdfs(fs);
   const assigned: string[] = [];
   const docs: SourceDoc[] = [];
 
-  for (const found of discovered) {
-    const containerDir = dirname(found.pdfPath);
-    const title = basename(found.fileName, extname(found.fileName));
+  for (const pdf of found) {
+    const containerDir = dirName(pdf.pdfPath);
+    const title = baseName(pdf.fileName, extName(pdf.fileName));
     const desired = slugify(title) || "document";
     const slug = uniqueName(desired, assigned, { separator: "-" });
     assigned.push(slug);
@@ -129,10 +149,12 @@ async function buildIndex(sourcesDir: string, systemFilter?: string): Promise<So
     docs.push({
       slug,
       title,
-      system: found.system,
-      pdfPath: found.pdfPath,
-      cachePath: join(containerDir, EXTRACTED_DIR, `${slug}.md`),
+      system: pdf.system,
+      pdfPath: pdf.pdfPath,
+      cachePath: joinPath(containerDir, EXTRACTED_DIR, `${slug}.md`),
       pages: 0,
+      size: pdf.size,
+      modified: pdf.modified,
     });
   }
 
@@ -140,18 +162,18 @@ async function buildIndex(sourcesDir: string, systemFilter?: string): Promise<So
   return docs.filter((doc) => doc.system.toLowerCase() === systemFilter.toLowerCase());
 }
 
-export async function listSystems(sourcesDir: string): Promise<string[]> {
-  const docs = await buildIndex(sourcesDir);
+export async function listSystems(fs: ScribeFs): Promise<string[]> {
+  const docs = await buildIndex(fs);
   const systems = new Set<string>();
   for (const doc of docs) systems.add(doc.system);
   return Array.from(systems).sort((a, b) => a.localeCompare(b));
 }
 
 /** Reads page counts from fresh caches without extracting PDFs. */
-export async function listSources(sourcesDir: string, system?: string): Promise<SourceDoc[]> {
-  const docs = await buildIndex(sourcesDir, system);
+export async function listSources(fs: ScribeFs, system?: string): Promise<SourceDoc[]> {
+  const docs = await buildIndex(fs, system);
   for (const doc of docs) {
-    const fresh = await readFreshCache(doc);
+    const fresh = await readFreshCache(fs, doc);
     if (fresh) {
       const { data } = fresh;
       const pages = Number(data["pages"]);
@@ -174,36 +196,21 @@ async function mapWithConcurrency<T>(items: readonly T[], limit: number, fn: (it
   await Promise.all(workers);
 }
 
-async function indexOne(doc: SourceDoc): Promise<void> {
-  let st;
-  try {
-    st = await stat(doc.pdfPath);
-  } catch {
-    return; // The PDF may vanish after discovery.
-  }
-
-  let cached: Record<string, string> | null = null;
-  try {
-    cached = parseFrontmatter(await readCache(doc.cachePath)).data;
-  } catch {
-    cached = null;
-  }
-
-  if (cached) {
-    if (cacheMatchesPdf(cached, st)) {
-      const pages = Number(cached["pages"]);
-      doc.pages = Number.isFinite(pages) ? pages : 0;
-      return;
-    }
+async function indexOne(fs: ScribeFs, doc: SourceDoc): Promise<void> {
+  const cache = await readCache(fs, doc.cachePath);
+  const cached = cache === null ? null : parseFrontmatter(cache).data;
+  if (cached && cacheMatchesPdf(cached, doc)) {
+    const pages = Number(cached["pages"]);
+    doc.pages = Number.isFinite(pages) ? pages : 0;
+    return;
   }
 
   let totalPages: number;
   let pages: string[];
   try {
-    const buf = await readFile(doc.pdfPath);
-    const extracted = await extractText(new Uint8Array(buf), { mergePages: false });
-    totalPages = extracted.totalPages;
-    pages = extracted.text;
+    const bytes = await fs.readBytes(doc.pdfPath);
+    if (bytes === null) return; // The PDF may vanish after discovery.
+    ({ totalPages, pages } = await extractPdfPages(bytes));
   } catch {
     // Keep the old cache as recoverable derived data, but mark this document
     // unavailable until a later extraction refreshes its source fingerprint.
@@ -213,24 +220,30 @@ async function indexOne(doc: SourceDoc): Promise<void> {
 
   const body = pages.map((text, i) => `<!-- page ${i + 1} -->\n${text.trim()}`).join("\n\n") + "\n";
   const frontmatter = {
-    source: basename(doc.pdfPath),
+    source: baseName(doc.pdfPath),
     slug: doc.slug,
     title: doc.title,
     system: doc.system,
     pages: String(totalPages),
-    size: String(st.size),
-    mtime: String(st.mtimeMs),
+    size: String(doc.size),
+    mtime: doc.modified,
   };
 
-  const written = await writeCache(doc.cachePath, serializeFrontmatter(frontmatter, body));
-  if (!written) return;
+  try {
+    // An unconditional write replaces the cache whole, so a failed refresh can't truncate a good one.
+    await fs.writeText(doc.cachePath, serializeFrontmatter(frontmatter, body));
+  } catch (error) {
+    // An `extracted` that isn't a real folder: leave the document unavailable.
+    if (isUnsafePath(error)) return;
+    throw error;
+  }
   doc.pages = totalPages;
 }
 
 /** Refreshes stale caches with bounded concurrency. */
-export async function indexSources(sourcesDir: string, system?: string): Promise<SourceDoc[]> {
-  const docs = await buildIndex(sourcesDir, system);
-  await mapWithConcurrency(docs, EXTRACT_CONCURRENCY, indexOne);
+export async function indexSources(fs: ScribeFs, system?: string): Promise<SourceDoc[]> {
+  const docs = await buildIndex(fs, system);
+  await mapWithConcurrency(docs, EXTRACT_CONCURRENCY, (doc) => indexOne(fs, doc));
   return docs.sort((a, b) => a.title.localeCompare(b.title));
 }
 
@@ -276,7 +289,7 @@ function buildSnippet(text: string, terms: readonly string[]): string {
 }
 
 export async function searchSources(
-  sourcesDir: string,
+  fs: ScribeFs,
   query: string,
   opts?: { system?: string; limit?: number },
 ): Promise<SourceHit[]> {
@@ -285,7 +298,7 @@ export async function searchSources(
   if (queryTerms.length === 0) return [];
 
   // Avoid reopening each cache through listSources before reading its body.
-  const docs = await buildIndex(sourcesDir, opts?.system);
+  const docs = await buildIndex(fs, opts?.system);
   docs.sort((a, b) => a.title.localeCompare(b.title));
 
   interface PageEntry {
@@ -296,7 +309,7 @@ export async function searchSources(
   }
   const allPages: PageEntry[] = [];
   for (const doc of docs) {
-    const fresh = await readFreshCache(doc);
+    const fresh = await readFreshCache(fs, doc);
     if (!fresh) continue;
     const { data, body } = fresh;
     const pages = Number(data["pages"]);
@@ -365,16 +378,16 @@ export async function searchSources(
 }
 
 export async function readSourcePages(
-  sourcesDir: string,
+  fs: ScribeFs,
   slug: string,
   from: number,
   to: number,
 ): Promise<{ doc: SourceDoc; text: string } | null> {
-  const docs = await listSources(sourcesDir);
+  const docs = await listSources(fs);
   const doc = docs.find((d) => d.slug === slug) ?? docs.find((d) => d.title.toLowerCase() === slug.toLowerCase());
   if (!doc || doc.pages < 1) return null;
 
-  const fresh = await readFreshCache(doc);
+  const fresh = await readFreshCache(fs, doc);
   if (!fresh) return null;
   const { body } = fresh;
   const pages = splitCachePages(body);

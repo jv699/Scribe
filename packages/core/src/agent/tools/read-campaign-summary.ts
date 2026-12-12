@@ -14,11 +14,12 @@ export const readCampaignSummaryTool: ToolSpec = {
       parameters: { type: "object", properties: {} },
     },
   },
-  create({ campaign }) {
-    if (!campaign) return null;
+  create({ campaign, workspace }) {
+    if (!campaign || !workspace) return null;
+    const { campaigns } = workspace;
     return {
       definition: readCampaignSummaryTool.definition,
-      execute: async () => (await freshCampaign(campaign)).storySoFar || "(no story yet)",
+      execute: async () => (await freshCampaign(campaigns, campaign)).storySoFar || "(no story yet)",
     };
   },
 };

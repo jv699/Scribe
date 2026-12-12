@@ -3,6 +3,7 @@
  * the Settings screen and ScribeBench's model entries, so both refuse the same
  * fields with the same words and both enforce "never store keys".
  */
+import { keyFor } from "../platform/keys.ts";
 import { resolveProvider, testConnection, type ProviderFields } from "./openai.ts";
 import type { ReasoningEffort } from "./types.ts";
 
@@ -15,10 +16,11 @@ const KEY_PREFIX = /^(sk|pk|gsk|xai|key)[-_]/i;
 
 /**
  * Whether the "env var" field holds a pasted key rather than a variable's
- * name. A name that resolves in this environment is always taken as a name.
+ * name. A name that resolves in this environment (the host's `KeySource`) is
+ * always taken as a name.
  */
 export function looksLikeApiKey(value: string): boolean {
-  if (process.env[value] !== undefined) return false;
+  if (keyFor(value) !== undefined) return false;
   if (KEY_PREFIX.test(value)) return true;
   return value.length >= 20 && /[a-z]/.test(value) && /\d/.test(value);
 }
@@ -44,7 +46,7 @@ export function keyVarProblem(apiKeyEnv: string): string | null {
 /** Why a named key variable can't supply a key (it isn't set), or null. Blank names no variable. */
 export function keyVarUnsetProblem(apiKeyEnv: string): string | null {
   const name = apiKeyEnv.trim();
-  if (name === "" || process.env[name] !== undefined) return null;
+  if (name === "" || keyFor(name) !== undefined) return null;
   return `The environment variable ${name} is not set. Export it, then restart Scribe.`;
 }
 

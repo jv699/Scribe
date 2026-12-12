@@ -1,7 +1,8 @@
 /**
  * Tools combine a model-facing definition with a context-bound factory.
  * Model arguments must identify resources, never supply filesystem paths;
- * tools resolve paths through `src/store/`.
+ * tools resolve them through `src/store/`, onto the workspace's stores, and
+ * the backend behind each store confines every path to its root.
  */
 import type { ToolDefinition } from "../../provider/types.ts";
 import type { Campaign } from "../../store/campaigns.ts";
@@ -10,6 +11,8 @@ import type { SavedOneshot } from "../../store/oneshots.ts";
 import type { AskChannel } from "../ask.ts";
 import type { NameService } from "../../names/index.ts";
 import type { AgentTool } from "../loop.ts";
+import type { MarkdownRenderer } from "../../pdf.ts";
+import type { Workspace } from "../../platform/fs.ts";
 
 export type { AgentTool, ToolDefinition };
 
@@ -21,16 +24,22 @@ export interface ActiveOneshot {
 
 /** Fields are optional so context-free tools can resolve without a campaign. */
 export interface ToolContext {
+  /**
+   * Where everything lives: campaign tools use its `campaigns` store, the
+   * Drafting Table's its `oneshots`, the source tools its `sources`. Without
+   * one, every tool that reads or writes files is omitted.
+   */
+  workspace?: Workspace;
   campaign?: Campaign;
   session?: Session;
-  oneshotsDir?: string;
   activeOneshot?: ActiveOneshot;
-  sourcesDir?: string;
   defaultSystem?: string;
   /** Without a channel, ask_user is omitted. */
   ask?: AskChannel;
   /** Without a service, generate_names is omitted. One per chat: it remembers names already given. */
   names?: NameService;
+  /** The host's markdown parser, which PDF export needs; without one, export_pdf is omitted. */
+  renderMarkdown?: MarkdownRenderer;
 }
 
 export interface ToolSpec {

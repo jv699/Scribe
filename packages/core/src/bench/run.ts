@@ -6,7 +6,7 @@
 import { buildBenchSystemPrompt } from "../agent/context.ts";
 import { toolsFor } from "../agent/agents.ts";
 import { makeNameService } from "../names/index.ts";
-import { log, logContent, logError } from "../log.ts";
+import { log, logContent, logError } from "../platform/logger.ts";
 import { dropUnfinishedAssistant, runAgent } from "../agent/loop.ts";
 import { toolLabel, toolPastLabel } from "../agent/tools/index.ts";
 import { errorMessage } from "../format.ts";
@@ -15,7 +15,7 @@ import { baseUrlOrDefault, createOpenAIProvider, modelOrDefault, ProviderHttpErr
 import { tokenPrices, usageCost } from "../provider/pricing.ts";
 import type { ChatMessage, ChatProvider, ModelInfo, UsageInfo } from "../provider/types.ts";
 import { createBenchRunFolder, writeBenchResult } from "../store/bench.ts";
-import type { Settings } from "../store/settings.ts";
+import type { Workspace } from "../platform/fs.ts";
 import { indexSources } from "../store/sources.ts";
 
 /** A model that hasn't answered in this long is stopped, so a stuck stream can't bill forever. */
@@ -101,7 +101,7 @@ export interface Bench {
   readonly runs: readonly BenchRun[];
   /** Resolves once every run has settled and its result file is written. */
   readonly done: Promise<void>;
-  /** Where results go; null until created, or when it couldn't be. */
+  /** Where results go, a folder in the bench store; null until created, or when it couldn't be. */
   readonly folder: () => string | null;
   cancelAll(): void;
 }
@@ -110,7 +110,8 @@ export interface StartBenchOptions {
   prompt: string;
   /** Every model given runs; the caller picks the ready ones. */
   models: readonly BenchModel[];
-  settings: Settings;
+  /** Its `bench` store is where results are saved, each run in a folder of its own. */
+  workspace: Workspace;
   createProvider?: (model: BenchModel) => ChatProvider;
   /**
    * The system prompt, when the caller already built it (after indexing the
@@ -146,7 +147,7 @@ interface MutableRun extends BenchRun {
   note(text: string, tone: "muted" | "danger"): void;
 }
 
-function makeRun(model: BenchModel, settings: Settings, timeoutMs: number, now: () => number): MutableRun {
+function makeRun(model: BenchModel, workspace: Workspace, timeoutMs: number, now: () => number): MutableRun {
   const listeners = new Set<() => void>();
   const controller = new AbortController();
   const messages: ChatMessage[] = [];
@@ -288,7 +289,7 @@ function makeRun(model: BenchModel, settings: Settings, timeoutMs: number, now: 
             systemPrompt,
             // Offline names only: every model draws from the same source, with no
             // network or rate limit in the comparison.
-            tools: toolsFor("bench", { sourcesDir: settings.sourcesDir, names: makeNameService() }),
+            tools: toolsFor("bench", { workspace, names: makeNameService() }),
             signal: controller.signal,
             onMessage: (message) => {
               messages.push(message);
@@ -360,7 +361,7 @@ function makeRun(model: BenchModel, settings: Settings, timeoutMs: number, now: 
 
       if (folder === null) return;
       try {
-        await writeBenchResult(folder, {
+        await writeBenchResult(workspace.bench, folder, {
           model: modelLabel(model),
           baseUrl: baseUrlOrDefault(model.baseUrl),
           status: run.status,
@@ -385,13 +386,13 @@ function makeRun(model: BenchModel, settings: Settings, timeoutMs: number, now: 
  * extracting a cold library), then build the shared system prompt from the
  * fresh index.
  */
-export async function prepareBenchPrompt(settings: Settings): Promise<string> {
+export async function prepareBenchPrompt(workspace: Workspace): Promise<string> {
   try {
-    await indexSources(settings.sourcesDir);
+    await indexSources(workspace.sources);
   } catch {
     // A missing or unreadable library leaves the source tools with nothing to find.
   }
-  return buildBenchSystemPrompt(settings);
+  return buildBenchSystemPrompt(workspace);
 }
 
 /**
@@ -404,12 +405,12 @@ export function startBench(options: StartBenchOptions): Bench {
   const now = options.now ?? Date.now;
   const timeoutMs = options.timeoutMs ?? RUN_TIMEOUT_MS;
   const createProvider = options.createProvider ?? providerFor;
-  const runs = options.models.map((model) => makeRun({ ...model }, options.settings, timeoutMs, now));
+  const runs = options.models.map((model) => makeRun({ ...model }, options.workspace, timeoutMs, now));
   let folder: string | null = null;
 
   async function prepare(): Promise<string> {
     if (options.systemPrompt !== undefined) return options.systemPrompt;
-    return prepareBenchPrompt(options.settings);
+    return prepareBenchPrompt(options.workspace);
   }
 
   const done = (async () => {
@@ -424,7 +425,7 @@ export function startBench(options: StartBenchOptions): Bench {
     }
     let folderError: string | null = null;
     try {
-      folder = await createBenchRunFolder(options.settings.benchDir, options.prompt, runs.length);
+      folder = await createBenchRunFolder(options.workspace.bench, options.prompt, runs.length);
     } catch (err) {
       folderError = errorMessage(err);
     }
