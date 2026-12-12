@@ -9,7 +9,21 @@ import { makeNodeFs, type NodeFs } from "../src/platform/node-fs.ts";
 
 describeScribeFsContract("node", async () => {
   const dir = await mkdtemp(join(tmpdir(), "scribe-nodefs-contract-"));
-  return { fs: makeNodeFs(join(dir, "root")), cleanup: () => rm(dir, { recursive: true, force: true }) };
+  return {
+    fs: makeNodeFs(join(dir, "root")),
+    windowsNames: process.platform === "win32",
+    cleanup: () => rm(dir, { recursive: true, force: true }),
+  };
+});
+
+// What the Windows build does with names, checked on whatever runs the tests.
+describeScribeFsContract("node with Windows names", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "scribe-nodefs-contract-"));
+  return {
+    fs: makeNodeFs(join(dir, "root"), { windowsNames: true }),
+    windowsNames: true,
+    cleanup: () => rm(dir, { recursive: true, force: true }),
+  };
 });
 
 describe("node ScribeFs", () => {
@@ -68,12 +82,77 @@ describe("node ScribeFs", () => {
       expect(await readFile(outside, "utf8")).toBe("must stay untouched");
     });
 
+    test("is refused with the system's message, as the store always showed it", async () => {
+      await expect(fs.readText("linked.md")).rejects.toThrow(`ELOOP: too many symbolic links encountered, open '${join(root, "linked.md")}'`);
+    });
+
+    test("is read through when the read asks to follow it, and still never written through", async () => {
+      expect((await fs.readText("linked.md", { followLink: true }))?.text).toBe("must stay untouched");
+      await expect(fs.writeText("linked.md", "x", { expected: null })).rejects.toBeInstanceOf(ConflictError);
+      const { version } = (await fs.readText("linked.md", { followLink: true }))!;
+      await expect(fs.writeText("linked.md", "x", { expected: version })).rejects.toBeInstanceOf(UnsafePathError);
+      expect(await readFile(outside, "utf8")).toBe("must stay untouched");
+      expect((await lstat(join(root, "linked.md"))).isSymbolicLink()).toBe(true);
+    });
+
     test("is not moved, and remove takes the link away without touching its target", async () => {
       await expect(fs.move("linked.md", "moved.md")).rejects.toBeInstanceOf(UnsafePathError);
       await fs.remove("linked.md");
       expect(await readdir(root)).toEqual([]);
       expect(await readFile(outside, "utf8")).toBe("must stay untouched");
     });
+  });
+
+  describe("a read that follows a link at the file's name", () => {
+    test("refuses a link to a folder, and reads a dangling link as nothing", async () => {
+      await mkdir(join(dir, "folder"));
+      await symlink(join(dir, "folder"), join(root, "to-folder.md"));
+      await symlink(join(dir, "nowhere.md"), join(root, "dangling.md"));
+      await expect(fs.readText("to-folder.md", { followLink: true })).rejects.toBeInstanceOf(UnsafePathError);
+      expect(await fs.readText("dangling.md", { followLink: true })).toBeNull();
+      await expect(fs.readText("dangling.md")).rejects.toBeInstanceOf(UnsafePathError);
+    });
+
+    test("refuses a link to a FIFO without blocking", async () => {
+      const fifo = join(dir, "pipe");
+      if (spawnSync("mkfifo", [fifo]).status !== 0) return; // No mkfifo here.
+      await symlink(fifo, join(root, "to-pipe.md"));
+      await expect(fs.readText("to-pipe.md", { followLink: true })).rejects.toBeInstanceOf(UnsafePathError);
+    });
+
+    test("refuses a link to a device", async () => {
+      if (process.platform === "win32") return;
+      await symlink("/dev/null", join(root, "to-null.md"));
+      await expect(fs.readText("to-null.md", { followLink: true })).rejects.toBeInstanceOf(UnsafePathError);
+    });
+
+    test("still refuses a symlinked folder on the way", async () => {
+      await mkdir(join(dir, "elsewhere"));
+      await writeFile(join(dir, "elsewhere", "secret.md"), "private", "utf8");
+      await symlink(join(dir, "elsewhere"), join(root, "Campaign"));
+      await expect(fs.readText("Campaign/secret.md", { followLink: true })).rejects.toThrow("Campaign is not a safe directory.");
+    });
+  });
+
+  test("a check-and-write never brings back a deleted folder", async () => {
+    const version = await fs.writeText("Campaign/sessions/001-a.md", "notes");
+    await rm(join(root, "Campaign"), { recursive: true });
+    await expect(fs.writeText("Campaign/sessions/001-a.md", "edited", { expected: version })).rejects.toBeInstanceOf(ConflictError);
+    expect(await readdir(root)).toEqual([]);
+  });
+
+  test("on Linux and macOS, names with a backslash or colon list and read as before", async () => {
+    if (process.platform === "win32") return;
+    await mkdir(join(root, "Strahd: Reloaded"));
+    await writeFile(join(root, "Strahd: Reloaded", "campaign.md"), "colon", "utf8");
+    await writeFile(join(root, "PHB\\2024.pdf"), "backslash", "utf8");
+    expect((await fs.list("")).map((entry) => entry.name).sort()).toEqual(["PHB\\2024.pdf", "Strahd: Reloaded"]);
+    expect((await fs.readText("Strahd: Reloaded/campaign.md"))?.text).toBe("colon");
+    expect((await fs.readText("PHB\\2024.pdf"))?.text).toBe("backslash");
+
+    // The Windows rule refuses them, which on Linux would hide them: it is for Windows only.
+    const windowsLike = makeNodeFs(root, { windowsNames: true });
+    await expect(windowsLike.readText("Strahd: Reloaded/campaign.md")).rejects.toBeInstanceOf(UnsafePathError);
   });
 
   describe("a symlinked folder inside the root", () => {

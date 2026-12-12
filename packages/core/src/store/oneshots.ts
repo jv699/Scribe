@@ -99,6 +99,15 @@ function besidePlan(saved: SavedOneshot, suffix: string): string {
 }
 
 /**
+ * The plan must still be there before a file is written beside it: a map or
+ * PDF of a plan deleted meanwhile would be an orphan, and the write would
+ * create the one-shots folder again if that went too.
+ */
+async function assertPlanExists(fs: ScribeFs, saved: SavedOneshot): Promise<void> {
+  if (!(await fs.readText(saved.path))) throw new Error(`${baseName(saved.path)} is no longer in the one-shots folder`);
+}
+
+/**
  * What is at `path` before a write replaces it: its text, null when nothing
  * is there, or "" when it isn't a regular file (a symlink, a folder) — which
  * is never ours to replace. Any other failure to read it (permissions, I/O)
@@ -126,6 +135,7 @@ export async function writeOneshotMap(fs: ScribeFs, saved: SavedOneshot, title: 
     throw new Error(`${baseName(path)} already exists and isn't this plan's map; rename or move it to draw one`);
   }
   const content = serializeFrontmatter({ title, plan: saved.slug, updated: today() }, `\`\`\`text\n${map}\n\`\`\`\n`);
+  await assertPlanExists(fs, saved);
   await fs.writeText(path, content);
   return path;
 }
@@ -162,6 +172,7 @@ export async function writeOneshotPdf(fs: ScribeFs, saved: SavedOneshot, bytes: 
   if (existing !== null && !isScribePlanPdf(existing, saved.slug)) {
     throw new Error(`${baseName(path)} already exists and wasn't made by Scribe; rename or move it to export a PDF`);
   }
+  await assertPlanExists(fs, saved);
   await fs.writeBytes(path, bytes);
   return path;
 }

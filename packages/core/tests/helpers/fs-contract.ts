@@ -10,6 +10,8 @@ import { ConflictError, UnsafePathError, type ScribeFs } from "../../src/platfor
 
 export interface ContractFixture {
   fs: ScribeFs;
+  /** The backend refuses the names Windows reads as path syntax (`pathSegments`' `windows`). */
+  windowsNames?: boolean;
   cleanup?: () => Promise<void>;
 }
 
@@ -18,10 +20,11 @@ const sorted = <T extends { name: string }>(entries: T[]): T[] => entries.toSort
 export function describeScribeFsContract(backend: string, make: () => Promise<ContractFixture>): void {
   describe(`ScribeFs contract: ${backend}`, () => {
     let fs: ScribeFs;
+    let windowsNames: boolean | undefined;
     let cleanup: (() => Promise<void>) | undefined;
 
     beforeEach(async () => {
-      ({ fs, cleanup } = await make());
+      ({ fs, windowsNames, cleanup } = await make());
     });
 
     afterEach(async () => {
@@ -161,6 +164,48 @@ export function describeScribeFsContract(backend: string, make: () => Promise<Co
       await fs.writeText("in.md", "x");
       await expect(fs.move("in.md", "../out.md")).rejects.toBeInstanceOf(UnsafePathError);
       expect((await fs.readText("in.md"))?.text).toBe("x");
+    });
+
+    test("a check-and-write on a file whose folder has gone creates nothing", async () => {
+      const version = await fs.writeText("Gone/doc.md", "x");
+      await fs.remove("Gone/doc.md");
+      await expect(fs.writeText("Gone/deeper/doc.md", "back", { expected: version })).rejects.toBeInstanceOf(ConflictError);
+      expect(await fs.list("Gone/deeper")).toEqual([]);
+      expect((await fs.list("Gone")).map((entry) => entry.name)).toEqual([]);
+    });
+
+    // A backslash or colon is path syntax on Windows (`a\..\..\x` climbs out of
+    // the root there); on Linux and macOS it is part of a name people give files.
+    const windowsSyntax = ["a\\..\\..\\x.md", "C:\\x.md", "C:x.md", "notes.md:stream", "a/.. /b.md", "..."];
+
+    test("names Windows reads as path syntax are refused where the backend is Windows-like", async () => {
+      if (!windowsNames) return;
+      for (const path of windowsSyntax) {
+        await expect(fs.readText(path)).rejects.toBeInstanceOf(UnsafePathError);
+        await expect(fs.readBytes(path)).rejects.toBeInstanceOf(UnsafePathError);
+        await expect(fs.writeText(path, "x")).rejects.toBeInstanceOf(UnsafePathError);
+        await expect(fs.writeText(path, "x", { expected: null })).rejects.toBeInstanceOf(UnsafePathError);
+        await expect(fs.writeBytes(path, new Uint8Array([1]))).rejects.toBeInstanceOf(UnsafePathError);
+        await expect(fs.list(path)).rejects.toBeInstanceOf(UnsafePathError);
+        await expect(fs.makeDir(path)).rejects.toBeInstanceOf(UnsafePathError);
+        await expect(fs.remove(path)).rejects.toBeInstanceOf(UnsafePathError);
+        await expect(fs.move(path, "in.md")).rejects.toBeInstanceOf(UnsafePathError);
+      }
+      await fs.writeText("in.md", "x");
+      await expect(fs.move("in.md", "a\\..\\..\\out.md")).rejects.toBeInstanceOf(UnsafePathError);
+      expect((await fs.list("")).map((entry) => entry.name)).toEqual(["in.md"]);
+    });
+
+    test("elsewhere, a backslash or colon is an ordinary character in a name", async () => {
+      if (windowsNames) return;
+      await fs.writeText("Strahd: Reloaded/campaign.md", "colon");
+      await fs.writeText("back\\slash.md", "backslash");
+      expect(sorted(await fs.list("")).map(({ name, kind }) => ({ name, kind }))).toEqual([
+        { name: "back\\slash.md", kind: "file" },
+        { name: "Strahd: Reloaded", kind: "dir" },
+      ]);
+      expect((await fs.readText("Strahd: Reloaded/campaign.md"))?.text).toBe("colon");
+      expect((await fs.readText("back\\slash.md"))?.text).toBe("backslash");
     });
 
     test("describe names a path for people", () => {

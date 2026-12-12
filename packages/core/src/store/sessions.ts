@@ -1,7 +1,7 @@
 import { baseName, joinPath, type ScribeFs } from "../platform/fs.ts";
 import { parseFrontmatter, serializeFrontmatter, updateFrontmatterFile } from "./frontmatter.ts";
 import { slugify, today, uniqueName } from "./naming.ts";
-import { updateCampaignMeta, type Campaign } from "./campaigns.ts";
+import { assertCampaignUpdatable, updateCampaignMeta, type Campaign } from "./campaigns.ts";
 
 export type SessionStatus = "planning" | "ready" | "played";
 
@@ -33,7 +33,9 @@ function sessionFromMarkdown(path: string, content: string): Session {
   };
 }
 
+/** Writes nothing when the campaign is gone, or when its `campaign.md` couldn't take the `nextSession` bump. */
 export async function createSession(fs: ScribeFs, campaign: Campaign, title: string): Promise<Session> {
+  await assertCampaignUpdatable(fs, campaign);
   const number = campaign.nextSession;
   const sessionsDir = joinPath(campaign.dir, SESSIONS_DIR);
   const existing = (await fs.list(sessionsDir)).map((entry) => entry.name);

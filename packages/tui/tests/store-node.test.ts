@@ -4,11 +4,20 @@
  * the store looks, and files swapped after they were read.
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
 import { copyFile, lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, symlink, unlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describeStoreContract } from "@scribe/core/testing/store-contract.ts";
-import { createCampaign, listCampaigns } from "@scribe/core/store/campaigns.ts";
+import {
+  appendStorySoFar,
+  createCampaign,
+  listCampaigns,
+  loadCampaign,
+  replaceStorySoFar,
+  updateCampaignDetails,
+} from "@scribe/core/store/campaigns.ts";
+import { loadChatLog, saveChatLog } from "@scribe/core/store/chat-log.ts";
 import { createCharacter, listCharacters, trashCharacter, updateCharacter } from "@scribe/core/store/characters.ts";
 import { createSession, listSessions, readSessionNotes } from "@scribe/core/store/sessions.ts";
 import { findOneshot, listOneshots, saveOneshot, writeOneshot, writeOneshotMap } from "@scribe/core/store/oneshots.ts";
@@ -176,6 +185,112 @@ describe("campaigns and sessions on disk", () => {
     expect(await listSessions(fs, campaign)).toEqual([]);
     await expect(createSession(fs, campaign, "Escape")).rejects.toThrow("sessions is not a safe directory.");
     expect(await readdir(outside)).toEqual([]);
+  });
+});
+
+describe("a campaign.md kept elsewhere and linked in", () => {
+  const original = "---\nname: Linked\nsystem: 5e\ncreated: 2026-01-01\nnextSession: 1\n---\n## Background\n\nKept in a synced folder.\n";
+  let target: string;
+
+  beforeEach(async () => {
+    await mkdir(join(dir, "synced"));
+    target = join(dir, "synced", "campaign.md");
+    await writeFile(target, original, "utf8");
+    await mkdir(join(campaignsDir, "Linked", "sessions"), { recursive: true });
+    await symlink(target, join(campaignsDir, "Linked", "campaign.md"));
+  });
+
+  test("is listed and read through the link, as before", async () => {
+    const [campaign] = await listCampaigns(fs);
+    expect(campaign).toMatchObject({ name: "Linked", system: "5e", description: "Kept in a synced folder.", dir: "Linked" });
+    expect((await loadCampaign(fs, "Linked"))?.name).toBe("Linked");
+  });
+
+  test("refuses updates with the message it always gave, and never writes through the link", async () => {
+    const campaign = (await loadCampaign(fs, "Linked"))!;
+    const message = `ELOOP: too many symbolic links encountered, open '${join(campaignsDir, "Linked", "campaign.md")}'`;
+    await expect(appendStorySoFar(fs, campaign, "The party arrived.")).rejects.toThrow(message);
+    await expect(replaceStorySoFar(fs, campaign, "Rewritten.")).rejects.toThrow(message);
+    await expect(
+      updateCampaignDetails(fs, campaign, { name: "Renamed", system: "5e", shortDescription: "", description: "", planningPreferences: "" }),
+    ).rejects.toThrow(message);
+    // A new session would end by bumping nextSession, so it is refused before its file is written.
+    await expect(createSession(fs, campaign, "One")).rejects.toThrow(message);
+    expect(await readdir(join(campaignsDir, "Linked", "sessions"))).toEqual([]);
+    expect(await readFile(target, "utf8")).toBe(original);
+    expect((await lstat(join(campaignsDir, "Linked", "campaign.md"))).isSymbolicLink()).toBe(true);
+  });
+
+  test("is not listed when the link leads to a folder, a FIFO, or nothing, and listing never blocks", async () => {
+    await rm(join(campaignsDir, "Linked", "campaign.md"));
+    await symlink(join(dir, "synced"), join(campaignsDir, "Linked", "campaign.md"));
+    await mkdir(join(campaignsDir, "Dangling"));
+    await symlink(join(dir, "nowhere.md"), join(campaignsDir, "Dangling", "campaign.md"));
+    const fifo = join(dir, "pipe");
+    if (spawnSync("mkfifo", [fifo]).status === 0) {
+      await mkdir(join(campaignsDir, "Piped"));
+      await symlink(fifo, join(campaignsDir, "Piped", "campaign.md"));
+    }
+    await createCampaign(fs, { name: "Here", system: "", description: "" });
+    expect((await listCampaigns(fs)).map((campaign) => campaign.name)).toEqual(["Here"]);
+  });
+});
+
+describe("a chat log kept elsewhere and linked in", () => {
+  const history = '{"role":"user","content":"earlier"}\n{"role":"assistant","content":"kept"}\n';
+  let target: string;
+  let link: string;
+
+  beforeEach(async () => {
+    await createCampaign(fs, { name: "CoS", system: "5e", description: "" });
+    target = join(dir, "logs", "plan.jsonl");
+    await mkdir(join(dir, "logs"));
+    await writeFile(target, history, "utf8");
+    link = join(campaignsDir, "CoS", ".scribe", "plan-session-001.jsonl");
+    await symlink(target, link);
+  });
+
+  test("loads its history through the link", async () => {
+    expect(await loadChatLog(fs, "CoS", 1, "plan")).toEqual([
+      { role: "user", content: "earlier" },
+      { role: "assistant", content: "kept" },
+    ]);
+  });
+
+  test("refuses a save in plain words instead of replacing the link, and leaves the history alone", async () => {
+    const messages = [...(await loadChatLog(fs, "CoS", 1, "plan")), { role: "user" as const, content: "new turn" }];
+    await expect(saveChatLog(fs, "CoS", 1, "plan", messages)).rejects.toThrow(
+      `${abbreviateHome(link)} is a link or isn't a regular file, so Scribe won't replace it.`,
+    );
+    expect((await lstat(link)).isSymbolicLink()).toBe(true);
+    expect(await readFile(target, "utf8")).toBe(history);
+  });
+
+  test("a dangling link loads as no history, and a save still refuses rather than replacing it", async () => {
+    await rm(target);
+    expect(await loadChatLog(fs, "CoS", 1, "plan")).toEqual([]);
+    await expect(saveChatLog(fs, "CoS", 1, "plan", [{ role: "user", content: "hi" }])).rejects.toThrow("won't replace it");
+    expect((await lstat(link)).isSymbolicLink()).toBe(true);
+    expect(await readdir(join(dir, "logs"))).toEqual([]);
+  });
+
+  test("a link to a FIFO loads as no history without blocking, and a save refuses", async () => {
+    await rm(link);
+    const fifo = join(dir, "pipe");
+    if (spawnSync("mkfifo", [fifo]).status !== 0) return; // No mkfifo here.
+    await symlink(fifo, link);
+    expect(await loadChatLog(fs, "CoS", 1, "plan")).toEqual([]);
+    await expect(saveChatLog(fs, "CoS", 1, "plan", [{ role: "user", content: "hi" }])).rejects.toThrow("won't replace it");
+    expect((await lstat(fifo)).isFIFO()).toBe(true);
+  });
+
+  test("a symlinked .scribe folder is still refused, for loads and saves", async () => {
+    await rm(join(campaignsDir, "CoS", ".scribe"), { recursive: true });
+    await symlink(join(dir, "logs"), join(campaignsDir, "CoS", ".scribe"));
+    await writeFile(join(dir, "logs", "plan-session-001.jsonl"), history, "utf8");
+    expect(await loadChatLog(fs, "CoS", 1, "plan")).toEqual([]);
+    await expect(saveChatLog(fs, "CoS", 1, "plan", [{ role: "user", content: "hi" }])).rejects.toThrow(".scribe is not a safe directory.");
+    expect(await readFile(join(dir, "logs", "plan-session-001.jsonl"), "utf8")).toBe(history);
   });
 });
 

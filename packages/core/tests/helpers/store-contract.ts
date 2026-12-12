@@ -28,6 +28,7 @@ import {
   unslugOneshot,
   writeOneshot,
   writeOneshotMap,
+  writeOneshotPdf,
 } from "../../src/store/oneshots.ts";
 
 export interface StoreFixture {
@@ -498,6 +499,24 @@ export function describeStoreContract(backend: string, make: () => Promise<Store
         expect(await namesIn(fs, "CoS/.scribe/trash")).toEqual(["001-one.md"]);
       });
 
+      test("createSession writes nothing when the campaign folder has gone", async () => {
+        const campaign = await createCampaign(fs, { name: "CoS", system: "5e", description: "" });
+        // Deleted while the app had it open: the in-memory campaign still names it.
+        const ghost = { ...campaign, dir: "Deleted Campaign" };
+        await expect(createSession(fs, ghost, "One")).rejects.toThrow("Campaign folder is unavailable.");
+        expect(await namesIn(fs, "")).toEqual(["CoS"]);
+        expect(await fs.list("Deleted Campaign")).toEqual([]);
+        expect(ghost.nextSession).toBe(1);
+      });
+
+      test("createSession writes nothing when campaign.md has gone", async () => {
+        const campaign = await createCampaign(fs, { name: "CoS", system: "5e", description: "" });
+        await fs.remove("CoS/campaign.md");
+        await expect(createSession(fs, campaign, "One")).rejects.toThrow("campaign.md doesn't exist");
+        expect(await fs.list("CoS/sessions")).toEqual([]);
+        expect(await fs.readText("CoS/campaign.md")).toBeNull();
+      });
+
       test("reading a session that has gone says so", async () => {
         const campaign = await createCampaign(fs, { name: "CoS", system: "5e", description: "" });
         const session = await createSession(fs, campaign, "One");
@@ -555,6 +574,25 @@ export function describeStoreContract(backend: string, make: () => Promise<Store
         expect(await loadChatLog(fs, campaign.dir, 1, "report")).toEqual([{ role: "user", content: "same session report" }]);
         expect(await loadChatLog(fs, campaign.dir, 2, "plan")).toEqual([]);
         expect(await loadChatLog(fs, campaign.dir, 2, "report")).toHaveLength(1);
+      });
+
+      test("a save never brings back a campaign folder that has gone", async () => {
+        await setup();
+        await expect(saveChatLog(fs, "Deleted Campaign", 1, "plan", [{ role: "user", content: "hi" }])).rejects.toThrow(
+          "Campaign folder is unavailable.",
+        );
+        expect(await namesIn(fs, "")).toEqual(["CoS"]);
+        expect(await fs.list("Deleted Campaign")).toEqual([]);
+      });
+
+      test("a save refuses, and changes nothing, when the log's name isn't a regular file", async () => {
+        const campaign = await setup();
+        const path = chatLogPath(campaign.dir, 1, "plan");
+        await fs.writeText(`${path}/inside.txt`, "kept");
+        await expect(saveChatLog(fs, campaign.dir, 1, "plan", [{ role: "user", content: "hi" }])).rejects.toThrow(
+          "isn't a regular file, so Scribe won't replace it",
+        );
+        expect(await textOf(fs, `${path}/inside.txt`)).toBe("kept");
       });
 
       test("an empty conversation is saved as an empty file", async () => {
@@ -702,6 +740,19 @@ export function describeStoreContract(backend: string, make: () => Promise<Store
           writeOneshotMap(oneshots, (await findOneshot(oneshots, "sunken-abbey"))!, "Sunken Abbey", "map"),
         ).rejects.toThrow("sunken-abbey.map.md already exists and isn't this plan's map");
         expect(await textOf(oneshots, "sunken-abbey.map.md")).toBe("My own hand-drawn map notes.");
+      });
+
+      test("a map or PDF is not written for a plan that has gone", async () => {
+        await saveOneshot(oneshots, { title: "Sunken Abbey", content: "## Map" });
+        const saved = (await findOneshot(oneshots, "sunken-abbey"))!;
+        await oneshots.remove(saved.path);
+        await expect(writeOneshotMap(oneshots, saved, "Sunken Abbey", "map")).rejects.toThrow(
+          "sunken-abbey.md is no longer in the one-shots folder",
+        );
+        await expect(writeOneshotPdf(oneshots, saved, new TextEncoder().encode("%PDF-1.4"))).rejects.toThrow(
+          "sunken-abbey.md is no longer in the one-shots folder",
+        );
+        expect(await oneshots.list("")).toEqual([]);
       });
 
       test("a folder at the map's name is never replaced", async () => {

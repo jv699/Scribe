@@ -1,5 +1,5 @@
 import { baseName, dirName, joinPath, type ScribeFs } from "../platform/fs.ts";
-import type { Campaign } from "./campaigns.ts";
+import { assertCampaignFolder, type Campaign } from "./campaigns.ts";
 import { parseFrontmatter, serializeFrontmatter } from "./frontmatter.ts";
 import { slugify, uniqueName } from "./naming.ts";
 
@@ -30,14 +30,6 @@ function characterFromMarkdown(path: string, content: string, version: string): 
     path,
     revision: version,
   };
-}
-
-/** The campaign folder must still be a real folder: a character never recreates a deleted campaign. */
-async function assertCampaignFolder(fs: ScribeFs, campaign: Campaign): Promise<void> {
-  const entries = await fs.list(dirName(campaign.dir)).catch(() => []);
-  if (!entries.some((entry) => entry.name === baseName(campaign.dir) && entry.kind === "dir")) {
-    throw new Error("Campaign folder is unavailable.");
-  }
 }
 
 async function assertCharacterPath(fs: ScribeFs, campaign: Campaign, path: string): Promise<void> {

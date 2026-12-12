@@ -1,4 +1,4 @@
-import { joinPath, type ScribeFs } from "../platform/fs.ts";
+import { baseName, dirName, joinPath, type ScribeFs } from "../platform/fs.ts";
 import { parseFrontmatter, serializeFrontmatter, updateFrontmatterFile } from "./frontmatter.ts";
 import { sanitizeFolderName, today, uniqueName } from "./naming.ts";
 
@@ -112,10 +112,40 @@ export async function createCampaign(fs: ScribeFs, input: NewCampaign): Promise<
   };
 }
 
+/**
+ * The campaign's folder must still be a real folder. Anything that creates a
+ * file in a campaign checks this first, because a write creates missing
+ * parent folders and would otherwise bring back a campaign deleted while it
+ * was open, as a folder with no `campaign.md`.
+ */
+export async function assertCampaignFolder(fs: ScribeFs, campaign: Pick<Campaign, "dir">): Promise<void> {
+  const entries = await fs.list(dirName(campaign.dir)).catch(() => []);
+  if (!entries.some((entry) => entry.name === baseName(campaign.dir) && entry.kind === "dir")) {
+    throw new Error("Campaign folder is unavailable.");
+  }
+}
+
+/**
+ * Before creating something whose last step updates `campaign.md` (a new
+ * session bumps `nextSession`): fail now, the way that update would, so a
+ * missing campaign or a `campaign.md` that can't be updated leaves nothing
+ * half-made behind.
+ */
+export async function assertCampaignUpdatable(fs: ScribeFs, campaign: Pick<Campaign, "dir">): Promise<void> {
+  await assertCampaignFolder(fs, campaign);
+  // Not through a link: updates refuse a linked campaign.md, so this must too.
+  if (!(await fs.readText(joinPath(campaign.dir, CAMPAIGN_FILE)))) throw new Error(`${CAMPAIGN_FILE} doesn't exist`);
+}
+
+/**
+ * Reads `campaign.md` through a link at its name, as the store always has (a
+ * campaign file kept in a synced or dotfiles folder). Updates don't follow it:
+ * they refuse a linked `campaign.md`.
+ */
 export async function loadCampaign(fs: ScribeFs, dir: string): Promise<Campaign | null> {
   let content: string;
   try {
-    const read = await fs.readText(joinPath(dir, CAMPAIGN_FILE));
+    const read = await fs.readText(joinPath(dir, CAMPAIGN_FILE), { followLink: true });
     if (!read) return null;
     content = read.text;
   } catch {

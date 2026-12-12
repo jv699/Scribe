@@ -1,19 +1,27 @@
 /**
  * The terminal app's `ScribeFs`: a folder on disk. Confinement lives here.
- * Every path is checked as a logical path (nothing absolute, no `..`), and
- * every folder between the root and the file must be a real directory — a
- * symlinked folder is refused rather than followed out of the root. The root
- * itself is the user's choice and may be a symlink (a `~/Scribe` in a synced
- * folder).
+ * Every path is checked as a logical path (nothing absolute, no `..`, and on
+ * Windows no backslash or colon in a name), and every folder between the
+ * root and the file is `lstat`-checked to be a real directory — a symlinked
+ * folder found there is refused rather than followed out of the root. The
+ * root itself is the user's choice and may be a symlink (a `~/Scribe` in a
+ * synced folder).
  *
- * Files are opened with O_NOFOLLOW and checked to be regular files, reads
- * use O_NONBLOCK so a FIFO can't hang them, an unconditional write replaces
- * the file atomically through an exclusively created sibling temporary
- * (rename replaces a symlink rather than following it), an `expected: null`
- * write is an exclusive create, and an `expected` version write checks and
- * rewrites the file in place through one descriptor, so nothing can be
- * swapped in between the check and the write. A version is the SHA-256 of
- * the file's bytes.
+ * The folder check is a check, not a lock: the file is then opened by its
+ * full path, so another local process that swaps a checked folder for a
+ * symlink between the check and the open can still redirect it. That is no
+ * worse than the store before this backend, and it takes a process already
+ * running as the user; it is not defended against here.
+ *
+ * Files are opened with O_NOFOLLOW (unless a read asks to follow a link at
+ * the file's own name) and checked to be regular files, reads use O_NONBLOCK
+ * so a FIFO can't hang them, an unconditional write replaces the file
+ * atomically through an exclusively created sibling temporary (rename
+ * replaces a symlink rather than following it), an `expected: null` write is
+ * an exclusive create, and an `expected` version write checks and rewrites
+ * the file in place through one descriptor, so the file can't be swapped
+ * between the check and the write. A version is the SHA-256 of the file's
+ * bytes.
  */
 import { createHash, randomUUID } from "node:crypto";
 import { constants, type Stats } from "node:fs";
@@ -24,6 +32,7 @@ import {
   UnsafePathError,
   pathSegments,
   type FsEntry,
+  type PathOptions,
   type ScribeFs,
   type WriteOptions,
 } from "@scribe/core/platform/fs.ts";
@@ -37,8 +46,8 @@ function versionOf(bytes: Uint8Array): string {
   return createHash("sha256").update(bytes).digest("hex");
 }
 
-function fileSegments(path: string): { parents: string[]; name: string } {
-  const segments = pathSegments(path);
+function fileSegments(path: string, opts: PathOptions): { parents: string[]; name: string } {
+  const segments = pathSegments(path, opts);
   const name = segments.pop();
   if (name === undefined) throw new UnsafePathError("the folder itself is not a file");
   return { parents: segments, name };
@@ -50,9 +59,11 @@ async function openRegular(path: string, name: string, flags: number, mode?: num
   try {
     file = await open(path, follow ? flags : flags | constants.O_NOFOLLOW, mode);
   } catch (error) {
-    // ELOOP/EMLINK: O_NOFOLLOW refused a symlink.
+    // ELOOP/EMLINK: O_NOFOLLOW refused a symlink. The system's own message
+    // ("ELOOP: too many symbolic links encountered, open '<path>'") is what
+    // the store always showed for one, so it is kept.
     const code = errorCode(error);
-    if (code === "ELOOP" || code === "EMLINK") throw new UnsafePathError(`${name} is not a regular file`);
+    if (code === "ELOOP" || code === "EMLINK") throw new UnsafePathError((error as Error).message);
     throw error;
   }
   try {
@@ -87,9 +98,16 @@ export interface NodeFsOptions {
    * still checked, and writes never follow a link.
    */
   readThroughLinks?: boolean;
+  /**
+   * Refuse the names Windows reads as path syntax (`pathSegments`' `windows`).
+   * Defaults to whether this is Windows; tests turn it on elsewhere.
+   */
+  windowsNames?: boolean;
 }
 
 export function makeNodeFs(root: string, options: NodeFsOptions = {}): NodeFs {
+  const pathOptions: PathOptions = { windows: options.windowsNames ?? process.platform === "win32" };
+
   /**
    * The real directory `segments` name under the root, or null when one of
    * them doesn't exist (and `create` is off). Anything in the way that isn't
@@ -117,8 +135,8 @@ export function makeNodeFs(root: string, options: NodeFsOptions = {}): NodeFs {
     return dir;
   }
 
-  async function read(path: string): Promise<Buffer | null> {
-    const { parents, name } = fileSegments(path);
+  async function read(path: string, followLink = false): Promise<Buffer | null> {
+    const { parents, name } = fileSegments(path, pathOptions);
     const dir = await directory(parents, false);
     if (dir === null) return null;
     let file: FileHandle;
@@ -129,7 +147,7 @@ export function makeNodeFs(root: string, options: NodeFsOptions = {}): NodeFs {
         name,
         constants.O_RDONLY | constants.O_NONBLOCK,
         undefined,
-        options.readThroughLinks,
+        options.readThroughLinks || followLink,
       );
     } catch (error) {
       if (errorCode(error) === "ENOENT") return null;
@@ -143,8 +161,10 @@ export function makeNodeFs(root: string, options: NodeFsOptions = {}): NodeFs {
   }
 
   async function write(path: string, bytes: Uint8Array, opts: WriteOptions = {}): Promise<string> {
-    const { parents, name } = fileSegments(path);
-    const dir = (await directory(parents, true))!;
+    const { parents, name } = fileSegments(path, pathOptions);
+    // A check-and-write needs the file, so it never creates the folders it was in.
+    const dir = await directory(parents, typeof opts.expected !== "string");
+    if (dir === null) throw new ConflictError(`${name} is no longer there`);
     const target = join(dir, name);
 
     if (opts.expected === null) {
@@ -202,8 +222,8 @@ export function makeNodeFs(root: string, options: NodeFsOptions = {}): NodeFs {
   return {
     root,
 
-    async readText(path) {
-      const bytes = await read(path);
+    async readText(path, opts) {
+      const bytes = await read(path, opts?.followLink);
       return bytes === null ? null : { text: bytes.toString("utf8"), version: versionOf(bytes) };
     },
 
@@ -221,7 +241,7 @@ export function makeNodeFs(root: string, options: NodeFsOptions = {}): NodeFs {
     },
 
     async list(dirPath) {
-      const dir = await directory(pathSegments(dirPath), false);
+      const dir = await directory(pathSegments(dirPath, pathOptions), false);
       if (dir === null) return [];
       let dirents;
       try {
@@ -256,12 +276,12 @@ export function makeNodeFs(root: string, options: NodeFsOptions = {}): NodeFs {
     },
 
     async makeDir(dirPath) {
-      await directory(pathSegments(dirPath), true);
+      await directory(pathSegments(dirPath, pathOptions), true);
     },
 
     async move(from, to) {
-      const source = fileSegments(from);
-      const destination = fileSegments(to);
+      const source = fileSegments(from, pathOptions);
+      const destination = fileSegments(to, pathOptions);
       const fromDir = await directory(source.parents, false);
       // A missing folder means a missing file: lstat says so the way rename would.
       const sourcePath = join(fromDir ?? join(root, ...source.parents), source.name);
@@ -271,7 +291,7 @@ export function makeNodeFs(root: string, options: NodeFsOptions = {}): NodeFs {
     },
 
     async remove(path) {
-      const { parents, name } = fileSegments(path);
+      const { parents, name } = fileSegments(path, pathOptions);
       const dir = await directory(parents, false);
       if (dir === null) return;
       try {
@@ -282,7 +302,7 @@ export function makeNodeFs(root: string, options: NodeFsOptions = {}): NodeFs {
     },
 
     describe(path) {
-      return abbreviateHome(path === "" ? root : join(root, ...pathSegments(path)));
+      return abbreviateHome(path === "" ? root : join(root, ...pathSegments(path, pathOptions)));
     },
   };
 }

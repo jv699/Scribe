@@ -36,9 +36,19 @@ export interface WriteOptions {
   expected?: string | null;
 }
 
+export interface ReadOptions {
+  /**
+   * Read through a link at the file's own name (folders on the way are still
+   * checked, and the target must still be a regular file). For the few files
+   * the user is known to keep elsewhere and link in; a backend without links
+   * ignores it. Never affects writes: a write refuses or replaces a link.
+   */
+  followLink?: boolean;
+}
+
 export interface ScribeFs {
   /** The file's text and its current version, or null when nothing is there. */
-  readText(path: string): Promise<{ text: string; version: string } | null>;
+  readText(path: string, opts?: ReadOptions): Promise<{ text: string; version: string } | null>;
   /** The file's bytes, or null when nothing is there. */
   readBytes(path: string): Promise<Uint8Array | null>;
   /** Write (creating missing parent directories) and return the new version. */
@@ -84,16 +94,38 @@ export function isUnsafePath(error: unknown): error is UnsafePathError {
   return error instanceof UnsafePathError;
 }
 
+export interface PathOptions {
+  /**
+   * Also refuse what Windows reads as path syntax inside a name: a backslash
+   * (a separator there, so `a\..\..\x` would climb out), a colon (a drive
+   * or an alternate data stream), and a name of only dots and spaces (Windows
+   * trims trailing dots and spaces from names, so no file there has one, and
+   * what it trims to is not worth guessing). None of these can name a file on
+   * Windows, so refusing them hides nothing there. Off elsewhere, because
+   * on Linux and macOS these are ordinary characters in names people give
+   * their own files (macOS stores a `/` typed in Finder as `:`), and refusing
+   * them would hide those files from listings.
+   */
+  windows?: boolean;
+}
+
 /**
  * A logical path's segments, or a thrown `UnsafePathError` when it isn't one:
- * absolute, with an empty, `.` or `..` segment, or holding a NUL. `""` is the
- * root and has no segments. Every backend checks paths through this.
+ * absolute, with an empty, `.` or `..` segment, or holding a NUL (and, with
+ * `windows`, the names Windows treats as path syntax). `""` is the root and
+ * has no segments. Every backend checks paths through this.
  */
-export function pathSegments(path: string): string[] {
+export function pathSegments(path: string, opts: PathOptions = {}): string[] {
   if (path === "") return [];
   const segments = path.split("/");
   for (const segment of segments) {
-    if (segment === "" || segment === "." || segment === ".." || segment.includes("\0")) {
+    if (
+      segment === "" ||
+      segment === "." ||
+      segment === ".." ||
+      segment.includes("\0") ||
+      (opts.windows && (segment.includes("\\") || segment.includes(":") || /^[. ]+$/.test(segment)))
+    ) {
       throw new UnsafePathError(`"${path}" is not a path inside the folder`);
     }
   }
