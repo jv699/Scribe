@@ -188,8 +188,10 @@ function SessionChat({
       modelInfo: modelInfoFor(start),
       onBack: () => back.current(),
     });
+    const key = `${campaign.dir}#${session.number}`;
     let live = true;
-    controller.start().then(
+    // A turn stopped by leaving this session may still be saving: load after it lands.
+    (settling.get(key) ?? Promise.resolve()).then(() => controller.start()).then(
       () => {
         if (!live) return;
         chatRef.current = controller;
@@ -200,7 +202,11 @@ function SessionChat({
     return () => {
       live = false;
       if (chatRef.current === controller) chatRef.current = null;
-      controller.dispose();
+      const done = controller.stop();
+      settling.set(key, done);
+      void done.then(() => {
+        if (settling.get(key) === done) settling.delete(key);
+      });
     };
     // One chat per session: settings are read through `current`, not rebuilt on.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -238,6 +244,13 @@ function SessionChat({
     />
   );
 }
+
+/**
+ * Per session (`<campaign folder>#<number>`): the save a chat that was just
+ * left still owes, so the next chat for that session loads what it saved
+ * rather than racing it. Resolves once it has landed (or failed).
+ */
+const settling = new Map<string, Promise<void>>();
 
 /** Model metadata for the header (name, context size, prices), fetched once per provider. */
 const listings = new Map<string, Promise<ModelInfo[]>>();

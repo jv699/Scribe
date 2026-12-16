@@ -91,6 +91,8 @@ export class ChatController {
   queued: string[] = [];
   state: ChatState = "idle";
   question: AskQuestion | null = null;
+  /** Bumped for every question presented, so a view can tell a repeated question from the same one. */
+  questionId = 0;
   dialog: ChatDialog | null = null;
   showThinking: boolean;
   modelInfo: ModelInfo | undefined;
@@ -106,6 +108,12 @@ export class ChatController {
   private answerQuestion: ((answer: AskAnswer | null) => void) | null = null;
   private detachAsk: (() => void) | undefined;
   private abort: AbortController | null = null;
+  /** The turn in flight (it resolves once its save is done), or null. */
+  private turn: Promise<void> | null = null;
+  /** The save `dispose` started, if it had to. */
+  private finalSave: Promise<void> | null = null;
+  /** Whether `messages` differ from what the log last loaded or saved. */
+  private unsaved = false;
   private listeners = new Set<() => void>();
   private version = 0;
   private readonly now: () => number;
@@ -248,6 +256,7 @@ export class ChatController {
     return new Promise((resolve) => {
       this.endActivity();
       this.question = question;
+      this.questionId++;
       this.answerQuestion = (answer) => {
         this.question = null;
         this.answerQuestion = null;
@@ -305,11 +314,24 @@ export class ChatController {
   clearConversation(): void {
     this.dialog = null;
     this.messages.length = 0;
+    this.unsaved = true;
     this.items = [];
     this.live = null;
     this.thinking = false;
     this.changed();
-    if (this.options.chatLog) void this.options.chatLog.save(this.messages).catch((error) => this.saveFailed(error));
+    void this.save().catch((error) => this.saveFailed(error));
+  }
+
+  /** Save the conversation to its log, if it has one. */
+  private async save(): Promise<void> {
+    if (!this.options.chatLog) return;
+    this.unsaved = false;
+    try {
+      await this.options.chatLog.save(this.messages);
+    } catch (error) {
+      this.unsaved = true;
+      throw error;
+    }
   }
 
   /** The effort picker's choice. Never rejects: a failed save is a notice. */
@@ -391,6 +413,7 @@ export class ChatController {
   }
 
   private pushMessage(message: ChatMessage): void {
+    this.unsaved = true;
     this.messages.push(message);
     this.items.push({ kind: "message", message });
   }
@@ -413,7 +436,16 @@ export class ChatController {
    * A prompt turn clears the draft once it starts; command and queue turns
    * leave the draft alone. A queue turn that can't start goes back to the prompt.
    */
-  private async submit(text: string, origin: "prompt" | "command" | "queue"): Promise<void> {
+  private submit(text: string, origin: "prompt" | "command" | "queue"): Promise<void> {
+    const turn = this.runTurn(text, origin);
+    this.turn = turn;
+    void turn.finally(() => {
+      if (this.turn === turn) this.turn = null;
+    });
+    return turn;
+  }
+
+  private async runTurn(text: string, origin: "prompt" | "command" | "queue"): Promise<void> {
     this.busy = true;
     this.preparingPrompt = origin === "prompt";
     this.setState("working");
@@ -477,6 +509,7 @@ export class ChatController {
           this.messages.slice(),
         );
         this.messages.splice(0, this.messages.length, ...result.messages.filter((m) => m.role !== "system"));
+        this.unsaved = true;
       } else {
         const context: ChatMessage[] =
           systemPrompt && systemPrompt.trim() !== "" ? [{ role: "system", content: systemPrompt }, ...this.messages] : this.messages;
@@ -497,6 +530,7 @@ export class ChatController {
       failed = true;
       dropUnfinishedAssistant(this.messages);
       answerUnfinishedCalls(this.messages);
+      this.unsaved = true;
       if (!this.disposed) {
         this.endActivity();
         this.notice(`Error: ${errorMessage(error)}`, "danger");
@@ -507,12 +541,10 @@ export class ChatController {
       this.changed();
       // Saved even when the chat was left mid-turn: what the turn did is kept.
       // Still busy through the save, so anything sent meanwhile queues.
-      if (this.options.chatLog) {
-        try {
-          await this.options.chatLog.save(this.messages);
-        } catch (error) {
-          this.saveFailed(error);
-        }
+      try {
+        await this.save();
+      } catch (error) {
+        this.saveFailed(error);
       }
       this.busy = false;
       if (!this.disposed) {
@@ -538,7 +570,18 @@ export class ChatController {
       this.abort.abort(new Error("Stopped: you left the chat."));
       return;
     }
+    if (this.turn) return; // Still loading its context: it ends without sending anything.
     dropUnfinishedAssistant(this.messages);
-    if (this.options.chatLog && this.messages.length > 0) void this.options.chatLog.save(this.messages).catch(() => {});
+    // Only what hasn't reached the log yet: on the web every save is a network write.
+    if (this.unsaved && this.messages.length > 0) this.finalSave = this.save().catch(() => {});
+  }
+
+  /**
+   * `dispose`, then wait until whatever the chat still had to save is saved:
+   * the stopped turn's last save, or dispose's own. Never rejects.
+   */
+  async stop(): Promise<void> {
+    this.dispose();
+    await (this.turn ?? this.finalSave ?? Promise.resolve()).catch(() => {});
   }
 }

@@ -355,6 +355,59 @@ describe("leaving mid-turn", () => {
     ]);
   });
 
+  test("stop() resolves once the stopped turn's save has landed", async () => {
+    let releaseTool!: () => void;
+    const toolGate = new Promise<void>((resolve) => (releaseTool = resolve));
+    const { log, store } = memoryLog();
+    const chat = await makeChat({
+      provider: scriptedProvider([[callTool("a", "read_session_notes")]]),
+      chatLog: store,
+      tools: [tool("read_session_notes", async () => (await toolGate, "notes"))],
+    });
+    type(chat, "plan");
+    await settle(chat, () => chat.rows().some((r) => r.kind === "activity" && r.activity.past === "Read the session notes"));
+    let stopped = false;
+    const stopping = chat.stop().then(() => (stopped = true));
+    await Bun.sleep(5);
+    expect(stopped).toBe(false);
+    releaseTool();
+    await stopping;
+    expect(log.saved.map((m) => m.role)).toEqual(["user", "assistant", "tool"]);
+  });
+
+  test("leaving a chat with nothing new doesn't write its log again", async () => {
+    const { log, store } = memoryLog([{ role: "user", content: "old" }, { role: "assistant", content: "reply" }]);
+    const chat = await makeChat({ provider: scriptedProvider([[text("new")]]), chatLog: store });
+    await chat.stop();
+    expect(log.saves).toBe(0);
+
+    const again = await makeChat({ provider: scriptedProvider([[text("new")]]), chatLog: store });
+    type(again, "more");
+    await settle(again);
+    expect(log.saves).toBe(1);
+    await again.stop();
+    expect(log.saves).toBe(1);
+  });
+
+  test("each question gets its own id, even a repeated one", async () => {
+    const ask = makeAskChannel();
+    const askTool: AgentTool = {
+      ...tool(ASK_USER_TOOL_NAME),
+      userDriven: true,
+      execute: async () => String((await ask.ask({ question: "Tone?", options: [{ label: "Grim" }, { label: "Light" }] }))?.answers),
+    };
+    const provider = scriptedProvider([[callTool("q1", ASK_USER_TOOL_NAME)], [callTool("q2", ASK_USER_TOOL_NAME)], [text("ok")]]);
+    const chat = await makeChat({ provider, ask, tools: [askTool] });
+    type(chat, "plan");
+    await settle(chat, () => chat.question !== null);
+    const first = chat.questionId;
+    chat.answer({ question: "Tone?", answers: ["Grim"] });
+    await settle(chat, () => chat.question !== null && chat.questionId !== first);
+    expect(chat.questionId).toBe(first + 1);
+    chat.answer({ question: "Tone?", answers: ["Light"] });
+    await settle(chat);
+  });
+
   test("dismisses an open question", async () => {
     const ask = makeAskChannel();
     let answered: unknown = "pending";

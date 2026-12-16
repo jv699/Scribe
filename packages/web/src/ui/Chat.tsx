@@ -2,15 +2,15 @@
  * The chat view: renders a `ChatController` and sends it what the user does.
  * Behavior lives in the controller; this file only lays it out.
  */
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
-import Markdown from "react-markdown";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
+import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { ASK_USER_TOOL_NAME, parseAskResult, type AskQuestion } from "@scribe/core/agent/ask.ts";
 import { toolCallIds } from "@scribe/core/agent/loop.ts";
 import type { CompletionItem } from "@scribe/core/completions.ts";
 import { formatDollars, formatTokenCount } from "@scribe/core/format.ts";
 import { REASONING_EFFORTS, type ReasoningEffort } from "@scribe/core/provider/types.ts";
-import type { Activity, ChatController, ChatItem } from "../chat/controller.ts";
+import type { ChatController, ChatItem } from "../chat/controller.ts";
 import { activeCompletion, applyCompletion, type ActiveCompletion } from "../chat/completion.ts";
 
 export interface ChatProps {
@@ -61,7 +61,7 @@ export function Chat({ chat, title, model, emptyHint, blocked }: ChatProps) {
         <EffortDialog chat={chat} current={chat.dialog.current} />
       )}
       {chat.question ? (
-        <AskPanel key={chat.question.question} chat={chat} question={chat.question} />
+        <AskPanel key={chat.questionId} chat={chat} question={chat.question} />
       ) : blocked ? (
         blocked
       ) : (
@@ -160,50 +160,97 @@ function rowKey(row: ChatItem, index: number): string | number {
   return key;
 }
 
+/**
+ * One transcript row. The controller mutates messages and activities in place
+ * while they stream, so each row is memoized on the primitive values it shows
+ * (the content string, the reasoning, the end time): a keystroke in the prompt
+ * or a delta into the last reply leaves every other row, and its markdown, alone.
+ */
 function Row({ row, askIds, showThinking }: { row: ChatItem; askIds: Set<string>; showThinking: boolean }) {
   if (row.kind === "notice") return <p className={`notice ${row.tone === "danger" ? "error" : "muted"}`}>{row.text}</p>;
-  if (row.kind === "activity") return <ActivityRow activity={row.activity} showThinking={showThinking} />;
+  if (row.kind === "activity") {
+    const { activity } = row;
+    return (
+      <ActivityRow
+        present={activity.present}
+        past={activity.past}
+        startedAt={activity.startedAt}
+        endedAt={activity.endedAt}
+        reasoning={showThinking ? activity.reasoning : ""}
+      />
+    );
+  }
   const message = row.message;
-  if (message.role === "user") return <div className="msg user">{message.content}</div>;
-  if (message.role === "assistant") {
-    if (message.content.trim() === "") return null;
-    return (
-      <div className="msg assistant">
-        <Markdown remarkPlugins={[remarkGfm]}>{message.content}</Markdown>
-      </div>
-    );
-  }
-  if (message.role === "tool" && message.tool_call_id && askIds.has(message.tool_call_id)) {
-    const qa = parseAskResult(message.content);
-    if (!qa) return null;
-    return (
-      <div className="msg qa muted">
-        <div>Asked: {qa.question}</div>
-        <div className="answer">Answer: {qa.answer}</div>
-      </div>
-    );
-  }
+  if (message.role === "user") return <UserRow content={message.content} />;
+  if (message.role === "assistant") return <AssistantRow content={message.content} />;
+  if (message.role === "tool" && message.tool_call_id && askIds.has(message.tool_call_id)) return <AnswerRow content={message.content} />;
   return null;
 }
 
-function ActivityRow({ activity, showThinking }: { activity: Activity; showThinking: boolean }) {
-  const live = activity.endedAt === undefined;
-  const label = live
-    ? `${activity.present}…`
-    : `${activity.past} · ${((activity.endedAt! - activity.startedAt) / 1000).toFixed(1)}s`;
-  const reasoning = showThinking ? activity.reasoning.trim() : "";
+const UserRow = memo(function UserRow({ content }: { content: string }) {
+  return <div className="msg user">{content}</div>;
+});
+
+/**
+ * Model text never loads anything by itself: an image is shown as its alt
+ * text, because a reply steered by text it read (a source, a shared
+ * campaign) could otherwise send conversation content out in an image URL.
+ */
+const MARKDOWN_COMPONENTS: Components = {
+  img: ({ alt }) => <span className="muted">[image{alt ? `: ${alt}` : ""}]</span>,
+};
+
+const AssistantRow = memo(function AssistantRow({ content }: { content: string }) {
+  if (content.trim() === "") return null;
+  return (
+    <div className="msg assistant">
+      <Markdown remarkPlugins={[remarkGfm]} components={MARKDOWN_COMPONENTS}>
+        {content}
+      </Markdown>
+    </div>
+  );
+});
+
+const AnswerRow = memo(function AnswerRow({ content }: { content: string }) {
+  const qa = parseAskResult(content);
+  if (!qa) return null;
+  return (
+    <div className="msg qa muted">
+      <div>Asked: {qa.question}</div>
+      <div className="answer">Answer: {qa.answer}</div>
+    </div>
+  );
+});
+
+const ActivityRow = memo(function ActivityRow({
+  present,
+  past,
+  startedAt,
+  endedAt,
+  reasoning,
+}: {
+  present: string;
+  past: string;
+  startedAt: number;
+  endedAt: number | undefined;
+  /** Empty when thinking is hidden. */
+  reasoning: string;
+}) {
+  const live = endedAt === undefined;
+  const label = live ? `${present}…` : `${past} · ${((endedAt - startedAt) / 1000).toFixed(1)}s`;
+  const shown = reasoning.trim();
   return (
     <div className={`activity${live ? " live" : ""}`}>
       <div>{label}</div>
-      {reasoning && (
+      {shown && (
         <details open={live}>
           <summary>Reasoning</summary>
-          <div className="reasoning">{reasoning}</div>
+          <div className="reasoning">{shown}</div>
         </details>
       )}
     </div>
   );
-}
+});
 
 function Prompt({ chat }: { chat: ChatController }) {
   const input = useRef<HTMLTextAreaElement>(null);

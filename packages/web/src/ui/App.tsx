@@ -5,7 +5,7 @@ import type { Campaign } from "@scribe/core/store/campaigns.ts";
 import type { Settings } from "@scribe/core/store/settings.ts";
 import { accountHandle, isSessionError, makeOAuthClient, resumeSession } from "../auth.ts";
 import type { ChatController } from "../chat/controller.ts";
-import { useKeys } from "../model/keys.ts";
+import { forgetAllKeys, hasKey, OPENROUTER_KEY_REF, useKeys } from "../model/keys.ts";
 import { completeOpenRouterConnect, type OpenRouterConnectResult } from "../model/openrouter.ts";
 import { loadWebSettings, providerProblem, updateWebSettings, type WebSettingsPatch } from "../model/settings.ts";
 import { forgetAccount, openWorkspace, type OpenedSpace } from "../storage.ts";
@@ -37,9 +37,14 @@ export function App() {
   const current = useRef<OAuthSession | null>(null);
   /** Set while this tab signs out, so its own sign-out doesn't read as an expired session. */
   const leaving = useRef(false);
-  const [view, setView] = useState<View>({ kind: "campaigns" });
+  const [view, setViewState] = useState<View>({ kind: "campaigns" });
   /** How the OpenRouter connect this page came back from went, until it has been shown. */
   const [connect, setConnect] = useState<OpenRouterConnectResult>({ kind: "none" });
+  /** Go somewhere; leaving the Model screen retires the connect result it showed. */
+  const setView = useCallback((next: View) => {
+    if (next.kind !== "model") setConnect({ kind: "none" });
+    setViewState(next);
+  }, []);
   /** The open chat, so leaving it mid-turn asks first. */
   const chatRef = useRef<ChatController | null>(null);
   // Whether a chat can run depends on which keys this tab holds.
@@ -80,6 +85,9 @@ export function App() {
         oauth = await makeOAuthClient((did) => {
           void forgetAccount(did);
           if (current.current?.did !== did) return;
+          // The keys were this account's to spend: whoever signs in next starts without them.
+          forgetAllKeys();
+          chatRef.current?.dispose();
           current.current = null;
           setState(leaving.current ? { kind: "signed-out" } : { kind: "signed-out", notice: SESSION_LOST });
         });
@@ -106,6 +114,9 @@ export function App() {
 
   const leave = async (session: OAuthSession) => {
     leaving.current = true;
+    // Stop the chat while the session can still save what its turn did.
+    await chatRef.current?.stop();
+    forgetAllKeys();
     try {
       // Deletes the local session even when revoking it on the server fails.
       await session.signOut();
@@ -208,7 +219,9 @@ function Ready({
   if (view.kind === "model") {
     return (
       <>
-        {connect.kind === "connected" && <p className="ok">Connected to OpenRouter. The key is kept in this tab only.</p>}
+        {connect.kind === "connected" && hasKey(OPENROUTER_KEY_REF) && (
+          <p className="ok">Connected to OpenRouter. The key is kept in this tab only.</p>
+        )}
         <ModelSettings
           workspace={space.workspace}
           settings={settings}

@@ -40,6 +40,13 @@ export function forgetKey(ref: string): void {
   if (keys.delete(ref)) changed();
 }
 
+/** Forget every key this tab holds: when its account signs out, the next one mustn't spend them. */
+export function forgetAllKeys(): void {
+  if (keys.size === 0) return;
+  keys.clear();
+  changed();
+}
+
 export function hasKey(ref: string): boolean {
   return keys.has(ref);
 }

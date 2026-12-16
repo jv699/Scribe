@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { keyFor, setKeySource } from "@scribe/core/platform/keys.ts";
 import { apiKeyFrom } from "@scribe/core/provider/openai.ts";
 import {
+  forgetAllKeys,
   forgetKey,
   hasKey,
   installWebKeySource,
@@ -20,6 +21,18 @@ afterEach(() => {
 });
 
 describe("the in-memory key store", () => {
+  test("forgetAllKeys drops every key and tells subscribers once", () => {
+    setKey(OPENROUTER_KEY_REF, "or-key");
+    setKey(PASTED_KEY_REF, "pasted-key");
+    let calls = 0;
+    const unsubscribe = subscribe(() => calls++);
+    forgetAllKeys();
+    forgetAllKeys();
+    unsubscribe();
+    expect(hasKey(OPENROUTER_KEY_REF) || hasKey(PASTED_KEY_REF)).toBe(false);
+    expect(calls).toBe(1);
+  });
+
   test("holds, reports, and forgets keys by reference", () => {
     expect(hasKey(OPENROUTER_KEY_REF)).toBe(false);
     expect(webKeySource.get(OPENROUTER_KEY_REF)).toBeUndefined();
