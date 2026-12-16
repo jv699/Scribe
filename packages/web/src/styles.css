@@ -1,0 +1,71 @@
+/* Tokens ported from packages/tui/src/theme.ts. All colors come from here. */
+:root {
+  --background: #1d1d1d;
+  --accent: #cc5500;
+  --accent-hover: #e86a1c;
+  --accent-dark: #8a3a00;
+  --text: #ffffff;
+  --text-dim: #aaaaaa;
+  --text-muted: #888888;
+  --surface: #111111;
+  --surface-raised: #222222;
+  --surface-active: #333333;
+  --danger: #ff5555;
+  --success: #6bbf59;
+
+  color-scheme: dark;
+  font: 16px/1.5 system-ui, sans-serif;
+  background: var(--background);
+  color: var(--text-dim);
+}
+
+body { margin: 0; }
+main { max-width: 48rem; margin: 0 auto; padding: 1.5rem 1rem 3rem; }
+h1, h2 { color: var(--text); font-weight: 600; margin: 0 0 1rem; }
+h1 { font-size: 1.5rem; }
+h2 { font-size: 1.15rem; margin-top: 2rem; }
+p { margin: 0 0 1rem; }
+
+header {
+  display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; align-items: center; justify-content: space-between;
+  padding: 0.75rem 1rem; background: var(--surface); border-bottom: 2px solid var(--accent);
+}
+header .brand { color: var(--text); font-weight: 700; letter-spacing: 0.05em; }
+header .who { color: var(--text-muted); overflow-wrap: anywhere; }
+header .actions { display: flex; gap: 0.5rem; flex-wrap: wrap; }
+
+label { display: block; color: var(--text); margin: 0 0 0.25rem; }
+input, textarea {
+  box-sizing: border-box; width: 100%; font: inherit; color: var(--text);
+  background: var(--surface-raised); border: 1px solid var(--surface-active); border-radius: 4px; padding: 0.5rem 0.75rem;
+}
+input:focus, textarea:focus { outline: 2px solid var(--accent); outline-offset: 0; background: var(--surface-active); }
+input::placeholder, textarea::placeholder { color: var(--text-muted); }
+textarea { min-height: 8rem; resize: vertical; }
+.field { margin-bottom: 1rem; }
+.hint { color: var(--text-muted); font-size: 0.9rem; margin-top: 0.25rem; }
+
+button {
+  font: inherit; color: var(--text); background: var(--accent); border: 0; border-radius: 4px;
+  padding: 0.5rem 1rem; cursor: pointer; min-height: 2.5rem;
+}
+button:hover, button:focus-visible { background: var(--accent-hover); }
+button:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+button.ghost { background: var(--surface-raised); }
+button.ghost:hover, button.ghost:focus-visible { background: var(--surface-active); }
+button:disabled { opacity: 0.6; cursor: default; }
+.buttons { display: flex; gap: 0.75rem; flex-wrap: wrap; }
+
+.error { color: var(--danger); }
+.ok { color: var(--success); }
+.muted { color: var(--text-muted); }
+
+.panel { background: var(--surface); border-left: 3px solid var(--accent); padding: 1rem; border-radius: 4px; }
+
+ul.campaigns { list-style: none; padding: 0; margin: 0 0 1rem; }
+ul.campaigns li {
+  display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; justify-content: space-between;
+  padding: 0.75rem 1rem; background: var(--surface); border-radius: 4px; margin-bottom: 0.5rem;
+}
+ul.campaigns .name { color: var(--text); overflow-wrap: anywhere; }
+ul.campaigns .system { color: var(--text-muted); }

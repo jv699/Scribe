@@ -1,0 +1,10 @@
+{
+  // The web app runs in a browser: DOM types, no Bun or Node types.
+  // Tests run under bun:test and are checked by tsconfig.test.json.
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ESNext", "DOM", "DOM.Iterable"],
+    "types": []
+  },
+  "include": ["src"]
+}

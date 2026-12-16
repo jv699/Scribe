@@ -436,6 +436,26 @@ is the reference. The web backend must plan for:
 - **`settingsFromConfig(raw, defaults)`** needs web defaults (fixed logical
   roots, no `~`).
 
+### Phase 3 status, 2026-12-15
+
+Built on `feature/web-shell`: `packages/web` with AT Protocol sign-in, the
+Space-backed `ScribeFs` (`atproto-fs.ts`), and the campaign list and create
+screens. It passes core's file and store contract suites over a fake Space,
+and a development-only `/live-check` page passed against the test account.
+A campaign created on the web survives a reload. Differences from the plan:
+
+- Bun bundles the app (dev server and build) instead of Vite: one less
+  dependency, the same runtime as the rest of the repo.
+- `makeDir` writes a folder-marker record, because the contract requires an
+  empty folder to stay listable.
+- Record keys are derived from the path rather than TIDs, so an exclusive
+  create is atomic (see spike 1).
+- Every open makes one failing `createSpace` call (`SpaceAlreadyExists`) to
+  find the Space; harmless, but it shows as a 400 in the console.
+
+Still to do for the exit check: confirm a different signed-in account cannot
+read the Space (needs a second test account).
+
 ### Live spikes, 2026-12-15
 
 **1. Browser-only private Space: passed, so the Phase 0 gate is clear.** Run

@@ -2,7 +2,7 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository. It is the authoritative, actively-maintained map of this codebase (per-module notes, invariants, and gotchas) — keep it current when the code changes.
 
-A small Bun + TypeScript terminal UI project, laid out as a Bun workspaces monorepo (`packages/core`, `packages/tui`). Keep it simple.
+A small Bun + TypeScript terminal UI project, laid out as a Bun workspaces monorepo (`packages/core`, `packages/tui`, and the in-progress browser app `packages/web`). Keep it simple.
 
 ## What Scribe is
 
@@ -33,15 +33,18 @@ Locked design decisions (don't revisit without asking):
   host arrives through `packages/core/src/platform/`. A guard test and a
   web-types-only `tsconfig.json` enforce it. See "Platform seams" below.
 - Current roadmap phase: **roadmap complete (phases 0–6 done)** — see
-  `PLAN.md` for deferred/future ideas.
+  `PLAN.md` for deferred/future ideas. The web app has its own plan,
+  `PLAN-WEB.md` (its decisions table is locked the same way); it is at
+  Phase 3, sign-in and storage.
 
 ## Project basics
 
 - **Runtime**: Bun (`bun` v1.3+). The Bun version CI and releases run on is pinned in one place, the root `.bun-version` file (read by every `setup-bun` step through `bun-version-file`, and the file Cloudflare's build system looks for) — bump it there only.
 - **Entry point**: `packages/tui/src/index.ts`.
 - **Packages**: Bun workspaces (`"workspaces": ["packages/*"]` in the root `package.json`). `packages/core` (`@scribe/core`) holds everything without a UI or a host — `agent/`, `provider/`, `names/`, `bench/`, `store/`, `platform/` (the host interfaces), `map.ts`, `pdf.ts`, `format.ts`, `commands.ts`, `completions.ts`, `chat-setup.ts`. `packages/tui` (`@scribe/tui`) holds everything that imports `@opentui/core`, the CLI, print mode, `version.ts`, `log.ts`, and `platform/` (the node implementations of core's interfaces: the filesystem backend, the settings file, env keys, `Bun.markdown`). Core never imports from the TUI. The TUI depends on `"@scribe/core": "workspace:*"` and imports its TypeScript sources directly by subpath — `@scribe/core/agent/loop.ts`, mapped by core's `"exports": { "./*": "./src/*" }` — with no build step; inside a package, imports stay relative. Bun installs workspaces with its isolated linker, so a package can only import what its own `package.json` lists.
-- **Only dependencies**: `@opentui/core` (TUI component library, a `packages/tui` dependency) and `unpdf` (a `packages/core` dependency: PDF text extraction — imported by `packages/core/src/store/sources.ts` and nowhere else). PDF *writing* (`packages/core/src/pdf.ts`) uses no dependency: the host's markdown parser (Bun's built-in `Bun.markdown`, passed in from `packages/tui/src/platform/markdown.ts`) parses and the PDF is written by hand.
-- **Tests**: `bun:test` in each package's `tests/` (`packages/core/tests`, `packages/tui/tests`); `bun test` from the root runs both. Test fixtures live beside the tests that use them (`packages/core/tests/fixtures`, `packages/tui/tests/fixtures`). Core's test helpers are importable from the TUI's tests as `@scribe/core/testing/<file>` (core's `"exports"` maps `./testing/*` to `./tests/helpers/*`): the memory backend, the `ScribeFs` contract, and the store contract. No lint or formatter. CI (`.github/workflows/ci.yml`) runs the type check and tests on every push and PR. Headless UI tests share `packages/tui/tests/helpers/renderer.ts` (`setupRenderer` + `wait`); destructure it in `beforeEach` so tests keep referring to bare `renderer`/`keys`/`captureCharFrame`/`renderOnce`. Its `cellAt(text, columns?)` returns the fg/bg of the cell where `text` starts — use it for color assertions rather than walking `captureSpans` by hand.
+- **Only dependencies** (terminal app and core): `@opentui/core` (TUI component library, a `packages/tui` dependency) and `unpdf` (a `packages/core` dependency: PDF text extraction — imported by `packages/core/src/store/sources.ts` and nowhere else). PDF *writing* (`packages/core/src/pdf.ts`) uses no dependency: the host's markdown parser (Bun's built-in `Bun.markdown`, passed in from `packages/tui/src/platform/markdown.ts`) parses and the PDF is written by hand.
+- **Web dependencies** (`packages/web` only, pinned exactly): React (`react`, `react-dom`), and `@atproto/oauth-client-browser`, `@atproto/lex`, `@atproto/lex-space` for sign-in and storage. Spaces is a beta API, so `@atproto/lex-space` is touched only by `packages/web/src/platform/space-records.ts`. No bundler dependency: Bun bundles `src/index.html` itself, for the dev server and the build.
+- **Tests**: `bun:test` in each package's `tests/` (`packages/core/tests`, `packages/tui/tests`, `packages/web/tests`); `bun test` from the root runs them all. Test fixtures live beside the tests that use them (`packages/core/tests/fixtures`, `packages/tui/tests/fixtures`). Core's test helpers are importable from the TUI's tests as `@scribe/core/testing/<file>` (core's `"exports"` maps `./testing/*` to `./tests/helpers/*`): the memory backend, the `ScribeFs` contract, and the store contract. No lint or formatter. CI (`.github/workflows/ci.yml`) runs the type check and tests on every push and PR. Headless UI tests share `packages/tui/tests/helpers/renderer.ts` (`setupRenderer` + `wait`); destructure it in `beforeEach` so tests keep referring to bare `renderer`/`keys`/`captureCharFrame`/`renderOnce`. Its `cellAt(text, columns?)` returns the fg/bg of the cell where `text` starts — use it for color assertions rather than walking `captureSpans` by hand.
 
 ## Common commands
 
@@ -56,8 +59,15 @@ bun run start        # = bun packages/tui/src/index.ts
 bun run dev          # = bun --watch packages/tui/src/index.ts
 
 # Type check (no emit; tsconfig.base.json sets "noEmit": true): core's source
-# with web types only, core's tests with Bun's, then the TUI
-bun run typecheck    # = tsc -p packages/core, -p packages/core/tsconfig.test.json, -p packages/tui
+# with web types only, core's tests with Bun's, the TUI, then the web app's
+# source (browser types only) and its tests and scripts (Bun's)
+bun run typecheck    # = tsc -p packages/core, -p packages/core/tsconfig.test.json, -p packages/tui, -p packages/web, -p packages/web/tsconfig.test.json
+
+# Web app (packages/web): dev server on http://127.0.0.1:8101 with hot reload,
+# and the production build into packages/web/dist (set SCRIBE_WEB_ORIGIN to
+# the https address it will be served from to also write client-metadata.json)
+bun run web
+bun run build:web
 
 # Run tests (store unit tests + headless UI flow test)
 bun test
@@ -92,6 +102,22 @@ Core runs on any host, so everything it needs from one is an interface in `packa
 - **Contract suites.** `packages/core/tests/helpers/fs-contract.ts` (`describeScribeFsContract`) pins `ScribeFs` itself and runs on both backends (`packages/core/tests/memory-fs.test.ts`, `packages/tui/tests/node-fs.test.ts`, which runs it twice — as the platform is and with `windowsNames` forced on, so the Windows name rule is checked on Linux CI — and adds the symlink/FIFO/inode/`followLink` cases). A fixture's `windowsNames` tells the suite which name rule to expect. `packages/core/tests/helpers/store-contract.ts` (`describeStoreContract`) is the store's behavior against any `Workspace` and runs on memory (`packages/core/tests/store.test.ts`) and on node (`packages/tui/tests/store-node.test.ts`, which adds what only a disk can do: symlinks planted where the store looks, files swapped after reading, real paths in messages). `packages/tui/tests/golden-store.test.ts` checks the node backend writes files **byte-identical** to the pre-`ScribeFs` store, under the same names, against `packages/tui/tests/fixtures/golden-store/` (generated by the old store with a fixed clock; `MANIFEST.txt` lists every file and folder, empty folders included).
 - **Guard.** `packages/core/tests/no-platform.test.ts` fails on any `node:`, `Bun.`, `process.` or `@opentui` in `packages/core/src`, comments included.
 - **Adding a store module**: put it in `packages/core/src/store/`, take the store (`fs: ScribeFs`) as its first parameter, address files by logical path (`joinPath`, never `node:path`), let `list` drive discovery, and use `expected` for anything a person or another writer may have changed (`expected: null` to claim a name, the read version for read-modify-write — see `updateFrontmatterFile`). Paths shown to the user go through `fs.describe`. Add its behavior to the store contract so both backends run it; put node-only cases (symlinks, FIFOs, permissions) in `store-node.test.ts`; and if it writes files the user owns, extend the golden fixtures.
+
+## Web app (`packages/web`)
+
+The browser version of Scribe, built per `PLAN-WEB.md` (Phase 3 so far: sign-in, storage, the campaign list and create). It runs entirely in the browser: no Scribe server holds user data or keys. Campaign files live in a **private AT Protocol Space** in the user's own account, through the same core store the terminal app uses.
+
+- `src/platform/nsid.ts`: the record names (`NSID`, `SPACE_TYPE`, `FILE_COLLECTION`), the OAuth scope, and `INLINE_TEXT_LIMIT` (256 KiB). `NSID` is **provisional** (`social.bsky.scribetest`, the test account's handle): every stored record carries it, so replace it with a domain the owner controls before real users, or migrate.
+- `src/platform/records.ts`: `SpaceRecords`, the seam between the backend and the Space — list, get, create (`RecordExistsError`), put, delete, `applyWrites` (all or nothing; `RecordMissingError` when a batch updates or deletes a record that's gone), and blobs. `FileRecord` is one file (`text` inline or a `blob`) or a folder marker (`dir: true`), with `path` (store prefix included), `size`, `modifiedAt`.
+- `src/platform/space-records.ts`: the real `SpaceRecords` over `@atproto/lex-space`, **the only file that imports it** (Spaces is a beta API). `openUserSpace` creates the Space on first sign-in (`personalspace` policy) and otherwise opens it after `createSpace` answers `SpaceAlreadyExists` — so every open logs one expected 400 in the browser console. Listing spaces would need `spaceDid: <own did>` (without it the scope check fails), which is why it opens by authority instead.
+- `src/platform/atproto-fs.ts`: `openSpaceWorkspace(records, { blobCache })` → `{ workspace, refresh }`, core's `ScribeFs` over `SpaceRecords`. The five stores are prefixes of one Space (`STORE_PREFIXES`) sharing one in-memory index built from a single listing, so reads, lists and existence checks never touch the network; only blob bytes are fetched, once, and cached by record CID. A record's key is the first 32 hex of SHA-256 of its full path (`recordKeyFor`), which makes an exclusive create atomic across devices; a file's version is its CID. A check-and-write **re-reads the record just before `put`**, because Spaces has no compare-and-swap (verified live: a stale `swapRecord` is ignored), so two devices writing within about one request of each other are last-write-wins. Writes from one page are serialized. `move` is one `applyWrites`. A refused write re-reads the record so the index learns what's really there. Listed records outside the five prefixes, with a bad path, or at a key that isn't `recordKeyFor(path)` are skipped. Not honored exactly (and fine for core): `followLink` is ignored, nothing is ever `other`, folder rules only see the index (so another device's changes since the last `refresh` can slip past them), and a folder with no marker vanishes with its last file.
+- `src/platform/blob-cache.ts`: `BlobCache` — IndexedDB (`openBlobCache(name)`), falling back to memory; never throws (a failure is a miss). `src/storage.ts` opens one per account (`scribe-blobs:<did>`) and `forget()` clears it on sign-out, since IndexedDB is shared by everyone who signs in on the browser.
+- `src/auth.ts`: AT Protocol OAuth with the browser as a public client (`@atproto/oauth-client-browser`, session in its own IndexedDB). On a loopback host it builds loopback client metadata (redirect to `http://127.0.0.1:<port>/` — the library moves a `localhost` visit there itself; sessions last about a day); elsewhere the client id is `<origin>/client-metadata.json`, which `build.ts` writes when `SCRIBE_WEB_ORIGIN` is set (an https address). A lost session (`onSessionDeleted`) returns to sign-in with a notice. The last handle is kept in `localStorage` only to show it.
+- `src/ui/`: React screens — `App.tsx` (starting → signed out → opening the Space → ready, or failed with Try again), `SignIn.tsx`, `Campaigns.tsx` (list via `listCampaigns`, create via `createCampaign`, Refresh re-lists the Space). Plain CSS in `src/styles.css`, colors ported from `packages/tui/src/theme.ts` as custom properties. Proof of concept: function over polish, but no fixed pixel widths or hover-only controls (mobile later).
+- `dev-server.ts` (`bun run web`): Bun bundles `src/index.html` on request with hot reload, on `127.0.0.1:8101` (loopback sign-in refuses `localhost`), every path serving the app. It also serves **`/live-check`** (`dev/live-check.ts`, never built): run it signed in to check the adapter and the main `ScribeFs` operations against the real Space — it writes under `bench/.live-check/` and deletes what it wrote. Re-run it after upgrading `@atproto/lex-space`. `build.ts` (`bun run build:web`): minified bundle into `packages/web/dist`.
+- **Tests**: `tests/atproto-fs.test.ts` runs core's `describeScribeFsContract` and `describeStoreContract` on the backend over `tests/helpers/fake-space.ts` (an in-memory `SpaceRecords` with call counters, `failNext`, and an `otherDevice` that writes behind the backend's back), plus backend cases (other-device conflicts, blobs, reload, no network on reads, atomic moves). The fake mirrors what `/live-check` verified against the real Space; keep them in step.
+- **Type checks**: `tsconfig.json` checks `src` with browser types only (no Bun or Node), `tsconfig.test.json` checks the tests, `dev/` and the two scripts with Bun's.
+- **Keys**: none yet. Model access (Phase 4) is undecided on where the OpenRouter key lives — see the open decision in `PLAN-WEB.md`'s spike results.
 
 ## Entrypoints and architecture
 
