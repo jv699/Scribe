@@ -1,9 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { BrowserOAuthClient, OAuthSession } from "@atproto/oauth-client-browser";
 import { errorMessage } from "@scribe/core/format.ts";
+import type { Campaign } from "@scribe/core/store/campaigns.ts";
+import type { Settings } from "@scribe/core/store/settings.ts";
 import { accountHandle, isSessionError, makeOAuthClient, resumeSession } from "../auth.ts";
+import type { ChatController } from "../chat/controller.ts";
+import { useKeys } from "../model/keys.ts";
+import { completeOpenRouterConnect, type OpenRouterConnectResult } from "../model/openrouter.ts";
+import { loadWebSettings, providerProblem, updateWebSettings, type WebSettingsPatch } from "../model/settings.ts";
 import { forgetAccount, openWorkspace, type OpenedSpace } from "../storage.ts";
+import { CampaignView } from "./CampaignView.tsx";
 import { Campaigns } from "./Campaigns.tsx";
+import { ModelSettings } from "./ModelSettings.tsx";
 import { SignIn } from "./SignIn.tsx";
 
 type State =
@@ -12,10 +20,14 @@ type State =
   | { kind: "unavailable"; message: string }
   | { kind: "signed-out"; notice?: string }
   | { kind: "opening"; session: OAuthSession }
-  | { kind: "ready"; session: OAuthSession; handle: string | null; space: OpenedSpace }
+  | { kind: "ready"; session: OAuthSession; handle: string | null; space: OpenedSpace; settings: Settings }
   | { kind: "failed"; session: OAuthSession; handle: string | null; message: string };
 
 const SESSION_LOST = "Your sign-in expired or was revoked. Sign in again to continue.";
+const LEAVE_MID_TURN = "Scribe is still replying. Leave and stop it? What it has done so far is kept.";
+
+/** Where a signed-in user is. */
+type View = { kind: "campaigns" } | { kind: "campaign"; campaign: Campaign } | { kind: "model" };
 
 export function App() {
   const [state, setState] = useState<State>({ kind: "starting" });
@@ -25,6 +37,13 @@ export function App() {
   const current = useRef<OAuthSession | null>(null);
   /** Set while this tab signs out, so its own sign-out doesn't read as an expired session. */
   const leaving = useRef(false);
+  const [view, setView] = useState<View>({ kind: "campaigns" });
+  /** How the OpenRouter connect this page came back from went, until it has been shown. */
+  const [connect, setConnect] = useState<OpenRouterConnectResult>({ kind: "none" });
+  /** The open chat, so leaving it mid-turn asks first. */
+  const chatRef = useRef<ChatController | null>(null);
+  // Whether a chat can run depends on which keys this tab holds.
+  useKeys();
 
   const open = useCallback(async (session: OAuthSession) => {
     current.current = session;
@@ -32,8 +51,9 @@ export function App() {
     const handle = accountHandle(session);
     try {
       const space = await openWorkspace(session);
+      const { settings } = await loadWebSettings(space.workspace);
       if (current.current !== session) return;
-      setState({ kind: "ready", session, handle: await handle, space });
+      setState({ kind: "ready", session, handle: await handle, space, settings });
     } catch (error) {
       if (current.current !== session) return;
       if (isSessionError(error)) {
@@ -49,6 +69,12 @@ export function App() {
     if (started.current) return;
     started.current = true;
     void (async () => {
+      // First: an OpenRouter callback's code is single-use and leaves the address bar here.
+      const connected = await completeOpenRouterConnect();
+      if (connected.kind !== "none") {
+        setConnect(connected);
+        setView({ kind: "model" });
+      }
       let oauth: BrowserOAuthClient;
       try {
         oauth = await makeOAuthClient((did) => {
@@ -72,6 +98,12 @@ export function App() {
     })();
   }, [open]);
 
+  /** Run `go` unless a chat is mid-turn and the user would rather stay. */
+  const guard = (go: () => void) => {
+    if (chatRef.current?.isBusy && !window.confirm(LEAVE_MID_TURN)) return;
+    go();
+  };
+
   const leave = async (session: OAuthSession) => {
     leaving.current = true;
     try {
@@ -83,6 +115,7 @@ export function App() {
       await forgetAccount(session.did);
       current.current = null;
       leaving.current = false;
+      setView({ kind: "campaigns" });
       setState({ kind: "signed-out" });
     }
   };
@@ -98,7 +131,17 @@ export function App() {
           <>
             <span className="who">{handle ? `@${handle}` : session.did}</span>
             <span className="actions">
-              <button type="button" className="ghost" onClick={() => void leave(session)}>
+              {state.kind === "ready" && (
+                <>
+                  <button type="button" className="ghost" onClick={() => guard(() => setView({ kind: "campaigns" }))}>
+                    Campaigns
+                  </button>
+                  <button type="button" className="ghost" onClick={() => guard(() => setView({ kind: "model" }))}>
+                    Model
+                  </button>
+                </>
+              )}
+              <button type="button" className="ghost" onClick={() => guard(() => void leave(session))}>
                 Sign out
               </button>
             </span>
@@ -129,8 +172,65 @@ export function App() {
             </div>
           </div>
         )}
-        {state.kind === "ready" && <Campaigns space={state.space} />}
+        {state.kind === "ready" && (
+          <Ready
+            state={state}
+            view={view}
+            setView={setView}
+            connect={connect}
+            chatRef={chatRef}
+            onSettings={(settings) => setState((now) => (now.kind === "ready" && now.space === state.space ? { ...now, settings } : now))}
+          />
+        )}
       </main>
     </>
   );
+}
+
+function Ready({
+  state,
+  view,
+  setView,
+  connect,
+  chatRef,
+  onSettings,
+}: {
+  state: Extract<State, { kind: "ready" }>;
+  view: View;
+  setView: (view: View) => void;
+  connect: OpenRouterConnectResult;
+  chatRef: { current: ChatController | null };
+  onSettings: (settings: Settings) => void;
+}) {
+  const { space, settings } = state;
+  const updateSettings = async (patch: WebSettingsPatch) => onSettings(await updateWebSettings(space.workspace, patch));
+
+  if (view.kind === "model") {
+    return (
+      <>
+        {connect.kind === "connected" && <p className="ok">Connected to OpenRouter. The key is kept in this tab only.</p>}
+        <ModelSettings
+          workspace={space.workspace}
+          settings={settings}
+          onSaved={onSettings}
+          notice={connect.kind === "failed" ? connect.message : undefined}
+        />
+      </>
+    );
+  }
+  if (view.kind === "campaign") {
+    return (
+      <CampaignView
+        space={space}
+        campaign={view.campaign}
+        settings={settings}
+        updateSettings={updateSettings}
+        modelProblem={providerProblem(settings)}
+        chatRef={chatRef}
+        onOpenModel={() => setView({ kind: "model" })}
+        onBack={() => setView({ kind: "campaigns" })}
+      />
+    );
+  }
+  return <Campaigns space={space} onOpen={(campaign) => setView({ kind: "campaign", campaign })} />;
 }

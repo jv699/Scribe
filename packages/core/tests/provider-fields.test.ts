@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { keyVarUnsetProblem } from "../src/provider/check.ts";
 import { DEFAULT_BASE_URL, DEFAULT_MODEL, resolveProvider } from "../src/provider/openai.ts";
 import { tokenPrices, usageCost } from "../src/provider/pricing.ts";
-import { dropUnfinishedAssistant, toolCallIds } from "../src/agent/loop.ts";
+import { CALL_NOT_RUN, answerUnfinishedCalls, dropUnfinishedAssistant, toolCallIds } from "../src/agent/loop.ts";
 import type { ChatMessage } from "../src/provider/types.ts";
 import { useEnvKeys } from "./helpers/platform.ts";
 
@@ -97,5 +97,24 @@ describe("conversation helpers", () => {
     const calling: ChatMessage[] = [{ role: "assistant", content: "", tool_calls: [call("a", "ask_user")] }];
     dropUnfinishedAssistant(calling);
     expect(calling).toHaveLength(1);
+  });
+
+  test("answerUnfinishedCalls gives a stopped turn's unanswered calls a result, and nothing else", () => {
+    const stopped: ChatMessage[] = [
+      { role: "user", content: "plan it" },
+      { role: "assistant", content: "", tool_calls: [call("a", "read_session_notes"), call("b", "update_session_notes")] },
+      { role: "tool", tool_call_id: "a", content: "notes" },
+    ];
+    answerUnfinishedCalls(stopped);
+    expect(stopped.slice(2)).toEqual([
+      { role: "tool", tool_call_id: "a", content: "notes" },
+      { role: "tool", tool_call_id: "b", content: CALL_NOT_RUN },
+    ]);
+
+    const finished: ChatMessage[] = [...stopped, { role: "assistant", content: "done" }];
+    answerUnfinishedCalls(finished);
+    expect(finished).toHaveLength(5);
+    answerUnfinishedCalls(stopped);
+    expect(stopped).toHaveLength(4);
   });
 });
