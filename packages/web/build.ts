@@ -22,8 +22,16 @@ if (!result.success) {
 
 const origin = process.env["SCRIBE_WEB_ORIGIN"]?.replace(/\/+$/, "");
 if (origin) {
-  if (!origin.startsWith("https://")) {
-    console.error("SCRIBE_WEB_ORIGIN must be an https:// address.");
+  // The app finds its client id at `${location.origin}/client-metadata.json`,
+  // so it must be served from the root of an origin: no path.
+  let url: URL | null = null;
+  try {
+    url = new URL(origin);
+  } catch {
+    // Reported below.
+  }
+  if (!url || url.protocol !== "https:" || url.origin !== origin) {
+    console.error("SCRIBE_WEB_ORIGIN must be an https:// origin with no path, e.g. https://scribe.example.workers.dev");
     process.exit(1);
   }
   const metadata = {

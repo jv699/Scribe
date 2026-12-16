@@ -1,45 +1,70 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { BrowserOAuthClient, OAuthSession } from "@atproto/oauth-client-browser";
 import { errorMessage } from "@scribe/core/format.ts";
-import { makeOAuthClient, resumeSession, signOut } from "../auth.ts";
-import { openWorkspace, type OpenedSpace } from "../storage.ts";
+import { accountHandle, isSessionError, makeOAuthClient, resumeSession } from "../auth.ts";
+import { forgetAccount, openWorkspace, type OpenedSpace } from "../storage.ts";
 import { Campaigns } from "./Campaigns.tsx";
 import { SignIn } from "./SignIn.tsx";
 
 type State =
   | { kind: "starting" }
+  /** Sign-in itself couldn't be set up (e.g. the client metadata didn't load): nothing to sign in with. */
+  | { kind: "unavailable"; message: string }
   | { kind: "signed-out"; notice?: string }
-  | { kind: "opening"; session: OAuthSession; handle: string | null }
+  | { kind: "opening"; session: OAuthSession }
   | { kind: "ready"; session: OAuthSession; handle: string | null; space: OpenedSpace }
-  | { kind: "failed"; message: string; session?: OAuthSession };
+  | { kind: "failed"; session: OAuthSession; handle: string | null; message: string };
+
+const SESSION_LOST = "Your sign-in expired or was revoked. Sign in again to continue.";
 
 export function App() {
   const [state, setState] = useState<State>({ kind: "starting" });
   const [client, setClient] = useState<BrowserOAuthClient | null>(null);
   const started = useRef(false);
+  /** The session the screen is working with; anything finishing for another one is dropped. */
+  const current = useRef<OAuthSession | null>(null);
+  /** Set while this tab signs out, so its own sign-out doesn't read as an expired session. */
+  const leaving = useRef(false);
 
-  const open = useCallback(async (session: OAuthSession, handle: string | null) => {
-    setState({ kind: "opening", session, handle });
+  const open = useCallback(async (session: OAuthSession) => {
+    current.current = session;
+    setState({ kind: "opening", session });
+    const handle = accountHandle(session);
     try {
       const space = await openWorkspace(session);
-      setState({ kind: "ready", session, handle, space });
+      if (current.current !== session) return;
+      setState({ kind: "ready", session, handle: await handle, space });
     } catch (error) {
-      setState({ kind: "failed", message: `Couldn't open your Scribe space: ${errorMessage(error)}`, session });
+      if (current.current !== session) return;
+      if (isSessionError(error)) {
+        current.current = null;
+        setState({ kind: "signed-out", notice: SESSION_LOST });
+      } else {
+        setState({ kind: "failed", session, handle: await handle, message: `Couldn't open your Scribe space: ${errorMessage(error)}` });
+      }
     }
   }, []);
 
   useEffect(() => {
-    // Strict mode runs effects twice in development; the callback must only be processed once.
     if (started.current) return;
     started.current = true;
     void (async () => {
+      let oauth: BrowserOAuthClient;
       try {
-        const oauth = await makeOAuthClient(() =>
-          setState({ kind: "signed-out", notice: "Your sign-in expired or was revoked. Sign in again to continue." }),
-        );
-        setClient(oauth);
-        const resumed = await resumeSession(oauth);
-        if (resumed) await open(resumed.session, resumed.handle);
+        oauth = await makeOAuthClient((did) => {
+          void forgetAccount(did);
+          if (current.current?.did !== did) return;
+          current.current = null;
+          setState(leaving.current ? { kind: "signed-out" } : { kind: "signed-out", notice: SESSION_LOST });
+        });
+      } catch (error) {
+        setState({ kind: "unavailable", message: `Sign-in isn't available right now: ${errorMessage(error)}` });
+        return;
+      }
+      setClient(oauth);
+      try {
+        const session = await resumeSession(oauth);
+        if (session) await open(session);
         else setState({ kind: "signed-out" });
       } catch (error) {
         setState({ kind: "signed-out", notice: `Sign-in didn't finish: ${errorMessage(error)}` });
@@ -48,16 +73,22 @@ export function App() {
   }, [open]);
 
   const leave = async (session: OAuthSession) => {
+    leaving.current = true;
     try {
-      if (state.kind === "ready") await state.space.forget();
-      await signOut(session);
+      // Deletes the local session even when revoking it on the server fails.
+      await session.signOut();
+    } catch {
+      // Nothing to add: the session is gone from this browser either way.
     } finally {
+      await forgetAccount(session.did);
+      current.current = null;
+      leaving.current = false;
       setState({ kind: "signed-out" });
     }
   };
 
-  const session = state.kind === "opening" || state.kind === "ready" ? state.session : state.kind === "failed" ? state.session : undefined;
-  const handle = state.kind === "opening" || state.kind === "ready" ? state.handle : null;
+  const session = state.kind === "opening" || state.kind === "ready" || state.kind === "failed" ? state.session : undefined;
+  const handle = state.kind === "ready" || state.kind === "failed" ? state.handle : null;
 
   return (
     <>
@@ -76,17 +107,25 @@ export function App() {
       </header>
       <main>
         {state.kind === "starting" && <p className="muted">Loading…</p>}
+        {state.kind === "unavailable" && (
+          <div className="panel">
+            <p className="error">{state.message}</p>
+            <div className="buttons">
+              <button type="button" onClick={() => location.reload()}>
+                Reload
+              </button>
+            </div>
+          </div>
+        )}
         {state.kind === "signed-out" && client && <SignIn client={client} notice={state.notice} />}
         {state.kind === "opening" && <p className="muted">Opening your Scribe space…</p>}
         {state.kind === "failed" && (
           <div className="panel">
             <p className="error">{state.message}</p>
             <div className="buttons">
-              {state.session && (
-                <button type="button" onClick={() => void open(state.session!, handle)}>
-                  Try again
-                </button>
-              )}
+              <button type="button" onClick={() => void open(state.session)}>
+                Try again
+              </button>
             </div>
           </div>
         )}

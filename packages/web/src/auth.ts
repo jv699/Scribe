@@ -10,6 +10,9 @@
  */
 import {
   BrowserOAuthClient,
+  TokenInvalidError,
+  TokenRefreshError,
+  TokenRevokedError,
   buildAtprotoLoopbackClientMetadata,
   type OAuthSession,
 } from "@atproto/oauth-client-browser";
@@ -17,8 +20,6 @@ import { OAUTH_SCOPE } from "./platform/nsid.ts";
 
 /** Resolves handles to accounts; any handle works, not only bsky.social ones. */
 const HANDLE_RESOLVER = "https://bsky.social";
-/** The handle last signed in with, so a restored session can show it. Not a secret. */
-const HANDLE_KEY = "scribe.handle";
 
 export function isLoopback(hostname: string): boolean {
   return hostname === "127.0.0.1" || hostname === "[::1]" || hostname === "localhost";
@@ -34,8 +35,12 @@ export function loopbackRedirect(origin: URL): string {
   return `http://${host}${origin.port ? `:${origin.port}` : ""}/`;
 }
 
-export async function makeOAuthClient(onSessionLost: () => void): Promise<BrowserOAuthClient> {
-  const onSessionDeleted = () => onSessionLost();
+/**
+ * `onSessionLost` gets the account's DID whenever its session ends: expired,
+ * revoked, or signed out (in this tab or another one).
+ */
+export async function makeOAuthClient(onSessionLost: (did: string) => void): Promise<BrowserOAuthClient> {
+  const onSessionDeleted = (did: string) => onSessionLost(did);
   if (isLoopback(location.hostname)) {
     return new BrowserOAuthClient({
       handleResolver: HANDLE_RESOLVER,
@@ -53,26 +58,35 @@ export async function makeOAuthClient(onSessionLost: () => void): Promise<Browse
   });
 }
 
-export interface StartedSession {
-  session: OAuthSession;
-  handle: string | null;
+/** Finish a sign-in that just came back from the authorization server, or restore the last one. */
+export async function resumeSession(client: BrowserOAuthClient): Promise<OAuthSession | null> {
+  const result = await client.init();
+  return result?.session ?? null;
 }
 
-/** Finish a sign-in that just came back from the authorization server, or restore the last one. */
-export async function resumeSession(client: BrowserOAuthClient): Promise<StartedSession | null> {
-  const result = await client.init();
-  if (!result) return null;
-  return { session: result.session, handle: localStorage.getItem(HANDLE_KEY) };
+/**
+ * The handle of the account actually signed in, as its own PDS reports it, or
+ * null when it can't say or the handle doesn't check out. Never the handle
+ * typed at sign-in: the authorization server lets the user pick another
+ * account, so what was typed can name someone else.
+ */
+export async function accountHandle(session: OAuthSession): Promise<string | null> {
+  try {
+    const response = await session.fetchHandler(`/xrpc/com.atproto.repo.describeRepo?repo=${encodeURIComponent(session.did)}`);
+    if (!response.ok) return null;
+    const body = (await response.json()) as { handle?: unknown; handleIsCorrect?: unknown };
+    return typeof body.handle === "string" && body.handleIsCorrect === true ? body.handle : null;
+  } catch {
+    return null;
+  }
 }
 
 /** Leave for the account's authorization page. Resolves only if the browser stays (it normally doesn't). */
 export async function signIn(client: BrowserOAuthClient, handle: string): Promise<void> {
-  const trimmed = handle.trim().replace(/^@/, "");
-  localStorage.setItem(HANDLE_KEY, trimmed);
-  await client.signIn(trimmed, { scope: OAUTH_SCOPE });
+  await client.signIn(handle.trim().replace(/^@/, ""), { scope: OAUTH_SCOPE });
 }
 
-export async function signOut(session: OAuthSession): Promise<void> {
-  localStorage.removeItem(HANDLE_KEY);
-  await session.signOut();
+/** Whether an error means the session itself is gone, so retrying with it can't help. */
+export function isSessionError(error: unknown): boolean {
+  return error instanceof TokenRefreshError || error instanceof TokenRevokedError || error instanceof TokenInvalidError;
 }

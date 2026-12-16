@@ -2,7 +2,9 @@ import { describe, expect, test } from "bun:test";
 
 import { parseFrontmatter, serializeFrontmatter } from "../src/store/frontmatter.ts";
 import { sanitizeFolderName, uniqueName } from "../src/store/naming.ts";
-import { makeMemoryWorkspace } from "./helpers/memory-fs.ts";
+import { createCampaign, listCampaigns } from "../src/store/campaigns.ts";
+import { createSession, listSessions } from "../src/store/sessions.ts";
+import { makeMemoryFs, makeMemoryWorkspace } from "./helpers/memory-fs.ts";
 import { describeStoreContract } from "./helpers/store-contract.ts";
 
 describe("frontmatter", () => {
@@ -69,6 +71,23 @@ describe("naming", () => {
     expect(
       uniqueName("rules", ["rules", "rules-2", "rules-3"], { separator: "-" }),
     ).toBe("rules-4");
+  });
+});
+
+describe("a campaign whose folders couldn't be made", () => {
+  test("is still listed, keeps its name, and takes a session", async () => {
+    const memory = makeMemoryFs();
+    // A store whose folder writes fail, as a network request can on the web.
+    const fs = { ...memory, makeDir: async () => Promise.reject(new Error("network down")) };
+    const input = { name: "Sunken Abbey", system: "Shadowdark", description: "" };
+
+    await expect(createCampaign(fs, input)).rejects.toThrow("network down");
+    const [campaign] = await listCampaigns(memory);
+    expect(campaign?.name).toBe("Sunken Abbey");
+    expect(campaign?.dir).toBe("Sunken Abbey");
+
+    const session = await createSession(memory, campaign!, "Into the Abbey");
+    expect((await listSessions(memory, campaign!)).map((s) => s.number)).toEqual([session.number]);
   });
 });
 

@@ -1,18 +1,5 @@
-/* Tokens ported from packages/tui/src/theme.ts. All colors come from here. */
+/* Every color is a custom property set from the shared palette (src/theme.ts); none is written here. */
 :root {
-  --background: #1d1d1d;
-  --accent: #cc5500;
-  --accent-hover: #e86a1c;
-  --accent-dark: #8a3a00;
-  --text: #ffffff;
-  --text-dim: #aaaaaa;
-  --text-muted: #888888;
-  --surface: #111111;
-  --surface-raised: #222222;
-  --surface-active: #333333;
-  --danger: #ff5555;
-  --success: #6bbf59;
-
   color-scheme: dark;
   font: 16px/1.5 system-ui, sans-serif;
   background: var(--background);

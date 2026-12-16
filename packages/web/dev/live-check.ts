@@ -205,13 +205,13 @@ document.getElementById("run")!.addEventListener("click", async () => {
   rows.length = 0;
   log.replaceChildren();
   const client = await makeOAuthClient(() => (status.textContent = "Sign-in was lost."));
-  const resumed = await resumeSession(client);
-  if (!resumed) {
+  const session = await resumeSession(client);
+  if (!session) {
     status.textContent = "Not signed in: sign in on the app's home page, then come back.";
     return;
   }
-  status.textContent = `Running as ${resumed.session.did}…`;
-  const records = await openSpaceRecords(resumed.session);
+  status.textContent = `Running as ${session.did}…`;
+  const records = await openSpaceRecords(session);
   let rawKeys: string[] = [];
   try {
     rawKeys = await adapterChecks(records);
