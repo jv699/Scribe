@@ -94,12 +94,15 @@ export async function createCampaign(fs: ScribeFs, input: NewCampaign): Promise<
   const existing = (await fs.list("")).map((entry) => entry.name);
   const dir = uniqueName(sanitizeFolderName(input.name), existing);
 
-  await fs.makeDir(joinPath(dir, "sessions"));
-  await fs.makeDir(joinPath(dir, ".scribe"));
-
   const created = today();
   const markdown = buildCampaignMarkdown({ ...input, created, nextSession: 1 });
+  // campaign.md first: it is what makes the folder a campaign. If a later step
+  // fails (on the web each is a network request), the campaign is still listed
+  // and its missing folders are made when they're needed; folders written first
+  // would leave a hidden, nameless campaign that takes the name.
   await fs.writeText(joinPath(dir, CAMPAIGN_FILE), markdown, { expected: null });
+  await fs.makeDir(joinPath(dir, "sessions"));
+  await fs.makeDir(joinPath(dir, ".scribe"));
 
   return {
     ...input,

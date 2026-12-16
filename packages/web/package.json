@@ -1,0 +1,23 @@
+{
+  "name": "@scribe/web",
+  "description": "Scribe in the browser: campaigns kept in the user's AT Protocol account.",
+  "license": "GPL-3.0-only",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "dev": "bun dev-server.ts",
+    "build": "bun build.ts"
+  },
+  "dependencies": {
+    "@atproto/lex": "0.8.3",
+    "@atproto/lex-space": "0.1.2",
+    "@atproto/oauth-client-browser": "0.6.0",
+    "@scribe/core": "workspace:*",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0"
+  }
+}

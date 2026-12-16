@@ -1,33 +1,5 @@
-/** All UI colors belong here. */
-export const theme = {
-  background: "#1d1d1d",
-
-  accent: "#CC5500",
-  accentHover: "#E86A1C",
-  /** Marks what is open in an unfocused list (the focused cursor uses `accent`). */
-  accentDark: "#8A3A00",
-
-  /** Also used on accent backgrounds. */
-  text: "#FFFFFF",
-  /** Body text and descriptions. */
-  textDim: "#AAAAAA",
-  /** Metadata and secondary information. */
-  textMuted: "#888888",
-
-  /** Dialog/window background. */
-  surface: "#111111",
-  /** Inputs, ghost buttons. */
-  surfaceRaised: "#222222",
-  /** Focused inputs, hovered ghost buttons. */
-  surfaceActive: "#333333",
-
-  danger: "#FF5555",
-  success: "#6BBF59",
-
-  /** Dims the screen behind a dialog; the alpha keeps it legible but quiet. */
-  scrim: "#000000A0",
-
-  /** Markdown highlights, coolest to hottest. */
-  flameEmber: "#A63B00",
-  flameCore: "#FFB84D",
-} as const;
+/**
+ * The palette lives in core (`@scribe/core/theme.ts`) so the terminal app and
+ * the web app share one set of colors; the terminal app imports it from here.
+ */
+export { theme } from "@scribe/core/theme.ts";

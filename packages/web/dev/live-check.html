@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Scribe live check</title>
+    <link rel="stylesheet" href="../src/styles.css" />
+  </head>
+  <body>
+    <main>
+      <h1>Live check against your Space</h1>
+      <p class="muted">Development only. Writes test records under <code>bench/.live-check/</code> and removes them afterwards. Sign in on the app's home page first.</p>
+      <div class="buttons"><button id="run" type="button">Run</button></div>
+      <p id="status" class="muted"></p>
+      <ol id="log"></ol>
+    </main>
+    <script type="module" src="./live-check.ts"></script>
+  </body>
+</html>
