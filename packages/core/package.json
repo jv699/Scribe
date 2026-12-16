@@ -1,0 +1,13 @@
+{
+  "name": "@scribe/core",
+  "description": "Scribe's agent, provider client, names, and markdown store, without any UI.",
+  "license": "GPL-3.0-only",
+  "type": "module",
+  "private": true,
+  "exports": {
+    "./*": "./src/*"
+  },
+  "dependencies": {
+    "unpdf": "^1.8.0"
+  }
+}

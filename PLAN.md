@@ -119,7 +119,7 @@ tools.**
   named by the `namesApiKeyEnv` setting, default `BEHINDTHENAME_API_KEY`);
   invented cultures (elvish, dwarvish, orcish, halfling, infernal, draconic,
   common) and everything without a key come from an offline syllable
-  generator (`src/names/`), which is also the fallback when Behind the Name
+  generator (`packages/core/src/names/`), which is also the fallback when Behind the Name
   fails. The model's culture is looked up in a fixed table, so only Scribe's
   own usage codes reach the URL. ScribeBench gets the offline generator only,
   so every model draws from the same source.
@@ -129,7 +129,7 @@ tools.**
   agent; it declines when no UI is attached, and turns spent only on it don't
   count against the runaway-iteration budget.
 - **Tool registry + agent gateway** — tools live one-per-file in
-  `src/agent/tools/` and are granted to agents by name in `src/agent/agents.ts`.
+  `packages/core/src/agent/tools/` and are granted to agents by name in `packages/core/src/agent/agents.ts`.
   Access is a declaration, not a branch; names are compile-time checked.
 - **Two modes, two prompts:**
   - *Planning*: "You are a TTRPG co-designer. System: X. Background + story so
@@ -138,9 +138,9 @@ tools.**
     concise summary via `append_campaign_summary`."
 - **System prompt is code-owned, layered with an optional user file** — the
   core prompts (`CORE_CAMPAIGN_PROMPT` / `CORE_ONESHOT_PROMPT`) live in
-  `src/agent/prompts.ts` and are never written to disk, so prompt changes
+  `packages/core/src/agent/prompts.ts` and are never written to disk, so prompt changes
   always ship current rather than freezing at whatever version a user file was
-  created from. `src/agent/context.ts` composes each mode's system prompt in
+  created from. `packages/core/src/agent/context.ts` composes each mode's system prompt in
   three layers, always in this order: **core** (code-owned, or wholesale
   replaced via the config-file-only `systemPromptOverride` /
   `oneshotPromptOverride` escape hatch) → **context** (campaign
@@ -148,7 +148,7 @@ tools.**
   session draft notes for planning, "you just played session N" for report,
   nothing for one-shot) → **user instructions**, an optional, read-only file
   (`~/.config/scribe/instructions.md`, or `oneshot-instructions.md` for
-  one-shots — see `src/store/instructions.ts`) appended last so it wins on
+  one-shots — see `packages/core/src/store/instructions.ts`) appended last so it wins on
   tone and house rules without being able to delete the tool rules above it.
   These instruction files are never created by the app; if absent they
   contribute nothing.
@@ -225,7 +225,7 @@ exist.
 - Anthropic-native provider client.
 - Search/stats across campaigns (would be the trigger to reconsider SQLite).
   Note the source library already does keyword search over cached page text
-  without a database (`src/store/sources.ts`) — the same BM25-lite approach
+  without a database (`packages/core/src/store/sources.ts`) — the same BM25-lite approach
   would likely serve campaigns too.
 - OCR for scanned PDFs. Extraction is text-layer only today, so an image-only
   scan indexes as an empty document.
@@ -233,13 +233,13 @@ exist.
   library is agent-and-Finder-managed for now.
 - Extra agent tools: dice roller, stat-block lookup (names shipped as
   `generate_names`). These have a defined landing spot — add a `ToolSpec` file
-  under `src/agent/tools/`, register it, and grant it in `src/agent/agents.ts`.
+  under `packages/core/src/agent/tools/`, register it, and grant it in `packages/core/src/agent/agents.ts`.
   The context-free ones (dice) are candidates for the `oneshot` agent
   (which has save/continue tools and `ask_user` today). Plan export shipped as
   `save_session`: the Drafting Table saves a one-shot to the configured
   one-shots directory, only on the user's explicit request.
 - **PDF export for campaign sessions.** `/pdf` and `export_pdf` print
-  Drafting Table plans only today (`src/pdf.ts` → `<slug>.pdf`). Session notes
+  Drafting Table plans only today (`packages/core/src/pdf.ts` → `<slug>.pdf`). Session notes
   would need a session-scoped PDF beside `sessions/00N-slug.md`, a
   planning-agent variant of the tool that resolves the session by identity,
   and `/pdf` passed to the workspace's session chat; the renderer needs no
@@ -252,5 +252,5 @@ exist.
   `sessions/00N-slug.map.md`, which `listSessions` must then skip, as
   `listOneshots` skips `.map.md`); a planning-agent variant of the tool that
   resolves the session by identity; and `commands` passed to the workspace's
-  session chat in `makeCampaignSessionChat`. The renderer (`src/map.ts`) is
+  session chat in `makeCampaignSessionChat`. The renderer (`packages/core/src/map.ts`) is
   already context-free.

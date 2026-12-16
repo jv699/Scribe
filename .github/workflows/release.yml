@@ -48,15 +48,16 @@ jobs:
           bun-version: 1.4.2
       # OpenTUI's native library ships in a per-platform optional package, so
       # install the target's rather than the runner's before cross-compiling.
+      # Run from the root: it installs every workspace, packages/tui included.
       - run: bun install --frozen-lockfile --os=${{ matrix.os }} --cpu=${{ matrix.cpu }}
       - name: Compile
         run: |
           mkdir -p out
           if [ "${{ matrix.os }}" = "win32" ]; then
-            bun build --compile --target=${{ matrix.target }} src/index.ts --outfile out/scribe.exe
+            bun build --compile --target=${{ matrix.target }} packages/tui/src/index.ts --outfile out/scribe.exe
             (cd out && zip ../${{ matrix.name }}.zip scribe.exe)
           else
-            bun build --compile --target=${{ matrix.target }} src/index.ts --outfile out/scribe
+            bun build --compile --target=${{ matrix.target }} packages/tui/src/index.ts --outfile out/scribe
             cp LICENSE out/
             tar -czf ${{ matrix.name }}.tar.gz -C out scribe LICENSE
           fi

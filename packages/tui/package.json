@@ -1,0 +1,12 @@
+{
+  "name": "@scribe/tui",
+  "description": "Scribe's terminal UI and command line.",
+  "license": "GPL-3.0-only",
+  "module": "src/index.ts",
+  "type": "module",
+  "private": true,
+  "dependencies": {
+    "@opentui/core": "^0.5.1",
+    "@scribe/core": "workspace:*"
+  }
+}
