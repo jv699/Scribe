@@ -82,10 +82,10 @@ The implementing agent cannot supply these. Ask before Phase 3 if still open:
   use a provisional NSID, kept in one constant. This plan writes `<nsid>`.
 - A test atproto account and an OpenRouter account for the spikes.
 - Static hosting choice (any static host works).
-- Sign-off on amending the "never store keys" rule for the web: there, the
-  OpenRouter key or a pasted key is kept in the browser's own storage on that
-  device. It is never written to the PDS and never sent anywhere but the
-  provider.
+- ~~Sign-off on amending the "never store keys" rule for the web.~~ Not
+  needed: the owner chose memory only (2026-12-15), so the rule holds on the
+  web too. A key is never stored, never written to the PDS, and never sent
+  anywhere but the provider.
 
 ## Target layout
 
@@ -278,8 +278,9 @@ Do it in this order, one PR each, tests green after each:
 
 ### Phase 4 — Model access and chat
 
-- "Sign in with OpenRouter" (PKCE), key kept in browser storage on that
-  device; a "disconnect" that forgets it. Advanced form: base URL + key +
+- "Sign in with OpenRouter" (PKCE), key kept **in memory only** (see the
+  decision in spike 3's results): reconnect after a reload; a "disconnect"
+  that forgets it. Advanced form: base URL + key +
   model, with the same `baseUrlProblem` check and the `/models` listing. State
   plainly in the form that a provider must allow browser requests (CORS), and
   that a local Ollama needs its allowed origins set.
@@ -456,6 +457,30 @@ A campaign created on the web survives a reload. Differences from the plan:
 Still to do for the exit check: confirm a different signed-in account cannot
 read the Space (needs a second test account).
 
+### Phase 4 status, 2026-12-15
+
+Built on `feature/web-chat`. The exit check passed live: session 1 of the test
+campaign was planned on the web with OpenRouter (Claude Haiku), and the Space
+then held `sessions/001-into-the-abbey.md` (flat frontmatter and the planning
+sections, as the terminal app writes them) and `.scribe/plan-session-001.jsonl`,
+which resumed in a second browser. `config/settings.json` held only the key
+reference. Differences from the plan:
+
+- Keys are kept in memory only (decided above), so each connect makes a new
+  OpenRouter key; the sign-in link suggests a one-day expiry.
+- Web settings (model, effort, thinking) moved here from Phase 5: a chat needs
+  a saved model.
+- A minimal campaign page (session list, new session, the session's chat)
+  stands in for Phase 5's workspace.
+- Leaving a chat mid-turn asks, then stops the turn (the terminal app lets it
+  run on); what it did is saved, and calls it never reached are recorded as
+  not run.
+- The production bundle is about 2.8 MB minified, largely `unpdf`'s PDF.js,
+  which Phase 6 needs; worth splitting out then.
+
+Not yet checked: Safari and Firefox, phones, a provider other than OpenRouter
+from the advanced form, and OpenRouter's redirect when the user declines.
+
 ### Live spikes, 2026-12-15
 
 **1. Browser-only private Space: passed, so the Phase 0 gate is clear.** Run
@@ -508,10 +533,13 @@ page, and a streamed final answer (first event in about 0.3 s).
 - Cloudflare's check blocked the sign-in inside the Claude desktop app's
   browser pane; it worked in a normal browser. Automated tests of this step
   need a fake.
-- **Open decision:** OpenRouter's docs say never to persist the key in browser
-  storage (`localStorage`, `sessionStorage`, IndexedDB). Phase 4 as written
-  does. Choose memory only (reconnect after each reload), browser storage with
-  a spending limit and expiry, or a small server.
+- **Decided (owner, 2026-12-15): keys are kept in memory only.** OpenRouter's
+  docs say never to persist the key in browser storage (`localStorage`,
+  `sessionStorage`, IndexedDB), so the web app never writes a key anywhere: a
+  reload or a new tab means connecting again (a redirect and one approval),
+  and chats resume from the Space. A pasted key for another provider is held
+  the same way. Revisit before real users (browser storage with a spending
+  limit and expiry is the fallback); a Scribe server stays ruled out.
 
 **4. PDF extraction in a tab: passed.** A 332-page, 78 MB rulebook with `unpdf`
 1.8.0 in desktop Chromium on an Apple M5: about 0.3 s in a foreground tab and

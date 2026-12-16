@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Scribe Space files</title>
+    <link rel="stylesheet" href="../src/styles.css" />
+  </head>
+  <body>
+    <main>
+      <h1>Files in your Space</h1>
+      <p class="muted">Development only, read-only: every file the five stores hold, as core sees them. Sign in on the app's home page first.</p>
+      <p id="status" class="muted">Loading…</p>
+      <ul id="files"></ul>
+      <h2 id="path"></h2>
+      <pre id="text" style="white-space: pre-wrap; overflow-wrap: anywhere"></pre>
+    </main>
+    <script type="module" src="./space-files.ts"></script>
+  </body>
+</html>

@@ -17,7 +17,17 @@ export function slugify(title: string): string {
 }
 
 export function today(): string {
-  return new Date().toISOString().slice(0, 10);
+  return localDate(new Date());
+}
+
+/**
+ * `date`'s calendar day where the user is, as `YYYY-MM-DD`. Not
+ * `toISOString()`, which is the UTC day: in the evening west of Greenwich
+ * (or the morning east of it) that is already tomorrow (or still yesterday).
+ */
+export function localDate(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
 
 /** Keeps `ext` after any collision suffix so the resulting extension remains valid. */

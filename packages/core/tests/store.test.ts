@@ -1,7 +1,7 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, setSystemTime, test } from "bun:test";
 
 import { parseFrontmatter, serializeFrontmatter } from "../src/store/frontmatter.ts";
-import { sanitizeFolderName, uniqueName } from "../src/store/naming.ts";
+import { localDate, sanitizeFolderName, today, uniqueName } from "../src/store/naming.ts";
 import { createCampaign, listCampaigns } from "../src/store/campaigns.ts";
 import { createSession, listSessions } from "../src/store/sessions.ts";
 import { makeMemoryFs, makeMemoryWorkspace } from "./helpers/memory-fs.ts";
@@ -71,6 +71,27 @@ describe("naming", () => {
     expect(
       uniqueName("rules", ["rules", "rules-2", "rules-3"], { separator: "-" }),
     ).toBe("rules-4");
+  });
+});
+
+describe("dates are the user's calendar day", () => {
+  test("localDate reads the local day, zero-padded", () => {
+    expect(localDate(new Date(2026, 0, 5, 0, 1))).toBe("2026-01-05");
+    expect(localDate(new Date(2026, 11, 15, 23, 59))).toBe("2026-12-15");
+  });
+
+  test("a session made late in the evening keeps that evening's date", async () => {
+    // 23:59 local is the next day in UTC anywhere west of Greenwich.
+    setSystemTime(new Date(2026, 11, 15, 23, 59));
+    try {
+      expect(today()).toBe("2026-12-15");
+      const fs = makeMemoryFs();
+      const campaign = await createCampaign(fs, { name: "Late", system: "", description: "" });
+      expect(campaign.created).toBe("2026-12-15");
+      expect((await createSession(fs, campaign, "Night")).created).toBe("2026-12-15");
+    } finally {
+      setSystemTime();
+    }
   });
 });
 

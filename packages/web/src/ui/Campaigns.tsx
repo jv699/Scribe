@@ -3,7 +3,7 @@ import { errorMessage } from "@scribe/core/format.ts";
 import { createCampaign, listCampaigns, type Campaign } from "@scribe/core/store/campaigns.ts";
 import type { OpenedSpace } from "../storage.ts";
 
-export function Campaigns({ space }: { space: OpenedSpace }) {
+export function Campaigns({ space, onOpen }: { space: OpenedSpace; onOpen: (campaign: Campaign) => void }) {
   const fs = space.workspace.campaigns;
   const [campaigns, setCampaigns] = useState<Campaign[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -53,8 +53,10 @@ export function Campaigns({ space }: { space: OpenedSpace }) {
         <ul className="campaigns">
           {campaigns.map((campaign) => (
             <li key={campaign.dir}>
-              <span className="name">{campaign.name}</span>
-              <span className="system">{campaign.system}</span>
+              <button type="button" className="campaign-open" onClick={() => onOpen(campaign)}>
+                <span className="name">{campaign.name}</span>
+                <span className="system">{campaign.system}</span>
+              </button>
             </li>
           ))}
         </ul>

@@ -65,7 +65,8 @@ beforeAll(async () => {
     },
     join(out, "config"),
   );
-  setSystemTime(new Date("2026-03-14T12:00:00Z"));
+  // Local noon: dates are the user's calendar day, so this is 2026-03-14 in any timezone.
+  setSystemTime(new Date(2026, 2, 14, 12));
   try {
     await campaignOperations();
     await oneshotOperations();
