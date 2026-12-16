@@ -436,6 +436,75 @@ is the reference. The web backend must plan for:
 - **`settingsFromConfig(raw, defaults)`** needs web defaults (fixed logical
   roots, no `~`).
 
-### Live spikes
+### Live spikes, 2026-12-15
 
-(Still to run: they need a real sign-in.)
+**1. Browser-only private Space: passed, so the Phase 0 gate is clear.** Run
+from a static page on `http://127.0.0.1` with `@atproto/oauth-client-browser`
+0.6.0 and `@atproto/lex-space` 0.1.2 against a bsky.social account. No server
+was involved.
+
+- **Scope string that worked:** `atproto blob:*/*
+  space:<nsid>.space?collection=<nsid>.file&manage=create&manage=delete`. The
+  server narrows it to the signed-in account (`authority=<did>`). No published
+  lexicon was needed; writes come back with `validationStatus: "unknown"`.
+- **`listSpaces` must pass `spaceDid: <own did>`.** Without it the call needs
+  `authority=*` and fails with 403 `ScopeMissingError`. Opening the space
+  directly (`literal:self`) needs no listing; `createSpace` on an existing
+  space fails with `SpaceAlreadyExists`, which is the "open it" signal.
+- **Create, put, get, paged list, batch create, delete, delete space:** all
+  work. Single calls took roughly 50–200 ms.
+- **`create` with a record key derived from the path** (a hash) is refused the
+  second time with `RecordAlreadyExists`, so "must not exist" is atomic. This
+  replaces the TID record keys in "The atproto backend" above.
+- **No compare-and-swap, confirmed:** a `putRecord` carrying a stale
+  `swapRecord` was accepted and the field ignored.
+- **Sizes:** 256 KiB and 900 KiB inline records round-trip; 1100 KiB is refused
+  with 413 `PayloadTooLargeError`. A 5 MB blob uploaded in 0.6 s and came back
+  byte-identical in 0.7 s through `space.getBlob`.
+- **Privacy:** a signed-out record read gets 401, and the public
+  `sync.getBlob` endpoint answers `BlobNotFound` for the space's blob. A read
+  by a *different signed-in account* was not tried (Phase 3's exit check).
+- **Session:** restored after a page reload, and a forced refresh works. The
+  two-week lifetime is **not** confirmed: localhost clients get about a day, so
+  check it once the app has its HTTPS address.
+
+**2. Blob limit: 300 MiB.** The test account's PDS advertises
+`blobUploadLimit` 314572800.
+
+**3. OpenRouter from the browser: passed.** PKCE sign-in from a static
+localhost page, then a streamed chat with a tool call, the tool run in the
+page, and a streamed final answer (first event in about 0.3 s).
+
+- The code exchange is readable cross-origin and returns `key` and `user_id`.
+  `state` comes back on the callback. Callback URLs may be localhost on any port.
+- `limit`, `expiration`, and `key_label` on the sign-in URL prefill the approval
+  form, where the user can change them. Read the real values back from
+  `/api/v1/key`; ours came back as a $1 limit and a one-day expiry.
+- Aborting the request stopped the stream at once. What an aborted request
+  costs is unknown: the key's `usage` still read 0 right after paid requests,
+  so don't use it as a live meter. The docs say aborting stops billing only
+  for some providers.
+- Bad codes and keys give readable 4xx replies. `/models` needs no key.
+- Cloudflare's check blocked the sign-in inside the Claude desktop app's
+  browser pane; it worked in a normal browser. Automated tests of this step
+  need a fake.
+- **Open decision:** OpenRouter's docs say never to persist the key in browser
+  storage (`localStorage`, `sessionStorage`, IndexedDB). Phase 4 as written
+  does. Choose memory only (reconnect after each reload), browser storage with
+  a spending limit and expiry, or a small server.
+
+**4. PDF extraction in a tab: passed.** A 332-page, 78 MB rulebook with `unpdf`
+1.8.0 in desktop Chromium on an Apple M5: about 0.3 s in a foreground tab and
+2–3 s in a background one, 208–273 MB peak for the tab process, and text
+identical to the TUI's extraction on all 332 pages. Not tried: Safari, Firefox,
+phones, slow machines, a real file-picker upload, scanned PDFs.
+
+- `extractText` on the main thread freezes the page for the whole run. Use a
+  worker, and go page by page (`getDocumentProxy`, then `getTextContent`): same
+  text and speed, lower memory, and per-page progress.
+- Supply our own worker; `unpdf` needs no `workerSrc`. Import it only there
+  (about 500 KB gzipped).
+- pdf.js posts its own `ready` message from inside any worker. Tag our messages
+  with a `type` and ignore the rest.
+- Pass the `File` to the worker and read it there. `extractPdfPages` in core
+  copies the bytes first, which would add the PDF's size to the peak.
