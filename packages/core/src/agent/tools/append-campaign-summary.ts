@@ -23,14 +23,15 @@ export const appendCampaignSummaryTool: ToolSpec = {
       },
     },
   },
-  create({ campaign }) {
-    if (!campaign) return null;
+  create({ campaign, workspace }) {
+    if (!campaign || !workspace) return null;
+    const { campaigns } = workspace;
     return {
       definition: appendCampaignSummaryTool.definition,
       execute: async (args) => {
         const entry = stringArg(args, "entry").trim();
         if (entry === "") return "(entry cannot be empty)";
-        await appendStorySoFar(campaign, entry);
+        await appendStorySoFar(campaigns, campaign, entry);
         return "Appended to the campaign's story so far.";
       },
     };

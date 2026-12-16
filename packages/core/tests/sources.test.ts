@@ -1,6 +1,10 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { copyFile, lstat, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+/**
+ * The source library on the memory backend. The node backend's own cases
+ * (symlinks at the cache, a symlinked extracted/ folder) live beside it, in
+ * packages/tui/tests/store-node.test.ts.
+ */
+import { beforeEach, describe, expect, test } from "bun:test";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import {
@@ -11,19 +15,21 @@ import {
   searchSources,
 } from "../src/store/sources.ts";
 import { parseFrontmatter } from "../src/store/frontmatter.ts";
+import { makeMemoryWorkspace, type MemoryFs } from "./helpers/memory-fs.ts";
+import { namesIn, textOf } from "./helpers/store-contract.ts";
 
 const FIXTURES = join(import.meta.dir, "fixtures");
 const RULES_PDF = join(FIXTURES, "rules.pdf");
 const BESTIARY_PDF = join(FIXTURES, "bestiary.pdf");
 
-let dir: string;
+const RULES = new Uint8Array(await readFile(RULES_PDF));
+const BESTIARY = new Uint8Array(await readFile(BESTIARY_PDF));
 
-beforeEach(async () => {
-  dir = await mkdtemp(join(tmpdir(), "scribe-sources-"));
-});
+/** The sources store. */
+let fs: MemoryFs;
 
-afterEach(async () => {
-  await rm(dir, { recursive: true, force: true });
+beforeEach(() => {
+  fs = makeMemoryWorkspace().sources;
 });
 
 /** Build a small uncompressed multi-page PDF, one line of text per page. */
@@ -56,60 +62,60 @@ function buildPdf(pages: string[]): Buffer {
 
 describe("discovery", () => {
   test("finds PDFs nested under system folders", async () => {
-    await mkdir(join(dir, "Shadowdark"), { recursive: true });
-    await copyFile(RULES_PDF, join(dir, "Shadowdark", "rules.pdf"));
-    await mkdir(join(dir, "Knave"), { recursive: true });
-    await copyFile(BESTIARY_PDF, join(dir, "Knave", "bestiary.pdf"));
+    await fs.makeDir("Shadowdark");
+    await fs.writeBytes("Shadowdark/rules.pdf", RULES);
+    await fs.makeDir("Knave");
+    await fs.writeBytes("Knave/bestiary.pdf", BESTIARY);
 
-    const docs = await listSources(dir);
+    const docs = await listSources(fs);
     expect(docs).toHaveLength(2);
     const bySystem = Object.fromEntries(docs.map((d) => [d.title, d.system]));
     expect(bySystem["rules"]).toBe("Shadowdark");
     expect(bySystem["bestiary"]).toBe("Knave");
 
-    expect((await listSystems(dir)).sort()).toEqual(["Knave", "Shadowdark"]);
+    expect((await listSystems(fs)).sort()).toEqual(["Knave", "Shadowdark"]);
   });
 
   test("loose PDFs at the top level get system Unsorted", async () => {
-    await copyFile(RULES_PDF, join(dir, "rules.pdf"));
-    const docs = await listSources(dir);
+    await fs.writeBytes("rules.pdf", RULES);
+    const docs = await listSources(fs);
     expect(docs).toHaveLength(1);
     expect(docs[0]!.system).toBe("Unsorted");
-    expect(await listSystems(dir)).toEqual(["Unsorted"]);
+    expect(await listSystems(fs)).toEqual(["Unsorted"]);
   });
 
   test("extracted/ and dotfolders are skipped", async () => {
-    await mkdir(join(dir, "Shadowdark", "extracted"), { recursive: true });
-    await copyFile(RULES_PDF, join(dir, "Shadowdark", "rules.pdf"));
+    await fs.makeDir("Shadowdark/extracted");
+    await fs.writeBytes("Shadowdark/rules.pdf", RULES);
     // A stray PDF sitting inside extracted/ must not be picked up as a document.
-    await copyFile(BESTIARY_PDF, join(dir, "Shadowdark", "extracted", "sneaky.pdf"));
-    await mkdir(join(dir, ".hidden"), { recursive: true });
-    await copyFile(BESTIARY_PDF, join(dir, ".hidden", "bestiary.pdf"));
+    await fs.writeBytes("Shadowdark/extracted/sneaky.pdf", BESTIARY);
+    await fs.makeDir(".hidden");
+    await fs.writeBytes(".hidden/bestiary.pdf", BESTIARY);
 
-    const docs = await listSources(dir);
+    const docs = await listSources(fs);
     expect(docs).toHaveLength(1);
     expect(docs[0]!.title).toBe("rules");
-    expect(await listSystems(dir)).toEqual(["Shadowdark"]);
+    expect(await listSystems(fs)).toEqual(["Shadowdark"]);
   });
 
   test("empty folders are ignored", async () => {
-    await mkdir(join(dir, "EmptySystem"), { recursive: true });
-    expect(await listSources(dir)).toHaveLength(0);
-    expect(await listSystems(dir)).toEqual([]);
+    await fs.makeDir("EmptySystem");
+    expect(await listSources(fs)).toHaveLength(0);
+    expect(await listSystems(fs)).toEqual([]);
   });
 
   test("listSources does not trigger extraction — pages is 0 with no cache", async () => {
-    await copyFile(RULES_PDF, join(dir, "rules.pdf"));
-    const docs = await listSources(dir);
+    await fs.writeBytes("rules.pdf", RULES);
+    const docs = await listSources(fs);
     expect(docs[0]!.pages).toBe(0);
     // no extracted/ dir should have been created
-    await expect(stat(join(dir, "extracted"))).rejects.toThrow();
+    expect(await namesIn(fs, "")).toEqual(["rules.pdf"]);
   });
 
   test("two PDFs slugifying identically in the same folder get distinct slugs", async () => {
-    await copyFile(RULES_PDF, join(dir, "Rules.pdf"));
-    await copyFile(BESTIARY_PDF, join(dir, "Rules!.pdf"));
-    const docs = await listSources(dir);
+    await fs.writeBytes("Rules.pdf", RULES);
+    await fs.writeBytes("Rules!.pdf", BESTIARY);
+    const docs = await listSources(fs);
     const slugs = docs.map((d) => d.slug).sort();
     expect(new Set(slugs).size).toBe(2);
     expect(slugs).toContain("rules");
@@ -118,13 +124,13 @@ describe("discovery", () => {
 
 describe("cache round-trip", () => {
   test("indexSources writes frontmatter and page-marked body", async () => {
-    await mkdir(join(dir, "Shadowdark"), { recursive: true });
-    await copyFile(RULES_PDF, join(dir, "Shadowdark", "rules.pdf"));
+    await fs.makeDir("Shadowdark");
+    await fs.writeBytes("Shadowdark/rules.pdf", RULES);
 
-    const [doc] = await indexSources(dir);
+    const [doc] = await indexSources(fs);
     expect(doc!.pages).toBe(3);
 
-    const raw = await readFile(doc!.cachePath, "utf8");
+    const raw = await textOf(fs, doc!.cachePath);
     const { data, body } = parseFrontmatter(raw);
     expect(data["source"]).toBe("rules.pdf");
     expect(data["slug"]).toBe("rules");
@@ -139,44 +145,16 @@ describe("cache round-trip", () => {
     expect(body).toContain("<!-- page 3 -->");
     expect(body).toContain("grapple");
   });
-
-  test("replaces a cache symlink without overwriting its target", async () => {
-    await copyFile(RULES_PDF, join(dir, "rules.pdf"));
-    await mkdir(join(dir, "extracted"));
-    const victim = join(dir, "victim.txt");
-    await writeFile(victim, "must stay untouched", "utf8");
-    const cachePath = join(dir, "extracted", "rules.md");
-    await symlink(victim, cachePath);
-
-    const [doc] = await indexSources(dir);
-
-    expect(await readFile(victim, "utf8")).toBe("must stay untouched");
-    expect((await lstat(cachePath)).isSymbolicLink()).toBe(false);
-    expect(await readFile(doc!.cachePath, "utf8")).toContain("<!-- page 1 -->");
-  });
-
-  test("refuses to write through a symlinked extracted directory", async () => {
-    await copyFile(RULES_PDF, join(dir, "rules.pdf"));
-    const outside = join(dir, "outside");
-    await mkdir(outside);
-    await symlink(outside, join(dir, "extracted"));
-
-    const [doc] = await indexSources(dir);
-
-    expect(doc!.pages).toBe(0);
-    expect(await readdir(outside)).toEqual([]);
-  });
 });
 
 describe("idempotent re-index", () => {
   test("a second indexSources does not rewrite an up-to-date cache", async () => {
-    await copyFile(RULES_PDF, join(dir, "rules.pdf"));
-    const [first] = await indexSources(dir);
-    const before = (await stat(first!.cachePath)).mtimeMs;
+    await fs.writeBytes("rules.pdf", RULES);
+    const [first] = await indexSources(fs);
+    const before = (await fs.readText(first!.cachePath))!.version;
 
-    await new Promise((r) => setTimeout(r, 20));
-    const [second] = await indexSources(dir);
-    const after = (await stat(second!.cachePath)).mtimeMs;
+    const [second] = await indexSources(fs);
+    const after = (await fs.readText(second!.cachePath))!.version;
 
     expect(after).toBe(before);
   });
@@ -184,51 +162,47 @@ describe("idempotent re-index", () => {
 
 describe("staleness", () => {
   test("rewriting the PDF causes the cache to regenerate", async () => {
-    await copyFile(RULES_PDF, join(dir, "doc.pdf"));
-    const [first] = await indexSources(dir);
+    await fs.writeBytes("doc.pdf", RULES);
+    const [first] = await indexSources(fs);
     expect(first!.pages).toBe(3);
 
-    // Replace with a differently-shaped PDF (2 pages instead of 3) and bump mtime.
-    await writeFile(join(dir, "doc.pdf"), buildPdf(["Only one page now", "And a second page"]));
-    const future = new Date(Date.now() + 5000);
-    await utimes(join(dir, "doc.pdf"), future, future);
+    // Replace with a differently-shaped PDF (2 pages instead of 3); writing it changes its stamp.
+    await fs.writeBytes("doc.pdf", buildPdf(["Only one page now", "And a second page"]));
 
-    const [second] = await indexSources(dir);
+    const [second] = await indexSources(fs);
     expect(second!.pages).toBe(2);
   });
 
   test("a failed refresh preserves but does not serve the stale cache", async () => {
-    const pdfPath = join(dir, "doc.pdf");
-    await copyFile(RULES_PDF, pdfPath);
-    const [first] = await indexSources(dir);
-    const cachedBefore = await readFile(first!.cachePath, "utf8");
-    expect(await searchSources(dir, "grapple")).not.toEqual([]);
+    const pdfPath = "doc.pdf";
+    await fs.writeBytes(pdfPath, RULES);
+    const [first] = await indexSources(fs);
+    const cachedBefore = await textOf(fs, first!.cachePath);
+    expect(await searchSources(fs, "grapple")).not.toEqual([]);
 
-    await writeFile(pdfPath, "not a PDF", "utf8");
-    const future = new Date(Date.now() + 5000);
-    await utimes(pdfPath, future, future);
-    const [failed] = await indexSources(dir);
+    await fs.writeText(pdfPath, "not a PDF");
+    const [failed] = await indexSources(fs);
 
     expect(failed!.pages).toBe(0);
-    expect(await readFile(first!.cachePath, "utf8")).toBe(cachedBefore);
-    expect((await listSources(dir))[0]!.pages).toBe(0);
-    expect(await searchSources(dir, "grapple")).toEqual([]);
-    expect(await readSourcePages(dir, first!.slug, 1, 1)).toBeNull();
+    expect(await textOf(fs, first!.cachePath)).toBe(cachedBefore);
+    expect((await listSources(fs))[0]!.pages).toBe(0);
+    expect(await searchSources(fs, "grapple")).toEqual([]);
+    expect(await readSourcePages(fs, first!.slug, 1, 1)).toBeNull();
   });
 });
 
 describe("search", () => {
   async function setup(): Promise<void> {
-    await mkdir(join(dir, "Shadowdark"), { recursive: true });
-    await copyFile(RULES_PDF, join(dir, "Shadowdark", "rules.pdf"));
-    await mkdir(join(dir, "Knave"), { recursive: true });
-    await copyFile(BESTIARY_PDF, join(dir, "Knave", "bestiary.pdf"));
-    await indexSources(dir);
+    await fs.makeDir("Shadowdark");
+    await fs.writeBytes("Shadowdark/rules.pdf", RULES);
+    await fs.makeDir("Knave");
+    await fs.writeBytes("Knave/bestiary.pdf", BESTIARY);
+    await indexSources(fs);
   }
 
   test("a phrase ranks its matching page ahead of single-term repetition", async () => {
     await setup();
-    const hits = await searchSources(dir, "grapple check");
+    const hits = await searchSources(fs, "grapple check");
     expect(hits.length).toBeGreaterThan(0);
     expect(hits[0]!.doc.title).toBe("rules");
     expect(hits[0]!.page).toBe(2);
@@ -239,40 +213,38 @@ describe("search", () => {
 
   test("caps at 3 hits per document", async () => {
     // 5-page doc where every page contains "widget".
-    await writeFile(
-      join(dir, "many.pdf"),
-      buildPdf(["widget one here", "widget two here", "widget three here", "widget four here", "widget five here"]),
+    await fs.writeBytes("many.pdf", buildPdf(["widget one here", "widget two here", "widget three here", "widget four here", "widget five here"]),
     );
-    await indexSources(dir);
+    await indexSources(fs);
 
-    const hits = await searchSources(dir, "widget", { limit: 20 });
+    const hits = await searchSources(fs, "widget", { limit: 20 });
     const fromMany = hits.filter((h) => h.doc.title === "many");
     expect(fromMany.length).toBe(3);
   });
 
   test("system scoping excludes other folders", async () => {
     await setup();
-    const hits = await searchSources(dir, "grapple", { system: "Knave" });
+    const hits = await searchSources(fs, "grapple", { system: "Knave" });
     expect(hits.every((h) => h.doc.system === "Knave")).toBe(true);
     expect(hits.find((h) => h.doc.title === "rules")).toBeUndefined();
   });
 
   test("no match returns an empty array", async () => {
     await setup();
-    expect(await searchSources(dir, "nonexistentxyzzy")).toEqual([]);
+    expect(await searchSources(fs, "nonexistentxyzzy")).toEqual([]);
   });
 });
 
 describe("readSourcePages", () => {
   async function setup(): Promise<string> {
-    await copyFile(RULES_PDF, join(dir, "rules.pdf"));
-    const [doc] = await indexSources(dir);
+    await fs.writeBytes("rules.pdf", RULES);
+    const [doc] = await indexSources(fs);
     return doc!.slug;
   }
 
   test("clamps from/to to the document's page range", async () => {
     const slug = await setup();
-    const result = await readSourcePages(dir, slug, -5, 999);
+    const result = await readSourcePages(fs, slug, -5, 999);
     expect(result).not.toBeNull();
     expect(result!.text).toContain("<!-- page 1 -->");
     expect(result!.text).toContain("<!-- page 3 -->");
@@ -281,11 +253,11 @@ describe("readSourcePages", () => {
 
   test("caps the span at 10 pages", async () => {
     const pages = Array.from({ length: 15 }, (_, i) => `Page number ${i + 1} content marker`);
-    await writeFile(join(dir, "big.pdf"), buildPdf(pages));
-    const [doc] = await indexSources(dir);
+    await fs.writeBytes("big.pdf", buildPdf(pages));
+    const [doc] = await indexSources(fs);
     expect(doc!.pages).toBe(15);
 
-    const result = await readSourcePages(dir, doc!.slug, 1, 15);
+    const result = await readSourcePages(fs, doc!.slug, 1, 15);
     expect(result).not.toBeNull();
     expect(result!.text).toContain("<!-- page 1 -->");
     expect(result!.text).toContain("<!-- page 10 -->");
@@ -294,11 +266,11 @@ describe("readSourcePages", () => {
 
   test("unknown slug returns null", async () => {
     await setup();
-    expect(await readSourcePages(dir, "does-not-exist", 1, 1)).toBeNull();
+    expect(await readSourcePages(fs, "does-not-exist", 1, 1)).toBeNull();
   });
 
   test("path-traversal-shaped slug returns null, not a file read", async () => {
     await setup();
-    expect(await readSourcePages(dir, "../../etc/passwd", 1, 1)).toBeNull();
+    expect(await readSourcePages(fs, "../../etc/passwd", 1, 1)).toBeNull();
   });
 });

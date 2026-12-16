@@ -1,9 +1,7 @@
-import { basename, join } from "node:path";
-import { mkdir, readdir, rename, writeFile } from "node:fs/promises";
+import { baseName, joinPath, type ScribeFs } from "../platform/fs.ts";
 import { parseFrontmatter, serializeFrontmatter, updateFrontmatterFile } from "./frontmatter.ts";
 import { slugify, today, uniqueName } from "./naming.ts";
-import { updateCampaignMeta, type Campaign } from "./campaigns.ts";
-import { readRegularFileNoFollow } from "./safe-files.ts";
+import { assertCampaignUpdatable, updateCampaignMeta, type Campaign } from "./campaigns.ts";
 
 export type SessionStatus = "planning" | "ready" | "played";
 
@@ -12,12 +10,12 @@ export interface Session {
   title: string;
   status: SessionStatus;
   created: string;
-  /** Absolute path to the session file (runtime only, not persisted). */
+  /** The session file, a logical path in the campaigns store (runtime only, not persisted). */
   path: string;
 }
 
 const SESSIONS_DIR = "sessions";
-const TRASH_DIR = join(".scribe", "trash");
+const TRASH_DIR = ".scribe/trash";
 const VALID_STATUSES: readonly SessionStatus[] = ["planning", "ready", "played"];
 
 function sessionFromMarkdown(path: string, content: string): Session {
@@ -28,50 +26,53 @@ function sessionFromMarkdown(path: string, content: string): Session {
   return {
     // Session numbering starts at 1 even with malformed frontmatter.
     number: Math.max(1, Number.parseInt(data["number"] ?? "1", 10) || 1),
-    title: data["title"] ?? basename(path, ".md"),
+    title: data["title"] ?? baseName(path, ".md"),
     status,
     created: data["created"] ?? "",
     path,
   };
 }
 
-export async function createSession(campaign: Campaign, title: string): Promise<Session> {
+/** Writes nothing when the campaign is gone, or when its `campaign.md` couldn't take the `nextSession` bump. */
+export async function createSession(fs: ScribeFs, campaign: Campaign, title: string): Promise<Session> {
+  await assertCampaignUpdatable(fs, campaign);
   const number = campaign.nextSession;
-  const sessionsDir = join(campaign.dir, SESSIONS_DIR);
-  const existing = await readdir(sessionsDir);
+  const sessionsDir = joinPath(campaign.dir, SESSIONS_DIR);
+  const existing = (await fs.list(sessionsDir)).map((entry) => entry.name);
   const fileName = uniqueName(
     `${String(number).padStart(3, "0")}-${slugify(title)}`,
     existing,
     { ext: ".md", separator: "-" },
   );
-  const path = join(sessionsDir, fileName);
+  const path = joinPath(sessionsDir, fileName);
 
   const body = `# ${title}\n\n## Plan\n\n\n## Outcome\n`;
   const markdown = serializeFrontmatter(
     { number: String(number), title, status: "planning", created: today() },
     body,
   );
-  await writeFile(path, markdown, "utf8");
-  await updateCampaignMeta(campaign, { nextSession: number + 1 });
+  await fs.writeText(path, markdown, { expected: null });
+  await updateCampaignMeta(fs, campaign, { nextSession: number + 1 });
   campaign.nextSession = number + 1;
 
   return { number, title, status: "planning", created: today(), path };
 }
 
-export async function listSessions(campaign: Campaign): Promise<Session[]> {
-  const sessionsDir = join(campaign.dir, SESSIONS_DIR);
+export async function listSessions(fs: ScribeFs, campaign: Campaign): Promise<Session[]> {
+  const sessionsDir = joinPath(campaign.dir, SESSIONS_DIR);
   let entries;
   try {
-    entries = await readdir(sessionsDir, { withFileTypes: true });
+    entries = await fs.list(sessionsDir);
   } catch {
     return [];
   }
   const sessions: Session[] = [];
   for (const entry of entries) {
-    if (!entry.isFile() || !entry.name.endsWith(".md")) continue;
-    const path = join(sessionsDir, entry.name);
+    if (entry.kind !== "file" || !entry.name.endsWith(".md")) continue;
+    const path = joinPath(sessionsDir, entry.name);
     try {
-      sessions.push(sessionFromMarkdown(path, await readRegularFileNoFollow(path)));
+      const read = await fs.readText(path);
+      if (read) sessions.push(sessionFromMarkdown(path, read.text));
     } catch {
       // Keep readable sessions when one entry fails.
     }
@@ -79,8 +80,8 @@ export async function listSessions(campaign: Campaign): Promise<Session[]> {
   return sessions.sort((a, b) => a.number - b.number);
 }
 
-export async function setSessionStatus(session: Session, status: SessionStatus): Promise<void> {
-  await updateFrontmatterFile(session.path, (data, body) => {
+export async function setSessionStatus(fs: ScribeFs, session: Session, status: SessionStatus): Promise<void> {
+  await updateFrontmatterFile(fs, session.path, (data, body) => {
     const patch: Record<string, string> = { status };
     if (status === "ready" && !data["ready"]) patch["ready"] = today();
     if (status === "played" && !data["played"]) patch["played"] = today();
@@ -89,17 +90,16 @@ export async function setSessionStatus(session: Session, status: SessionStatus):
   session.status = status;
 }
 
-export async function readSessionNotes(session: Session): Promise<string> {
-  const { body } = parseFrontmatter(await readRegularFileNoFollow(session.path));
-  return body;
+export async function readSessionNotes(fs: ScribeFs, session: Session): Promise<string> {
+  const read = await fs.readText(session.path);
+  if (!read) throw new Error(`${baseName(session.path)} doesn't exist`);
+  return parseFrontmatter(read.text).body;
 }
 
-export async function writeSessionNotes(session: Session, body: string): Promise<void> {
-  await updateFrontmatterFile(session.path, (data) => ({ data, body }));
+export async function writeSessionNotes(fs: ScribeFs, session: Session, body: string): Promise<void> {
+  await updateFrontmatterFile(fs, session.path, (data) => ({ data, body }));
 }
 
-export async function trashSession(campaign: Campaign, session: Session): Promise<void> {
-  const trashDir = join(campaign.dir, TRASH_DIR);
-  await mkdir(trashDir, { recursive: true });
-  await rename(session.path, join(trashDir, basename(session.path)));
+export async function trashSession(fs: ScribeFs, campaign: Campaign, session: Session): Promise<void> {
+  await fs.move(session.path, joinPath(campaign.dir, TRASH_DIR, baseName(session.path)));
 }

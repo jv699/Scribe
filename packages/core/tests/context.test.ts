@@ -1,6 +1,5 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { copyFile, mkdir, mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { beforeEach, describe, expect, test } from "bun:test";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import {
@@ -14,31 +13,22 @@ import type { Campaign } from "../src/store/campaigns.ts";
 import { createCharacter } from "../src/store/characters.ts";
 import type { Session } from "../src/store/sessions.ts";
 import type { Settings } from "../src/store/settings.ts";
+import { makeMemoryWorkspace, type MemoryWorkspace } from "./helpers/memory-fs.ts";
 
-let dir: string;
+let workspace: MemoryWorkspace;
 let settings: Settings;
 let campaign: Campaign;
 let session: Session;
-let realConfigDir: string | undefined;
 
-/** Instruction files live in the config dir, relocated here via SCRIBE_CONFIG_DIR. */
+/** Instruction files live in the config store; the memory workspace reads overrides from it too. */
 async function writeConfigFile(name: string, content: string): Promise<string> {
-  const path = join(dir, "config", name);
-  await Bun.write(path, content);
-  return path;
+  await workspace.config.writeText(name, content);
+  return name;
 }
 
 beforeEach(async () => {
-  dir = await mkdtemp(join(tmpdir(), "scribe-ctx-"));
-  realConfigDir = process.env["SCRIBE_CONFIG_DIR"];
-  process.env["SCRIBE_CONFIG_DIR"] = join(dir, "config");
-
-  settings = {
-    campaignsDir: join(dir, "Scribe"),
-    oneshotsDir: join(dir, "Scribe", "One-Shots"),
-    sourcesDir: join(dir, "Scribe", "Sources"),
-    benchDir: join(dir, "Scribe", "Bench"),
-  };
+  // The folders are the workspace's business; the prompts read only the overrides from settings.
+  settings = { campaignsDir: "/unused", oneshotsDir: "/unused", sourcesDir: "/unused", benchDir: "/unused" };
 
   campaign = {
     name: "Curse of Strahd",
@@ -49,34 +39,28 @@ beforeEach(async () => {
     planningPreferences: "Keep the pressure high.",
     created: "2026-01-01",
     nextSession: 4,
-    dir: join(dir, "Scribe", "Curse of Strahd"),
+    dir: "Curse of Strahd",
   };
 
-  await mkdir(join(campaign.dir, "sessions"), { recursive: true });
+  workspace = makeMemoryWorkspace();
   session = {
     number: 3,
     title: "The Feast of St. Andral",
     status: "planning",
     created: "2026-01-02",
-    path: join(campaign.dir, "sessions", "003-the-feast.md"),
+    path: "Curse of Strahd/sessions/003-the-feast.md",
   };
-  await Bun.write(session.path, "---\nnumber: 3\n---\n# Draft\n\nThe bones are missing.\n");
-});
-
-afterEach(async () => {
-  if (realConfigDir === undefined) delete process.env["SCRIBE_CONFIG_DIR"];
-  else process.env["SCRIBE_CONFIG_DIR"] = realConfigDir;
-  await rm(dir, { recursive: true, force: true });
+  await workspace.campaigns.writeText(session.path, "---\nnumber: 3\n---\n# Draft\n\nThe bones are missing.\n");
 });
 
 describe("prompt assembly", () => {
   test("planning prompt is core + campaign context, with no instructions file", async () => {
-    await createCharacter(campaign, {
+    await createCharacter(workspace.campaigns, campaign, {
       name: "Ireena",
       className: "Noble",
       description: "Determined to escape Strahd.",
     });
-    const prompt = await buildPlanningSystemPrompt(campaign, session, settings);
+    const prompt = await buildPlanningSystemPrompt(workspace, campaign, session, settings);
     expect(prompt).toContain(CORE_CAMPAIGN_PROMPT.trim());
     expect(prompt).toContain("Curse of Strahd");
     expect(prompt).toContain("The party arrived in Vallaki.");
@@ -90,7 +74,7 @@ describe("prompt assembly", () => {
 
   test("user instructions are appended after the campaign context", async () => {
     await writeConfigFile("instructions.md", "Always address the user as Game Master.\n");
-    const prompt = await buildPlanningSystemPrompt(campaign, session, settings);
+    const prompt = await buildPlanningSystemPrompt(workspace, campaign, session, settings);
 
     expect(prompt).toContain("# User Instructions");
     expect(prompt).toContain("Always address the user as Game Master.");
@@ -101,7 +85,7 @@ describe("prompt assembly", () => {
 
   test("report prompt carries the same core, context, and instructions", async () => {
     await writeConfigFile("instructions.md", "Keep summaries to five bullets.\n");
-    const prompt = await buildReportSystemPrompt(campaign, session, settings);
+    const prompt = await buildReportSystemPrompt(workspace, campaign, session, settings);
 
     expect(prompt).toContain(CORE_CAMPAIGN_PROMPT.trim());
     expect(prompt).toContain("The party arrived in Vallaki.");
@@ -110,11 +94,10 @@ describe("prompt assembly", () => {
   });
 
   test("report prompt does not advertise source tools it cannot call", async () => {
-    await mkdir(join(settings.sourcesDir, "5e"), { recursive: true });
-    await copyFile(join(import.meta.dir, "fixtures", "rules.pdf"), join(settings.sourcesDir, "5e", "Rules.pdf"));
+    await workspace.sources.writeBytes("5e/Rules.pdf", await readFile(join(import.meta.dir, "fixtures", "rules.pdf")));
 
-    const report = await buildReportSystemPrompt(campaign, session, settings);
-    const planning = await buildPlanningSystemPrompt(campaign, session, settings);
+    const report = await buildReportSystemPrompt(workspace, campaign, session, settings);
+    const planning = await buildPlanningSystemPrompt(workspace, campaign, session, settings);
 
     expect(report).not.toContain("# Source Documents");
     expect(report).not.toContain("search_sources");
@@ -123,8 +106,8 @@ describe("prompt assembly", () => {
   });
 
   test("only the planning prompt tells the model to use generate_names", async () => {
-    const report = await buildReportSystemPrompt(campaign, session, settings);
-    const planning = await buildPlanningSystemPrompt(campaign, session, settings);
+    const report = await buildReportSystemPrompt(workspace, campaign, session, settings);
+    const planning = await buildPlanningSystemPrompt(workspace, campaign, session, settings);
 
     expect(planning).toContain("generate_names");
     expect(report).not.toContain("generate_names");
@@ -133,7 +116,7 @@ describe("prompt assembly", () => {
   test("one-shot prompt uses the one-shot core and its own instructions file", async () => {
     await writeConfigFile("instructions.md", "CAMPAIGN ONLY.\n");
     await writeConfigFile("oneshot-instructions.md", "Prefer four-hour adventures.\n");
-    const prompt = await buildOneshotSystemPrompt(settings);
+    const prompt = await buildOneshotSystemPrompt(workspace, settings);
 
     expect(prompt).toContain(CORE_ONESHOT_PROMPT.trim());
     expect(prompt).toContain("Prefer four-hour adventures.");
@@ -144,9 +127,16 @@ describe("prompt assembly", () => {
 
   test("bench prompt forbids questions, keeps the one-shot craft and instructions, and ignores overrides", async () => {
     await writeConfigFile("oneshot-instructions.md", "Prefer four-hour adventures.\n");
-    const overridePath = join(dir, "my-core.md");
-    await Bun.write(overridePath, "You are a terse assistant.\n");
-    const prompt = await buildBenchSystemPrompt({ ...settings, oneshotPromptOverride: overridePath });
+    // Every model must see the same core: the bench never asks for an override.
+    let askedForOverride = false;
+    const prompt = await buildBenchSystemPrompt({
+      ...workspace,
+      readPromptOverride: async () => {
+        askedForOverride = true;
+        return "You are a terse assistant.\n";
+      },
+    });
+    expect(askedForOverride).toBe(false);
 
     expect(prompt).toContain(CORE_BENCH_PROMPT.trim());
     expect(prompt).toContain("Do not ask the user anything.");
@@ -159,11 +149,10 @@ describe("prompt assembly", () => {
   });
 
   test("override replaces the core but keeps context and instructions", async () => {
-    const overridePath = join(dir, "my-core.md");
-    await Bun.write(overridePath, "You are a terse assistant.\n");
+    const overridePath = await writeConfigFile("my-core.md", "You are a terse assistant.\n");
     await writeConfigFile("instructions.md", "Always address the user as Game Master.\n");
 
-    const prompt = await buildPlanningSystemPrompt(campaign, session, {
+    const prompt = await buildPlanningSystemPrompt(workspace, campaign, session, {
       ...settings,
       systemPromptOverride: overridePath,
     });
@@ -175,9 +164,9 @@ describe("prompt assembly", () => {
   });
 
   test("an unreadable override falls back to the built-in core", async () => {
-    const prompt = await buildPlanningSystemPrompt(campaign, session, {
+    const prompt = await buildPlanningSystemPrompt(workspace, campaign, session, {
       ...settings,
-      systemPromptOverride: join(dir, "does-not-exist.md"),
+      systemPromptOverride: "does-not-exist.md",
     });
     expect(prompt).toContain(CORE_CAMPAIGN_PROMPT.trim());
   });

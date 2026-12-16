@@ -12,7 +12,7 @@
  * 4,000 a day. Requests are spaced to respect the first; the others are far
  * beyond what planning uses, and a refusal falls back to the offline generator.
  */
-import { log, registerSecret, since } from "../log.ts";
+import { log, registerSecret, since } from "../platform/logger.ts";
 import type { NameGender } from "./generator.ts";
 
 export const DEFAULT_NAMES_KEY_ENV = "BEHINDTHENAME_API_KEY";
@@ -58,7 +58,7 @@ async function waitForSlot(minIntervalMs: number): Promise<void> {
   const now = Date.now();
   const at = Math.max(now, nextSlot);
   nextSlot = at + minIntervalMs;
-  if (at > now) await Bun.sleep(at - now);
+  if (at > now) await new Promise((resolve) => setTimeout(resolve, at - now));
 }
 
 /**

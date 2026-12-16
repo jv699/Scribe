@@ -10,13 +10,17 @@ import type { ActiveOneshot } from "@scribe/core/agent/tools/types.ts";
 import { makeNames, oneshotSetup, sessionChatLog, sessionSetup, type AgentSetup, type ChatLog } from "@scribe/core/chat-setup.ts";
 import { combinePrompt, type OutputFormat } from "./cli.ts";
 import { errorMessage, plural } from "@scribe/core/format.ts";
-import { log, since } from "@scribe/core/log.ts";
+import { log, since } from "./log.ts";
+import { bunMarkdown } from "./platform/markdown.ts";
+import { nodeWorkspace } from "./platform/node-workspace.ts";
+import type { ScribeFs, Workspace } from "@scribe/core/platform/fs.ts";
 import { baseUrlProblem, keyVarUnsetProblem } from "@scribe/core/provider/check.ts";
 import { createProviderFromSettings, resolveProvider } from "@scribe/core/provider/openai.ts";
 import type { ChatMessage, ChatProvider, UsageInfo } from "@scribe/core/provider/types.ts";
 import { listCampaigns, type Campaign } from "@scribe/core/store/campaigns.ts";
 import { listSessions, type Session } from "@scribe/core/store/sessions.ts";
-import { abbreviateHome, defaultConfigPath, type ConfigStatus, type Settings } from "@scribe/core/store/settings.ts";
+import type { Settings } from "@scribe/core/store/settings.ts";
+import { abbreviateHome, defaultConfigPath, type ConfigStatus } from "./platform/settings-file.ts";
 
 export interface PrintRequest {
   /** The prompt argument; null when there was none. */
@@ -34,6 +38,8 @@ export interface PrintDeps {
   configStatus?: ConfigStatus;
   /** Defaults to the provider Settings describe. */
   provider?: ChatProvider;
+  /** Defaults to the folders Settings name. */
+  workspace?: Workspace;
   stdout: (text: string) => void;
   stderr: (text: string) => void;
   /** Show each tool call on stderr as it starts (text output only). */
@@ -120,7 +126,7 @@ export async function runPrint(request: PrintRequest, deps: PrintDeps): Promise<
       );
     }
     provider = deps.provider ?? createProviderFromSettings(deps.settings);
-    target = await resolveTarget(request, deps.settings);
+    target = await resolveTarget(request, deps.settings, deps.workspace ?? nodeWorkspace(deps.settings));
     if (target.chatLog) messages.push(...(await target.chatLog.load()));
   } catch (error) {
     if (error instanceof InvalidRequest) return finish("invalid", error.message);
@@ -236,27 +242,31 @@ function isToolFailure(content: string): boolean {
   return content.startsWith("Tool error:") || content.startsWith("Unknown tool:");
 }
 
-async function resolveTarget(request: PrintRequest, settings: Settings): Promise<Target> {
+async function resolveTarget(request: PrintRequest, settings: Settings, workspace: Workspace): Promise<Target> {
   const names = makeNames(settings);
   if (request.campaign === undefined) {
     const activeOneshot: ActiveOneshot = { current: null };
-    return { agent: "oneshot", setup: await oneshotSetup(settings, activeOneshot, { names }) };
+    return {
+      agent: "oneshot",
+      setup: await oneshotSetup(workspace, settings, activeOneshot, { names, renderMarkdown: bunMarkdown }),
+    };
   }
 
-  const campaign = await findCampaign(settings.campaignsDir, request.campaign);
-  const session = await findSession(campaign, request.session);
+  const { campaigns } = workspace;
+  const campaign = await findCampaign(campaigns, request.campaign);
+  const session = await findSession(campaigns, campaign, request.session);
   return {
     agent: "planning",
-    setup: await sessionSetup(settings, campaign, session, { names }),
-    chatLog: sessionChatLog(campaign, session, names),
+    setup: await sessionSetup(workspace, settings, campaign, session, { names }),
+    chatLog: sessionChatLog(workspace, campaign, session, names),
     campaign,
     session,
   };
 }
 
 /** By name, ignoring case — never a path. */
-async function findCampaign(campaignsDir: string, name: string): Promise<Campaign> {
-  const campaigns = await listCampaigns(campaignsDir);
+async function findCampaign(store: ScribeFs, name: string): Promise<Campaign> {
+  const campaigns = await listCampaigns(store);
   const wanted = name.trim().toLowerCase();
   const found = campaigns.find((campaign) => campaign.name.trim().toLowerCase() === wanted);
   if (found) return found;
@@ -267,8 +277,8 @@ async function findCampaign(campaignsDir: string, name: string): Promise<Campaig
 }
 
 /** The numbered session, or the newest one. */
-async function findSession(campaign: Campaign, number: number | undefined): Promise<Session> {
-  const sessions = await listSessions(campaign);
+async function findSession(campaigns: ScribeFs, campaign: Campaign, number: number | undefined): Promise<Session> {
+  const sessions = await listSessions(campaigns, campaign);
   if (sessions.length === 0) {
     throw new InvalidRequest(`"${campaign.name}" has no sessions yet. Create one in Scribe first.`);
   }

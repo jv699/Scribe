@@ -86,7 +86,14 @@ A **Session** has three statuses:
 Frontmatter is kept to flat `key: value` lines so a tiny hand-rolled parser
 suffices — no YAML dependency.
 
-App settings (not campaign data): `~/.config/scribe/config.json`.
+App settings (not campaign data): `~/.config/scribe/config.json`, read and
+written by the terminal app (`packages/tui/src/platform/settings-file.ts`); the
+`Settings` shape itself is in core (`packages/core/src/store/settings.ts`).
+
+The store reaches these files only through `ScribeFs`
+(`packages/core/src/platform/fs.ts`), one store per folder, so core never
+touches the filesystem itself; the terminal app's backend is
+`packages/tui/src/platform/node-fs.ts`.
 
 ## The harness
 
@@ -99,7 +106,8 @@ tools.**
   app executes tools → results fed back → repeat until done.
 - **Tools, scoped strictly to the active campaign folder** — confined by
   addressing resources by identity (session number) and resolving them through
-  the store, never by accepting model-supplied paths:
+  the store, never by accepting model-supplied paths; the `ScribeFs` backend
+  under the store refuses any path that escapes its root:
   - `read_campaign_summary()`
   - `read_session_notes(n)` / `update_session_notes(n, content)`
   - `append_campaign_summary(entry)` — report phase only

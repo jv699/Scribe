@@ -1,23 +1,30 @@
-import { dirname, join } from "node:path";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { baseName, dirName, joinPath, type ScribeFs } from "../platform/fs.ts";
 import type { ChatMessage } from "../provider/types.ts";
+import { assertCampaignFolder } from "./campaigns.ts";
 
 export type ChatLogMode = "plan" | "report";
 
+/** The log's logical path in the campaigns store. */
 export function chatLogPath(campaignDir: string, sessionNumber: number, mode: ChatLogMode): string {
-  return join(campaignDir, ".scribe", `${mode}-session-${String(sessionNumber).padStart(3, "0")}.jsonl`);
+  return joinPath(campaignDir, ".scribe", `${mode}-session-${String(sessionNumber).padStart(3, "0")}.jsonl`);
 }
 
-/** Ignores corrupt lines. */
+/**
+ * Ignores corrupt lines. Reads through a link at the log's name (a log kept
+ * elsewhere and linked in), as the store always has; `saveChatLog` refuses
+ * to replace one.
+ */
 export async function loadChatLog(
+  fs: ScribeFs,
   campaignDir: string,
   sessionNumber: number,
   mode: ChatLogMode,
 ): Promise<ChatMessage[]> {
-  const path = chatLogPath(campaignDir, sessionNumber, mode);
   let raw: string;
   try {
-    raw = await readFile(path, "utf8");
+    const read = await fs.readText(chatLogPath(campaignDir, sessionNumber, mode), { followLink: true });
+    if (!read) return [];
+    raw = read.text;
   } catch {
     return [];
   }
@@ -33,22 +40,42 @@ export async function loadChatLog(
   return messages;
 }
 
+/**
+ * Replaces the log with `messages`. Throws, writing nothing, when the
+ * campaign folder is gone (a save never brings a deleted campaign back) or
+ * when something other than a regular file is at the log's name — a link
+ * above all, which `loadChatLog` read through: replacing it would cut the
+ * history it points to down to this conversation. The write is checked
+ * against what was just read (that version, or an exclusive create when
+ * there was nothing), so a link put there meanwhile is refused too rather
+ * than replaced.
+ */
 export async function saveChatLog(
+  fs: ScribeFs,
   campaignDir: string,
   sessionNumber: number,
   mode: ChatLogMode,
   messages: ChatMessage[],
 ): Promise<void> {
   const path = chatLogPath(campaignDir, sessionNumber, mode);
-  await mkdir(dirname(path), { recursive: true });
+  await assertCampaignFolder(fs, { dir: campaignDir });
+  const entry = (await fs.list(dirName(path))).find((candidate) => candidate.name === baseName(path));
+  if (entry && entry.kind !== "file") {
+    throw new Error(
+      `${fs.describe(path)} is a link or isn't a regular file, so Scribe won't replace it. ` +
+        "Move it aside, or copy what it points to into its place, to keep saving this conversation.",
+    );
+  }
+  const current = await fs.readText(path);
   const raw = messages.map((m) => JSON.stringify(m)).join("\n");
-  await writeFile(path, raw + (raw ? "\n" : ""), "utf8");
+  await fs.writeText(path, raw + (raw ? "\n" : ""), { expected: current ? current.version : null });
 }
 
 export async function clearChatLog(
+  fs: ScribeFs,
   campaignDir: string,
   sessionNumber: number,
   mode: ChatLogMode,
 ): Promise<void> {
-  await rm(chatLogPath(campaignDir, sessionNumber, mode), { force: true });
+  await fs.remove(chatLogPath(campaignDir, sessionNumber, mode));
 }

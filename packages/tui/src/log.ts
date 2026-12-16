@@ -17,9 +17,16 @@
  * string before writing.
  *
  * Logging must never break the app: a failed write turns logging off.
+ *
+ * Core logs through the `Logger` it is given (`@scribe/core/platform/logger.ts`);
+ * importing this module installs `fileLogger` as that logger, so core's events
+ * land in the same file under the same rules.
  */
 import { appendFileSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { setLogger, type Logger } from "@scribe/core/platform/logger.ts";
+
+export { since } from "@scribe/core/platform/logger.ts";
 
 export type LogLevel = "off" | "debug" | "verbose";
 
@@ -159,7 +166,7 @@ export function logError(event: string, error: unknown, fields: Record<string, u
   log(event, { ...fields, ...detail });
 }
 
-/** Milliseconds since `start` (from `performance.now()`), rounded. */
-export function since(start: number): number {
-  return Math.round(performance.now() - start);
-}
+/** This module as core's logger. */
+export const fileLogger: Logger = { log, logContent, registerSecret };
+
+setLogger(fileLogger);

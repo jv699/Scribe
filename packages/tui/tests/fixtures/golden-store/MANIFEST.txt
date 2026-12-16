@@ -1,0 +1,39 @@
+Bench/
+Bench/2026-03-14-plan-a-heist-in-a-floating-city-with-n/
+Bench/2026-03-14-plan-a-heist-in-a-floating-city-with-n/openai-gpt-5-2.md
+Bench/2026-03-14-plan-a-heist-in-a-floating-city-with-n/openai-gpt-5.md
+Bench/2026-03-14-plan-a-heist-in-a-floating-city-with-n/prompt-model.md
+Bench/2026-03-14-plan-a-heist-in-a-floating-city-with-n/prompt.md
+Bench/2026-03-14-plan-a-heist-in-a-floating-city-with-n-2/
+Bench/2026-03-14-plan-a-heist-in-a-floating-city-with-n-2/prompt.md
+Campaigns/
+Campaigns/Curse of Strahd/
+Campaigns/Curse of Strahd/.scribe/
+Campaigns/Curse of Strahd/.scribe/plan-session-001.jsonl
+Campaigns/Curse of Strahd/.scribe/report-session-002.jsonl
+Campaigns/Curse of Strahd/.scribe/trash/
+Campaigns/Curse of Strahd/.scribe/trash/002-the-village-of-barovia.md
+Campaigns/Curse of Strahd/.scribe/trash/characters/
+Campaigns/Curse of Strahd/.scribe/trash/characters/mara-voss-2.md
+Campaigns/Curse of Strahd/campaign.md
+Campaigns/Curse of Strahd/characters/
+Campaigns/Curse of Strahd/characters/mara-voss.md
+Campaigns/Curse of Strahd/sessions/
+Campaigns/Curse of Strahd/sessions/001-death-house.md
+Campaigns/Curse of Strahd 2/
+Campaigns/Curse of Strahd 2/.scribe/
+Campaigns/Curse of Strahd 2/campaign.md
+Campaigns/Curse of Strahd 2/sessions/
+One-Shots/
+One-Shots/sunken-abbey-2.md
+One-Shots/sunken-abbey.map.md
+One-Shots/sunken-abbey.md
+One-Shots/sunken-abbey.pdf
+Sources/
+Sources/Shadowdark/
+Sources/Shadowdark/extracted/
+Sources/Shadowdark/extracted/rules.md
+Sources/Shadowdark/rules.pdf
+Sources/bestiary.pdf
+Sources/extracted/
+Sources/extracted/bestiary.md

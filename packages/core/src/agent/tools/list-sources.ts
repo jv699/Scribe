@@ -22,14 +22,15 @@ export const listSourcesTool: ToolSpec = {
       },
     },
   },
-  create({ sourcesDir }) {
-    if (!sourcesDir) return null;
+  create({ workspace }) {
+    if (!workspace) return null;
+    const { sources } = workspace;
     return {
       definition: listSourcesTool.definition,
       execute: async (args) => {
-        await indexSources(sourcesDir);
+        await indexSources(sources);
         const system = stringArg(args, "system").trim();
-        const docs = await listSources(sourcesDir, system !== "" ? system : undefined);
+        const docs = await listSources(sources, system !== "" ? system : undefined);
         if (docs.length === 0) return "(no source documents — the user can add PDFs under the Sources folder)";
 
         const bySystem = new Map<string, typeof docs>();

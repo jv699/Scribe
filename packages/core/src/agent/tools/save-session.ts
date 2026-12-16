@@ -6,9 +6,8 @@
  * With active state, the saved plan becomes the active one, so draw_map and
  * /map work on it straight away.
  */
-import { basename } from "node:path";
+import { baseName } from "../../platform/fs.ts";
 import { findOneshot, saveOneshot } from "../../store/oneshots.ts";
-import { abbreviateHome } from "../../store/settings.ts";
 import { stringArg } from "./shared.ts";
 import type { ToolSpec } from "./types.ts";
 
@@ -33,8 +32,9 @@ export const saveSessionTool: ToolSpec = {
       },
     },
   },
-  create({ oneshotsDir, activeOneshot }) {
-    if (!oneshotsDir) return null;
+  create({ workspace, activeOneshot }) {
+    if (!workspace) return null;
+    const { oneshots } = workspace;
     return {
       definition: saveSessionTool.definition,
       execute: async (args) => {
@@ -42,15 +42,15 @@ export const saveSessionTool: ToolSpec = {
         const content = stringArg(args, "content").trim();
         if (title === "" || content === "") return "(title and content cannot be empty)";
         const system = stringArg(args, "system").trim();
-        const path = await saveOneshot(oneshotsDir, { title, content, ...(system !== "" ? { system } : {}) });
+        const path = await saveOneshot(oneshots, { title, content, ...(system !== "" ? { system } : {}) });
         if (activeOneshot) {
-          const saved = await findOneshot(oneshotsDir, basename(path, ".md"));
+          const saved = await findOneshot(oneshots, baseName(path, ".md"));
           if (saved) {
             activeOneshot.current = saved;
             activeOneshot.onRead?.(saved);
           }
         }
-        return `Saved one-shot "${title}" to ${abbreviateHome(path)}`;
+        return `Saved one-shot "${title}" to ${oneshots.describe(path)}`;
       },
     };
   },

@@ -21,12 +21,13 @@ export const readOneshotTool: ToolSpec = {
       },
     },
   },
-  create({ oneshotsDir, activeOneshot }) {
-    if (!oneshotsDir || !activeOneshot) return null;
+  create({ workspace, activeOneshot }) {
+    if (!workspace || !activeOneshot) return null;
+    const { oneshots } = workspace;
     return {
       definition: readOneshotTool.definition,
       execute: async (args) => {
-        const oneshot = await findOneshot(oneshotsDir, stringArg(args, "document"));
+        const oneshot = await findOneshot(oneshots, stringArg(args, "document"));
         if (!oneshot) return "(one-shot not found or ambiguous)";
         activeOneshot.current = oneshot;
         activeOneshot.onRead?.(oneshot);

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { createMockMouse, type createMockKeys, type TestRenderer } from "@opentui/core/testing";
 import { setupRenderer, wait } from "./helpers/renderer.ts";
 import { RGBA, TextareaRenderable, TextRenderable, type KeyEvent } from "@opentui/core";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -23,6 +23,7 @@ import { showConfirmDialog } from "../src/components/confirm-dialog.ts";
 import { BoxRenderable, SelectRenderable, type Renderable } from "@opentui/core";
 import { makeAskChannel } from "@scribe/core/agent/ask.ts";
 import { resolveTools } from "@scribe/core/agent/tools/index.ts";
+import { makeNodeFs, type NodeFs } from "../src/platform/node-fs.ts";
 
 /**
  * End-to-end UI flow test — must live inside the project so @opentui/core
@@ -30,6 +31,8 @@ import { resolveTools } from "@scribe/core/agent/tools/index.ts";
  */
 
 let campaignsDir: string;
+/** The campaigns store, rooted at `campaignsDir`. */
+let fs: NodeFs;
 let renderer: TestRenderer;
 let keys: ReturnType<typeof createMockKeys>;
 let captureCharFrame: () => string;
@@ -50,7 +53,7 @@ function showScreen(screen: Screen): void {
 }
 
 async function showMainMenu(initialView: MainMenuView = "root"): Promise<void> {
-  const campaigns = await listCampaigns(campaignsDir);
+  const campaigns = await listCampaigns(fs);
   showScreen(
     makeMainMenuScreen(renderer, {
       campaigns,
@@ -73,9 +76,10 @@ const provider: ChatProvider = {
 };
 
 async function showCampaignWorkspace(campaign: Campaign): Promise<void> {
-  const fresh = (await loadCampaign(campaign.dir)) ?? campaign;
+  const fresh = (await loadCampaign(fs, campaign.dir)) ?? campaign;
   showScreen(
     await makeCampaignWorkspaceScreen(renderer, {
+      campaigns: fs,
       campaign: fresh,
       onBack: () => void showMainMenu("campaigns"),
       makeSessionChat: (session, host) =>
@@ -96,12 +100,13 @@ beforeEach(async () => {
   // ask the new renderer to remove a node belonging to the previous one.
   currentScreen = null;
   campaignsDir = await mkdtemp(join(tmpdir(), "scribe-ui-test-"));
+  fs = makeNodeFs(campaignsDir);
   ({ renderer, keys, captureCharFrame, cellAt, renderOnce } = await setupRenderer({ width: 100, height: 30 }));
 
   campaignDialog = makeCampaignDialog(renderer, {
     onSubmit: (input) => {
       void (async () => {
-        const campaign = await createCampaign(campaignsDir, input);
+        const campaign = await createCampaign(fs, input);
         await showCampaignWorkspace(campaign);
       })();
     },
@@ -120,7 +125,7 @@ afterEach(async () => {
 
 describe("campaign workspace flow", () => {
   test.each(["Characters", "Story So Far", "Settings"])("clicking back into %s restores editor keyboard navigation", async (destination) => {
-    const campaign = await createCampaign(campaignsDir, { name: "Focus", system: "5e", description: "" });
+    const campaign = await createCampaign(fs, { name: "Focus", system: "5e", description: "" });
     await showCampaignWorkspace(campaign);
     await renderOnce();
     const lines = captureCharFrame().split("\n");
@@ -182,7 +187,7 @@ describe("campaign workspace flow", () => {
   });
 
   test("a rejected story heading leaves the draft available to correct and save", async () => {
-    const campaign = await createCampaign(campaignsDir, { name: "History", system: "", description: "" });
+    const campaign = await createCampaign(fs, { name: "History", system: "", description: "" });
     await showCampaignWorkspace(campaign);
     await renderOnce();
     const lines = captureCharFrame().split("\n");
@@ -200,18 +205,18 @@ describe("campaign workspace flow", () => {
     await renderOnce();
     expect(captureCharFrame()).toContain("Use ###");
     expect(editor.plainText).toBe(draft);
-    expect((await loadCampaign(campaign.dir))?.storySoFar).toBe("");
+    expect((await loadCampaign(fs, campaign.dir))?.storySoFar).toBe("");
     editor.focus();
     editor.setText(draft.replace("## Session", "### Session"));
     expect(editor.plainText).toBe(draft.replace("## Session", "### Session"));
     await keys.pressKeys(["TAB"], 20);
     keys.pressEnter();
     await wait(40);
-    expect((await loadCampaign(campaign.dir))?.storySoFar).toBe(draft.replace("## Session", "### Session"));
+    expect((await loadCampaign(fs, campaign.dir))?.storySoFar).toBe(draft.replace("## Session", "### Session"));
   });
 
   test("repeatedly discarding campaign settings restores multiline fields each time", async () => {
-    const campaign = await createCampaign(campaignsDir, { name: "Discard", system: "5e", description: "Original background" });
+    const campaign = await createCampaign(fs, { name: "Discard", system: "5e", description: "Original background" });
     await showCampaignWorkspace(campaign);
     await renderOnce();
     const lines = captureCharFrame().split("\n");
@@ -232,16 +237,17 @@ describe("campaign workspace flow", () => {
       keys.pressEnter(); // Return to the same editor.
       await wait(20);
     }
-    expect((await loadCampaign(campaign.dir))?.description).toBe("Original background");
+    expect((await loadCampaign(fs, campaign.dir))?.description).toBe("Original background");
   });
 
   test.each(["working", "awaiting-answer"])("switching sessions clears a disposed chat's %s indicator", async (state) => {
-    const campaign = await createCampaign(campaignsDir, { name: "Activity", system: "", description: "" });
-    await createSession(campaign, "First");
-    await createSession(campaign, "Second");
+    const campaign = await createCampaign(fs, { name: "Activity", system: "", description: "" });
+    await createSession(fs, campaign, "First");
+    await createSession(fs, campaign, "Second");
     let release!: () => void;
     const pending = new Promise<void>((resolve) => { release = resolve; });
     showScreen(await makeCampaignWorkspaceScreen(renderer, {
+      campaigns: fs,
       campaign,
       onBack: () => {},
       makeSessionChat: (session, host) => {
@@ -317,9 +323,9 @@ describe("campaign workspace flow", () => {
     expect(frame.includes("No sessions yet")).toBe(true);
     expect(frame.includes("Settings")).toBe(true);
 
-    const onDisk = await listCampaigns(campaignsDir);
+    const onDisk = await listCampaigns(fs);
     expect(onDisk.length).toBe(1);
-    const rawMd = await readFile(join(onDisk[0]!.dir, "campaign.md"), "utf8");
+    const rawMd = await readFile(join(campaignsDir, onDisk[0]!.dir, "campaign.md"), "utf8");
     expect(rawMd.includes("system: D&D 5e") && rawMd.includes("nextSession: 1")).toBe(true);
 
     // create a session (Enter submits directly)
@@ -366,20 +372,21 @@ describe("campaign workspace flow", () => {
   }, 15000);
 
   test("opens the newest session and keeps legacy statuses display-only", async () => {
-    const campaign = await createCampaign(campaignsDir, {
+    const campaign = await createCampaign(fs, {
       name: "Long Road",
       system: "Shadowdark",
       description: "",
     });
-    const first = await createSession(campaign, "The Gate");
-    const second = await createSession(campaign, "The Keep");
-    await setSessionStatus(first, "ready");
-    await setSessionStatus(second, "played");
+    const first = await createSession(fs, campaign, "The Gate");
+    const second = await createSession(fs, campaign, "The Keep");
+    await setSessionStatus(fs, first, "ready");
+    await setSessionStatus(fs, second, "played");
 
     const opened: number[] = [];
-    const fresh = (await loadCampaign(campaign.dir)) ?? campaign;
+    const fresh = (await loadCampaign(fs, campaign.dir)) ?? campaign;
     showScreen(
       await makeCampaignWorkspaceScreen(renderer, {
+        campaigns: fs,
         campaign: fresh,
         onBack: () => {},
         makeSessionChat: async (session, host) => {
@@ -425,18 +432,19 @@ describe("campaign workspace flow", () => {
   });
 
   test("a slower session load cannot replace a newer selection", async () => {
-    const campaign = await createCampaign(campaignsDir, {
+    const campaign = await createCampaign(fs, {
       name: "Crossroads",
       system: "5e",
       description: "",
     });
-    await createSession(campaign, "Slow Road");
-    await createSession(campaign, "Fast Road");
+    await createSession(fs, campaign, "Slow Road");
+    await createSession(fs, campaign, "Fast Road");
     const disposedSessions: number[] = [];
     let fastLoads = 0;
 
     showScreen(
       await makeCampaignWorkspaceScreen(renderer, {
+        campaigns: fs,
         campaign,
         onBack: () => {},
         makeSessionChat: async (session, host) => {
@@ -479,7 +487,7 @@ describe("campaign workspace flow", () => {
   });
 
   test("creates a character and edits story and campaign details from sidebar destinations", async () => {
-    const campaign = await createCampaign(campaignsDir, {
+    const campaign = await createCampaign(fs, {
       name: "Ember Company",
       system: "Shadowdark",
       description: "A dangerous frontier.",
@@ -507,7 +515,7 @@ describe("campaign workspace flow", () => {
     await wait(100);
     await renderOnce();
     expect(captureCharFrame()).toContain("Mara — Fighter");
-    expect((await listCharacters(campaign))[0]?.description).toBe("Carries the broken crown.");
+    expect((await listCharacters(fs, campaign))[0]?.description).toBe("Carries the broken crown.");
 
     keys.pressKey("ESCAPE"); // back to destination list
     await wait(20);
@@ -540,7 +548,7 @@ describe("campaign workspace flow", () => {
     keys.pressEnter();
     await wait(100);
 
-    const saved = (await loadCampaign(campaign.dir))!;
+    const saved = (await loadCampaign(fs, campaign.dir))!;
     expect(saved.name).toBe("Ember Company Revised");
     expect(saved.shortDescription).toBe("Heroes against the dying light.");
     expect(saved.planningPreferences).toBe("Favor hard choices.");
@@ -550,14 +558,15 @@ describe("campaign workspace flow", () => {
   }, 15000);
 
   test("keeps a session chat and its draft alive while campaign sections are open", async () => {
-    const campaign = await createCampaign(campaignsDir, {
+    const campaign = await createCampaign(fs, {
       name: "Crossroads",
       system: "5e",
       description: "",
     });
-    await createSession(campaign, "The Gate");
+    await createSession(fs, campaign, "The Gate");
     showScreen(
       await makeCampaignWorkspaceScreen(renderer, {
+        campaigns: fs,
         campaign,
         onBack: () => {},
         makeSessionChat: (session, host) => makeChatScreen(renderer, {
@@ -621,7 +630,7 @@ describe("campaign workspace flow", () => {
   }, 15000);
 
   test("guards unsaved campaign-view edits before returning to the sidebar", async () => {
-    const campaign = await createCampaign(campaignsDir, {
+    const campaign = await createCampaign(fs, {
       name: "Unwritten",
       system: "",
       description: "",
@@ -646,7 +655,7 @@ describe("campaign workspace flow", () => {
     await keys.pressKeys(["TAB"], 20); // Cancel -> Discard
     keys.pressEnter();
     await wait(40);
-    expect(await listCharacters(campaign)).toEqual([]);
+    expect(await listCharacters(fs, campaign)).toEqual([]);
     await renderOnce();
     expect(captureCharFrame()).not.toContain("Unsaved Hero");
   });
@@ -666,9 +675,9 @@ describe("campaign workspace focus and quitting", () => {
   }
 
   test("only the focused sidebar list wears the accent, and a left list points back at what is open", async () => {
-    const campaign = await createCampaign(campaignsDir, { name: "Bars", system: "", description: "" });
-    await createSession(campaign, "First");
-    await createSession(campaign, "Second");
+    const campaign = await createCampaign(fs, { name: "Bars", system: "", description: "" });
+    await createSession(fs, campaign, "First");
+    await createSession(fs, campaign, "Second");
     await showCampaignWorkspace(campaign);
     keys.pressKey("ESCAPE");
     await wait(30);
@@ -690,7 +699,7 @@ describe("campaign workspace focus and quitting", () => {
   });
 
   test("Ctrl+C with an unsaved character asks first; a second Ctrl+C quits", async () => {
-    const campaign = await createCampaign(campaignsDir, { name: "Quitter", system: "", description: "" });
+    const campaign = await createCampaign(fs, { name: "Quitter", system: "", description: "" });
     await showCampaignWorkspace(campaign);
     keys.pressKey("ARROW_DOWN");
     keys.pressEnter();
@@ -718,7 +727,7 @@ describe("campaign workspace focus and quitting", () => {
   });
 
   test("Ctrl+C with nothing unsaved in a campaign view quits at once", async () => {
-    const campaign = await createCampaign(campaignsDir, { name: "Clean", system: "", description: "" });
+    const campaign = await createCampaign(fs, { name: "Clean", system: "", description: "" });
     await showCampaignWorkspace(campaign);
     keys.pressKey("ARROW_DOWN");
     keys.pressEnter();
@@ -742,12 +751,14 @@ describe("dialogs", () => {
 
 describe("campaign workspace failures", () => {
   test("a failed session creation returns focus to the session menu", async () => {
-    const campaign = await createCampaign(campaignsDir, {
+    const campaign = await createCampaign(fs, {
       name: "Broken Campaign",
       system: "5e",
       description: "",
     });
-    await rm(join(campaign.dir, "sessions"), { recursive: true });
+    // A file where the sessions folder should be: no session can be written.
+    await rm(join(campaignsDir, campaign.dir, "sessions"), { recursive: true });
+    await writeFile(join(campaignsDir, campaign.dir, "sessions"), "not a folder");
     await showCampaignWorkspace(campaign);
 
     keys.pressEnter(); // + New Session
@@ -887,8 +898,8 @@ describe("two-stage main menu", () => {
     await renderOnce();
     expect(captureCharFrame()).toContain("No campaigns yet");
 
-    await createCampaign(campaignsDir, { name: "Curse of Strahd", system: "D&D 5e", description: "" });
-    await createCampaign(campaignsDir, { name: "Dolmenwood", system: "", description: "" });
+    await createCampaign(fs, { name: "Curse of Strahd", system: "D&D 5e", description: "" });
+    await createCampaign(fs, { name: "Dolmenwood", system: "", description: "" });
     await showMainMenu("campaigns");
     await renderOnce();
     const frame = captureCharFrame();
@@ -907,7 +918,7 @@ describe("two-stage main menu", () => {
     await keys.typeText("5e", 3);
     keys.pressEnter();
     await wait(40);
-    expect(await listCampaigns(campaignsDir)).toEqual([]);
+    expect(await listCampaigns(fs)).toEqual([]);
     await renderOnce();
     const frame = captureCharFrame();
     expect(frame).toContain("Game system");
@@ -916,7 +927,7 @@ describe("two-stage main menu", () => {
     await keys.pressKeys(["TAB"], 20);
     keys.pressEnter();
     await wait(100);
-    const created = await listCampaigns(campaignsDir);
+    const created = await listCampaigns(fs);
     expect(created.map((campaign) => [campaign.name, campaign.system])).toEqual([["Strahd", "5e"]]);
   });
 
@@ -927,8 +938,8 @@ describe("two-stage main menu", () => {
   });
 
   test("campaign rows select their matching campaigns before Create and Back", async () => {
-    const first = await createCampaign(campaignsDir, { name: "First Campaign", system: "5e", description: "" });
-    const second = await createCampaign(campaignsDir, { name: "Second Campaign", system: "5e", description: "" });
+    const first = await createCampaign(fs, { name: "First Campaign", system: "5e", description: "" });
+    const second = await createCampaign(fs, { name: "Second Campaign", system: "5e", description: "" });
     const selected: Campaign[] = [];
     showScreen(makeMainMenuScreen(renderer, {
       campaigns: [first, second],

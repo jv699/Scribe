@@ -8,6 +8,10 @@ import { looksLikeApiKey } from "@scribe/core/provider/check.ts";
 import { HELP, HELP_WIDTH, makeSettingsScreen } from "../src/screens/settings.ts";
 import type { Screen } from "../src/screens/screen.ts";
 import type { Settings } from "@scribe/core/store/settings.ts";
+import { installNodePlatform } from "../src/platform/index.ts";
+
+// The terminal app's keys and log, as src/index.ts installs them.
+installNodePlatform();
 
 let renderer: TestRenderer;
 let captureCharFrame: () => string;

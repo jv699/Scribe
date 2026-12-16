@@ -10,7 +10,8 @@ import type {
   UsageInfo,
 } from "./types.ts";
 import { errorMessage } from "../format.ts";
-import { log, logContent, logError, registerSecret, since } from "../log.ts";
+import { keyFor } from "../platform/keys.ts";
+import { log, logContent, logError, registerSecret, since } from "../platform/logger.ts";
 
 export interface OpenAIProviderOptions {
   baseUrl: string;
@@ -421,13 +422,16 @@ export async function listModels(options: { baseUrl: string; apiKey: string }): 
   return (await listModelInfos(options)).map((info) => info.id);
 }
 
-/** The key a named env var holds; no name, or an unset variable, is no key. */
+/**
+ * The key a named env var holds (through the host's `KeySource`); no name, or
+ * an unset variable, is no key.
+ */
 export function apiKeyFrom(apiKeyEnv: string | undefined): string {
   const name = apiKeyEnv?.trim();
   // Not registered with the log here: Settings reads whatever variable is
   // typed (even HOME), and masking its value would blank paths. The provider
   // registers the key it actually sends.
-  return name ? (process.env[name] ?? "") : "";
+  return name ? (keyFor(name) ?? "") : "";
 }
 
 /** A provider as the user enters it: any field may be blank or missing. */

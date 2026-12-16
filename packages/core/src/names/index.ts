@@ -4,7 +4,7 @@
  * Behind the Name can't answer. One service per chat, so it can remember what
  * it has already handed out and not offer the same name twice.
  */
-import { log } from "../log.ts";
+import { log } from "../platform/logger.ts";
 import { apiKeyFrom } from "../provider/openai.ts";
 import { makeBehindTheNameClient, MAX_PER_REQUEST, type BehindTheNameClient } from "./behind-the-name.ts";
 import type { Culture } from "./cultures.ts";

@@ -1,0 +1,6 @@
+{
+  // Core's tests (and the source they import) with Bun's types: the tests use
+  // bun:test, node:fs for fixtures, and Bun.markdown as the PDF parser.
+  "extends": "../../tsconfig.base.json",
+  "include": ["src", "tests"]
+}

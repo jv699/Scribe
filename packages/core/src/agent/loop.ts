@@ -7,7 +7,7 @@ import type {
   UsageInfo,
 } from "../provider/types.ts";
 import { errorMessage } from "../format.ts";
-import { log, logContent, since } from "../log.ts";
+import { log, logContent, since } from "../platform/logger.ts";
 
 export interface AgentTool {
   definition: ToolDefinition;

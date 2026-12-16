@@ -1,0 +1,4 @@
+{"role":"user","content":"Plan the house — with ünïcödé."}
+{"role":"assistant","content":"","reasoning":"**Planning**\n\nThink first.","tool_calls":[{"id":"c1","type":"function","function":{"name":"read_session_notes","arguments":"{\"number\":1}"}}]}
+{"role":"tool","tool_call_id":"c1","content":"# Death House"}
+{"role":"assistant","content":"Done."}

@@ -1,5 +1,4 @@
-import { join } from "node:path";
-import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { baseName, dirName, joinPath, type ScribeFs } from "../platform/fs.ts";
 import { parseFrontmatter, serializeFrontmatter, updateFrontmatterFile } from "./frontmatter.ts";
 import { sanitizeFolderName, today, uniqueName } from "./naming.ts";
 
@@ -14,7 +13,7 @@ export interface Campaign {
   planningPreferences: string;
   created: string;
   nextSession: number;
-  /** Absolute path to the campaign folder (runtime only, not persisted). */
+  /** The campaign folder, a logical path in the campaigns store (runtime only, not persisted). */
   dir: string;
 }
 
@@ -90,18 +89,17 @@ function campaignFromMarkdown(dir: string, content: string): Campaign {
   };
 }
 
-export async function createCampaign(campaignsDir: string, input: NewCampaign): Promise<Campaign> {
+export async function createCampaign(fs: ScribeFs, input: NewCampaign): Promise<Campaign> {
   validateSectionContent(input.description);
-  const existing = await readdir(campaignsDir);
-  const folderName = uniqueName(sanitizeFolderName(input.name), existing);
-  const dir = join(campaignsDir, folderName);
+  const existing = (await fs.list("")).map((entry) => entry.name);
+  const dir = uniqueName(sanitizeFolderName(input.name), existing);
 
-  await mkdir(join(dir, "sessions"), { recursive: true });
-  await mkdir(join(dir, ".scribe"), { recursive: true });
+  await fs.makeDir(joinPath(dir, "sessions"));
+  await fs.makeDir(joinPath(dir, ".scribe"));
 
   const created = today();
   const markdown = buildCampaignMarkdown({ ...input, created, nextSession: 1 });
-  await writeFile(join(dir, CAMPAIGN_FILE), markdown, "utf8");
+  await fs.writeText(joinPath(dir, CAMPAIGN_FILE), markdown, { expected: null });
 
   return {
     ...input,
@@ -114,10 +112,42 @@ export async function createCampaign(campaignsDir: string, input: NewCampaign): 
   };
 }
 
-export async function loadCampaign(dir: string): Promise<Campaign | null> {
+/**
+ * The campaign's folder must still be a real folder. Anything that creates a
+ * file in a campaign checks this first, because a write creates missing
+ * parent folders and would otherwise bring back a campaign deleted while it
+ * was open, as a folder with no `campaign.md`.
+ */
+export async function assertCampaignFolder(fs: ScribeFs, campaign: Pick<Campaign, "dir">): Promise<void> {
+  const entries = await fs.list(dirName(campaign.dir)).catch(() => []);
+  if (!entries.some((entry) => entry.name === baseName(campaign.dir) && entry.kind === "dir")) {
+    throw new Error("Campaign folder is unavailable.");
+  }
+}
+
+/**
+ * Before creating something whose last step updates `campaign.md` (a new
+ * session bumps `nextSession`): fail now, the way that update would, so a
+ * missing campaign or a `campaign.md` that can't be updated leaves nothing
+ * half-made behind.
+ */
+export async function assertCampaignUpdatable(fs: ScribeFs, campaign: Pick<Campaign, "dir">): Promise<void> {
+  await assertCampaignFolder(fs, campaign);
+  // Not through a link: updates refuse a linked campaign.md, so this must too.
+  if (!(await fs.readText(joinPath(campaign.dir, CAMPAIGN_FILE)))) throw new Error(`${CAMPAIGN_FILE} doesn't exist`);
+}
+
+/**
+ * Reads `campaign.md` through a link at its name, as the store always has (a
+ * campaign file kept in a synced or dotfiles folder). Updates don't follow it:
+ * they refuse a linked `campaign.md`.
+ */
+export async function loadCampaign(fs: ScribeFs, dir: string): Promise<Campaign | null> {
   let content: string;
   try {
-    content = await readFile(join(dir, CAMPAIGN_FILE), "utf8");
+    const read = await fs.readText(joinPath(dir, CAMPAIGN_FILE), { followLink: true });
+    if (!read) return null;
+    content = read.text;
   } catch {
     return null;
   }
@@ -125,23 +155,24 @@ export async function loadCampaign(dir: string): Promise<Campaign | null> {
 }
 
 /** Returns campaigns oldest first. */
-export async function listCampaigns(campaignsDir: string): Promise<Campaign[]> {
-  const entries = await readdir(campaignsDir, { withFileTypes: true });
+export async function listCampaigns(fs: ScribeFs): Promise<Campaign[]> {
+  const entries = await fs.list("");
   const campaigns: Campaign[] = [];
   for (const entry of entries) {
-    if (!entry.isDirectory() || entry.name.startsWith(".")) continue;
-    const campaign = await loadCampaign(join(campaignsDir, entry.name));
+    if (entry.kind !== "dir" || entry.name.startsWith(".")) continue;
+    const campaign = await loadCampaign(fs, entry.name);
     if (campaign) campaigns.push(campaign);
   }
   return campaigns.sort((a, b) => a.created.localeCompare(b.created));
 }
 
 export async function updateCampaignMeta(
+  fs: ScribeFs,
   campaign: Campaign,
   patch: Partial<Pick<Campaign, "nextSession" | "name" | "system">>,
 ): Promise<void> {
-  const filePath = join(campaign.dir, CAMPAIGN_FILE);
-  await updateFrontmatterFile(filePath, (data, body) => ({
+  const filePath = joinPath(campaign.dir, CAMPAIGN_FILE);
+  await updateFrontmatterFile(fs, filePath, (data, body) => ({
     data: { ...data, ...Object.fromEntries(Object.entries(patch).map(([k, v]) => [k, String(v)])) },
     body,
   }));
@@ -173,6 +204,7 @@ export interface CampaignDetails {
 
 /** Replace user-editable campaign details while preserving all unrelated sections. */
 export async function updateCampaignDetails(
+  fs: ScribeFs,
   campaign: Campaign,
   details: CampaignDetails,
   expected?: CampaignDetails,
@@ -180,9 +212,9 @@ export async function updateCampaignDetails(
   validateSectionContent(details.shortDescription);
   validateSectionContent(details.description);
   validateSectionContent(details.planningPreferences);
-  const filePath = join(campaign.dir, CAMPAIGN_FILE);
+  const filePath = joinPath(campaign.dir, CAMPAIGN_FILE);
   let nextBody = "";
-  await updateFrontmatterFile(filePath, (data, body) => {
+  await updateFrontmatterFile(fs, filePath, (data, body) => {
     const current = campaignFromMarkdown(campaign.dir, serializeFrontmatter(data, body));
     if (
       expected &&
@@ -204,14 +236,15 @@ export async function updateCampaignDetails(
 
 /** Replace the running story without affecting the background or other sections. */
 export async function replaceStorySoFar(
+  fs: ScribeFs,
   campaign: Campaign,
   story: string,
   expected?: string,
 ): Promise<void> {
   validateSectionContent(story);
-  const filePath = join(campaign.dir, CAMPAIGN_FILE);
+  const filePath = joinPath(campaign.dir, CAMPAIGN_FILE);
   let nextBody = "";
-  await updateFrontmatterFile(filePath, (data, body) => {
+  await updateFrontmatterFile(fs, filePath, (data, body) => {
     const current = extractSection(body, STORY_HEADING);
     if (expected !== undefined && current !== expected) {
       throw new Error("The story changed on disk; reload before saving.");
@@ -223,11 +256,11 @@ export async function replaceStorySoFar(
 }
 
 /** Also updates the in-memory campaign. */
-export async function appendStorySoFar(campaign: Campaign, entry: string): Promise<void> {
+export async function appendStorySoFar(fs: ScribeFs, campaign: Campaign, entry: string): Promise<void> {
   validateSectionContent(entry);
-  const filePath = join(campaign.dir, CAMPAIGN_FILE);
+  const filePath = joinPath(campaign.dir, CAMPAIGN_FILE);
   let newBody = "";
-  await updateFrontmatterFile(filePath, (data, body) => {
+  await updateFrontmatterFile(fs, filePath, (data, body) => {
     const bounds = sectionBounds(body, STORY_HEADING);
     if (!bounds) {
       newBody = `${body.trimEnd()}\n\n${STORY_HEADING}\n\n${entry.trim()}\n`;

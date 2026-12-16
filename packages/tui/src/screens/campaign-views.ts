@@ -23,6 +23,7 @@ import {
   replaceStorySoFar,
   updateCampaignDetails,
 } from "@scribe/core/store/campaigns.ts";
+import type { ScribeFs } from "@scribe/core/platform/fs.ts";
 import {
   createCharacter,
   listCharacters,
@@ -46,6 +47,8 @@ export interface CampaignPane {
 
 interface PaneOptions {
   campaign: Campaign;
+  /** The store the campaign lives in. */
+  campaigns: ScribeFs;
   isActive: () => boolean;
   /** No workspace dialog is up, so a click may act even while the sidebar has focus. */
   isInteractive: () => boolean;
@@ -188,7 +191,7 @@ export async function makeCharactersPane(
   options: PaneOptions,
 ): Promise<CampaignPane> {
   const root = paneRoot(renderer);
-  let characters = await listCharacters(options.campaign);
+  let characters = await listCharacters(options.campaigns, options.campaign);
   let current: Renderable | null = null;
   let focusChain: Renderable[] = [];
   let editing: Character | null | undefined;
@@ -346,9 +349,9 @@ export async function makeCharactersPane(
       status.fg = theme.textMuted;
       status.content = "Saving…";
       const saved = editing
-        ? await updateCharacter(options.campaign, editing, value)
-        : await createCharacter(options.campaign, value);
-      characters = await listCharacters(options.campaign);
+        ? await updateCharacter(options.campaigns, options.campaign, editing, value)
+        : await createCharacter(options.campaigns, options.campaign, value);
+      characters = await listCharacters(options.campaigns, options.campaign);
       renderList(saved.path);
     } catch (error) {
       status.fg = theme.danger;
@@ -365,9 +368,9 @@ export async function makeCharactersPane(
       body: "The character file will be moved to the campaign trash.",
       confirmLabel: "Remove",
       onConfirm: () => {
-        void trashCharacter(options.campaign, character)
+        void trashCharacter(options.campaigns, options.campaign, character)
           .then(async () => {
-            characters = await listCharacters(options.campaign);
+            characters = await listCharacters(options.campaigns, options.campaign);
             if (!lifecycle.disposed) renderList();
           })
           .catch((error: unknown) => {
@@ -493,7 +496,7 @@ export function makeStoryPane(renderer: CliRenderer, options: PaneOptions): Camp
     status.fg = theme.textMuted;
     status.content = "Saving…";
     try {
-      await replaceStorySoFar(options.campaign, editor.plainText, baseline);
+      await replaceStorySoFar(options.campaigns, options.campaign, editor.plainText, baseline);
       baseline = options.campaign.storySoFar;
       renderStory();
     } catch (error) {
@@ -620,7 +623,7 @@ export function makeCampaignSettingsPane(renderer: CliRenderer, options: PaneOpt
       }
       status.fg = theme.textMuted;
       status.content = "Saving…";
-      await updateCampaignDetails(options.campaign, value, baseline);
+      await updateCampaignDetails(options.campaigns, options.campaign, value, baseline);
       baseline = campaignDetails(options.campaign);
       options.onCampaignChange?.();
       status.fg = theme.textMuted;

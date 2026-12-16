@@ -13,12 +13,13 @@ export const listSessionsTool: ToolSpec = {
       parameters: { type: "object", properties: {} },
     },
   },
-  create({ campaign }) {
-    if (!campaign) return null;
+  create({ campaign, workspace }) {
+    if (!campaign || !workspace) return null;
+    const { campaigns } = workspace;
     return {
       definition: listSessionsTool.definition,
       execute: async () => {
-        const sessions = await listSessions(campaign);
+        const sessions = await listSessions(campaigns, campaign);
         return sessions.map((s) => `${s.number}. "${s.title}" [${s.status}]`).join("\n") || "(no sessions yet)";
       },
     };

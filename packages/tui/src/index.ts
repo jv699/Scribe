@@ -7,16 +7,8 @@ import { makeSettingsScreen } from "./screens/settings.ts";
 import { makeBenchScreen } from "./screens/bench.ts";
 import { makeChatScreen, type ChatEffort } from "./screens/chat.ts";
 import type { Screen } from "./screens/screen.ts";
-import {
-  loadSettingsWithStatus,
-  saveReasoningEffort,
-  saveSettings,
-  saveThinking,
-  showsThinking,
-  withThinking,
-  type Settings,
-  type ThinkingMode,
-} from "@scribe/core/store/settings.ts";
+import { showsThinking, withThinking, type Settings, type ThinkingMode } from "@scribe/core/store/settings.ts";
+import { loadSettingsWithStatus, saveReasoningEffort, saveSettings, saveThinking } from "./platform/settings-file.ts";
 import { createCampaign, listCampaigns, loadCampaign, type Campaign } from "@scribe/core/store/campaigns.ts";
 import { createProviderFromSettings, hostOf, listModelInfos, resolveProvider } from "@scribe/core/provider/openai.ts";
 import { errorMessage } from "@scribe/core/format.ts";
@@ -25,14 +17,20 @@ import type { ActiveOneshot } from "@scribe/core/agent/tools/types.ts";
 import { makeAskChannel } from "@scribe/core/agent/ask.ts";
 import { DEFAULT_NAMES_KEY_ENV } from "@scribe/core/names/behind-the-name.ts";
 import type { Session } from "@scribe/core/store/sessions.ts";
+import type { Workspace } from "@scribe/core/platform/fs.ts";
 import { indexSources } from "@scribe/core/store/sources.ts";
 import { campaignCompletions, oneshotCompletions } from "@scribe/core/completions.ts";
 import { oneshotCommands, thinkingCommand, type ThinkingSetting } from "@scribe/core/commands.ts";
 import { logsDir, parseCli } from "./cli.ts";
 import { EXIT_FAILED, PIPED_WAIT_MS, readPiped, runPrint } from "./headless.ts";
 import { makeNames, oneshotSetup, sessionChatLog, sessionSetup } from "@scribe/core/chat-setup.ts";
-import { configureLogging, log, logError, loggingEnabled, logLevelFrom } from "@scribe/core/log.ts";
+import { configureLogging, log, logError, loggingEnabled, logLevelFrom } from "./log.ts";
 import { VERSION } from "./version.ts";
+import { bunMarkdown, installNodePlatform } from "./platform/index.ts";
+import { nodeWorkspace } from "./platform/node-workspace.ts";
+
+// Core reads keys and logs only through what the host installs.
+installNodePlatform();
 
 // Answer --help/--version and refuse non-terminals before taking over the screen.
 const cli = parseCli(Bun.argv.slice(2), process.stdout.isTTY === true && process.stdin.isTTY === true);
@@ -141,7 +139,7 @@ function logStart(terminal: string | null): void {
 }
 
 // Warm the cache without letting indexing failures block startup.
-void indexSources(settings.sourcesDir).catch((error: unknown) => logError("sources.index-failed", error));
+void indexSources(workspace().sources).catch((error: unknown) => logError("sources.index-failed", error));
 
 let currentScreen: Screen | null = null;
 
@@ -193,7 +191,7 @@ function navigate(fn: () => Promise<unknown>): void {
 }
 
 async function showMainMenu(initialView: MainMenuView = "root"): Promise<void> {
-  const campaigns = await listCampaigns(settings.campaignsDir);
+  const campaigns = await listCampaigns(workspace().campaigns);
   const error = pendingError;
   pendingError = undefined;
   showScreen(
@@ -211,6 +209,11 @@ async function showMainMenu(initialView: MainMenuView = "root"): Promise<void> {
     }),
   );
   introPlayed = true;
+}
+
+/** The stores for the folders the settings name now: Settings can change them. */
+function workspace(): ReturnType<typeof nodeWorkspace> {
+  return nodeWorkspace(settings);
 }
 
 async function showSettingsScreen(): Promise<void> {
@@ -296,6 +299,7 @@ function thinkingSetting(mode: ThinkingMode, where: string): ThinkingSetting {
 async function showOneshotPlanner(): Promise<void> {
   const ask = makeAskChannel();
   const activeOneshot: ActiveOneshot = { current: null };
+  const work = workspace();
   const screen = await makeChatScreen(renderer, {
     ...makeChatOptions(),
     title: "Drafting Table",
@@ -303,11 +307,11 @@ async function showOneshotPlanner(): Promise<void> {
     emptyHint:
       "Plan a one-shot or brainstorm an idea: describe what you have in mind and Scribe will help shape it.\n\n" +
       "Type / for commands (/save keeps the plan, /map draws it) and @ to bring in a saved one-shot or a source.",
-    ...(await oneshotSetup(settings, activeOneshot, { ask, names: makeNames(settings) })),
+    ...(await oneshotSetup(work, settings, activeOneshot, { ask, names: makeNames(settings), renderMarkdown: bunMarkdown })),
     ask,
-    completions: oneshotCompletions(settings.oneshotsDir, settings.sourcesDir),
+    completions: oneshotCompletions(work),
     commands: [
-      ...oneshotCommands(settings.oneshotsDir, activeOneshot),
+      ...oneshotCommands(work, activeOneshot, bunMarkdown),
       thinkingCommand(thinkingSetting("oneshot", "the Drafting Table")),
     ],
     onBack: () => navigate(showMainMenu),
@@ -317,22 +321,26 @@ async function showOneshotPlanner(): Promise<void> {
 }
 
 async function showBench(): Promise<void> {
-  showScreen(await makeBenchScreen(renderer, { settings, onBack: () => navigate(showMainMenu) }));
+  showScreen(await makeBenchScreen(renderer, { settings, workspace: workspace(), onBack: () => navigate(showMainMenu) }));
 }
 
 async function showCampaignWorkspace(campaign: Campaign): Promise<void> {
+  const work = workspace();
+  const { campaigns } = work;
   // Re-read from disk so external edits (and our own changes) are reflected.
-  const fresh = (await loadCampaign(campaign.dir)) ?? campaign;
+  const fresh = (await loadCampaign(campaigns, campaign.dir)) ?? campaign;
   showScreen(
     await makeCampaignWorkspaceScreen(renderer, {
       campaign: fresh,
+      campaigns,
       onBack: () => navigate(() => showMainMenu("campaigns")),
-      makeSessionChat: (session, host) => makeCampaignSessionChat(fresh, session, host),
+      makeSessionChat: (session, host) => makeCampaignSessionChat(work, fresh, session, host),
     }),
   );
 }
 
 async function makeCampaignSessionChat(
+  work: Workspace,
   campaign: Campaign,
   session: Session,
   host: SessionChatHost,
@@ -347,10 +355,10 @@ async function makeCampaignSessionChat(
     emptyHint:
       "Plan this session with Scribe: describe what you want to happen and it will draft the notes.\n\n" +
       "Type @ to bring in a past session, the story so far, or a source, and / for commands.",
-    loadTurnContext: () => sessionSetup(settings, campaign, session, { ask, names }),
-    chatLog: sessionChatLog(campaign, session, names),
+    loadTurnContext: () => sessionSetup(work, settings, campaign, session, { ask, names }),
+    chatLog: sessionChatLog(work, campaign, session, names),
     ask,
-    completions: campaignCompletions(campaign, settings.sourcesDir),
+    completions: campaignCompletions(work, campaign),
     commands: [thinkingCommand(thinkingSetting("campaign", "campaign sessions"))],
     isInputActive: host.isInputActive,
     onInputFocus: host.onInputFocus,
@@ -362,7 +370,7 @@ async function makeCampaignSessionChat(
 const campaignDialog = makeCampaignDialog(renderer, {
   onSubmit: (input) => {
     navigate(async () => {
-      const campaign = await createCampaign(settings.campaignsDir, input);
+      const campaign = await createCampaign(workspace().campaigns, input);
       await showCampaignWorkspace(campaign);
     });
   },

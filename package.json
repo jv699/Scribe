@@ -19,7 +19,7 @@
   "scripts": {
     "start": "bun packages/tui/src/index.ts",
     "dev": "bun --watch packages/tui/src/index.ts",
-    "typecheck": "tsc --noEmit -p packages/core && tsc --noEmit -p packages/tui",
+    "typecheck": "tsc --noEmit -p packages/core && tsc --noEmit -p packages/core/tsconfig.test.json && tsc --noEmit -p packages/tui",
     "test": "bun test",
     "build": "bun build --compile packages/tui/src/index.ts --outfile dist/scribe"
   }

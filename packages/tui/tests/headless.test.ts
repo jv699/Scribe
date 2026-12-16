@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -10,6 +10,11 @@ import { createCampaign, type Campaign } from "@scribe/core/store/campaigns.ts";
 import { loadChatLog } from "@scribe/core/store/chat-log.ts";
 import { createSession, listSessions, readSessionNotes } from "@scribe/core/store/sessions.ts";
 import type { Settings } from "@scribe/core/store/settings.ts";
+import { installNodePlatform } from "../src/platform/index.ts";
+import { makeNodeFs } from "../src/platform/node-fs.ts";
+
+// The terminal app's keys and log, as src/index.ts installs them.
+installNodePlatform();
 
 const text = (delta: string): ChatEvent => ({ type: "text", delta });
 const call = (id: string, name: string, args: unknown): ChatEvent => ({
@@ -85,13 +90,18 @@ function print(prompt: string, extra: Partial<PrintRequest> = {}): PrintRequest 
   return { prompt, output: "text", ...extra };
 }
 
+/** The campaigns store print mode reads, on disk where Settings say. */
+function campaigns() {
+  return makeNodeFs(settings.campaignsDir);
+}
+
 async function makeCampaign(sessions: string[]): Promise<Campaign> {
-  const campaign = await createCampaign(settings.campaignsDir, {
+  const campaign = await createCampaign(campaigns(), {
     name: "Curse of the Vale",
     system: "5e",
     description: "A haunted valley.",
   });
-  for (const title of sessions) await createSession(campaign, title);
+  for (const title of sessions) await createSession(campaigns(), campaign, title);
   return campaign;
 }
 
@@ -168,9 +178,11 @@ describe("a campaign session", () => {
     expect(provider.received[0]![0]?.content).toContain("Curse of the Vale");
     expect(provider.tools[0]!.map((tool) => tool.function.name)).not.toContain("ask_user");
 
-    const session = (await listSessions(campaign)).find((s) => s.number === 2)!;
-    expect(await readSessionNotes(session)).toContain("The miller lies.");
-    const logged = await loadChatLog(campaign.dir, 2, "plan");
+    const session = (await listSessions(campaigns(), campaign)).find((s) => s.number === 2)!;
+    expect(await readSessionNotes(campaigns(), session)).toContain("The miller lies.");
+    // On disk, where the campaign folder is.
+    expect(await readFile(join(settings.campaignsDir, session.path), "utf8")).toContain("The miller lies.");
+    const logged = await loadChatLog(campaigns(), campaign.dir, 2, "plan");
     expect(logged.map((m) => m.role)).toEqual(["user", "assistant", "tool", "assistant"]);
     expect(logged.at(-1)?.content).toBe("Drafted session 2.");
   });
@@ -201,7 +213,7 @@ describe("a campaign session", () => {
     expect(await runPrint(print("hi", { campaign: campaign.name }), deps(scriptedProvider([[]])))).toBe(1);
     expect(stderr).toContain("has no sessions yet");
 
-    await createSession(campaign, "Arrival");
+    await createSession(campaigns(), campaign, "Arrival");
     stderr = "";
     expect(await runPrint(print("hi", { campaign: campaign.name, session: 4 }), deps(scriptedProvider([[]])))).toBe(1);
     expect(stderr).toContain("has no session 4. Sessions: 1.");
@@ -226,7 +238,7 @@ describe("a campaign session", () => {
     expect(code).toBe(2);
     expect(stdout).toBe("");
     expect(stderr).toContain("upstream exploded");
-    const logged = await loadChatLog(campaign.dir, 1, "plan");
+    const logged = await loadChatLog(campaigns(), campaign.dir, 1, "plan");
     expect(logged.map((m) => m.role)).toEqual(["user", "assistant", "tool"]);
   });
 });
@@ -346,20 +358,44 @@ test("an unset key variable exits 1 without a request", async () => {
 });
 
 describe("scribe -p as a process", () => {
-  /** A fake OpenAI-compatible server that streams one SSE reply and records the request bodies. */
-  function fakeServer(reply: string) {
+  /** A tool call the fake server streams instead of text. */
+  interface FakeToolCall {
+    id: string;
+    name: string;
+    args: unknown;
+  }
+
+  /**
+   * A fake OpenAI-compatible server that streams each reply in turn as SSE (the last one repeats) and
+   * records the request bodies. A reply is text, or a tool call.
+   */
+  function fakeServer(...replies: (string | FakeToolCall)[]) {
     const bodies: { messages: ChatMessage[]; model: string }[] = [];
+    const event = (delta: unknown) => `data: ${JSON.stringify({ choices: [{ delta }] })}\n\n`;
     const server = Bun.serve({
       port: 0,
       async fetch(req) {
         if (new URL(req.url).pathname !== "/v1/chat/completions") return new Response("not found", { status: 404 });
         bodies.push((await req.json()) as (typeof bodies)[number]);
-        const chunks = [...reply.split(/(?<= )/), null].map((delta) =>
-          delta === null
-            ? "data: [DONE]\n\n"
-            : `data: ${JSON.stringify({ choices: [{ delta: { content: delta } }] })}\n\n`,
-        );
-        return new Response(chunks.join(""), { headers: { "content-type": "text/event-stream" } });
+        const reply = replies[Math.min(bodies.length - 1, replies.length - 1)]!;
+        const chunks =
+          typeof reply === "string"
+            ? reply.split(/(?<= )/).map((content) => event({ content }))
+            : [
+                event({
+                  tool_calls: [
+                    {
+                      index: 0,
+                      id: reply.id,
+                      type: "function",
+                      function: { name: reply.name, arguments: JSON.stringify(reply.args) },
+                    },
+                  ],
+                }),
+              ];
+        return new Response([...chunks, "data: [DONE]\n\n"].join(""), {
+          headers: { "content-type": "text/event-stream" },
+        });
       },
     });
     return { server, bodies };
@@ -404,6 +440,33 @@ describe("scribe -p as a process", () => {
         role: "user",
         content: "Draft from these notes\n\nThe miller lies.",
       });
+    } finally {
+      server.stop(true);
+    }
+  });
+
+  test("writes a session's notes to disk through a real HTTP provider", async () => {
+    const campaign = await makeCampaign(["Arrival", "The Mill"]);
+    const { server, bodies } = fakeServer(
+      { id: "c1", name: "update_session_notes", args: { number: 2, content: "## Plan\n\nThe miller lies." } },
+      "Drafted session 2.",
+    );
+    try {
+      const configDir = await writeConfig(`http://localhost:${server.port}/v1`);
+      const { out, err, code } = await scribe(
+        ["-p", "Plan the mill", "--campaign", "curse of the vale"],
+        configDir,
+      );
+
+      expect(err).toBe("");
+      expect(code).toBe(0);
+      expect(out).toBe("Drafted session 2.\n");
+      expect(bodies).toHaveLength(2);
+      expect(bodies[1]?.messages.at(-1)).toMatchObject({ role: "tool", tool_call_id: "c1" });
+      const session = (await listSessions(campaigns(), campaign)).find((s) => s.number === 2)!;
+      expect(await readFile(join(settings.campaignsDir, session.path), "utf8")).toContain("The miller lies.");
+      const logged = await loadChatLog(campaigns(), campaign.dir, 2, "plan");
+      expect(logged.at(-1)?.content).toBe("Drafted session 2.");
     } finally {
       server.stop(true);
     }

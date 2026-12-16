@@ -8,6 +8,8 @@ import { describePdf, exportActivePdf } from "./agent/tools/export-pdf.ts";
 import { activePlan, planMissing } from "./agent/tools/shared.ts";
 import type { ActiveOneshot } from "./agent/tools/types.ts";
 import { errorMessage } from "./format.ts";
+import type { MarkdownRenderer } from "./pdf.ts";
+import type { Workspace } from "./platform/fs.ts";
 
 /** What a slash command can do to the chat it runs in. */
 export interface ChatCommandContext {
@@ -81,7 +83,11 @@ export function saveUpdateRequest(displayName: string): string {
  * they can, so a request that can't succeed costs no model turn. /pdf needs no
  * agent at all and runs here.
  */
-export function oneshotCommands(oneshotsDir: string, active: ActiveOneshot): ChatCommand[] {
+export function oneshotCommands(
+  { oneshots }: Workspace,
+  active: ActiveOneshot,
+  renderMarkdown: MarkdownRenderer,
+): ChatCommand[] {
   return [
     {
       name: "save",
@@ -97,7 +103,7 @@ export function oneshotCommands(oneshotsDir: string, active: ActiveOneshot): Cha
           return;
         }
         // Re-read so a plan deleted outside the app is saved afresh.
-        const saved = await activePlan(oneshotsDir, active);
+        const saved = await activePlan(oneshots, active);
         chat.send(saved.ok ? saveUpdateRequest(saved.plan.displayName) : SAVE_REQUEST);
       },
     },
@@ -109,7 +115,7 @@ export function oneshotCommands(oneshotsDir: string, active: ActiveOneshot): Cha
        * `## Map` schematic. draw_map enforces the same gate on its own.
        */
       run: async (chat) => {
-        const readiness = await mapReadiness(oneshotsDir, active);
+        const readiness = await mapReadiness(oneshots, active);
         if (readiness.ok) {
           chat.send(MAP_REQUEST);
           return;
@@ -136,7 +142,7 @@ export function oneshotCommands(oneshotsDir: string, active: ActiveOneshot): Cha
        */
       run: async (chat) => {
         try {
-          const result = await exportActivePdf(oneshotsDir, active);
+          const result = await exportActivePdf(oneshots, active, renderMarkdown);
           if (result.ok) {
             chat.notice(`Saved a PDF to ${describePdf(result)}.`);
           } else if (result.problem === "unsaved") {

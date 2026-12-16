@@ -1,4 +1,12 @@
 {
+  // Core's source must run on any host: the terminal app (Bun) or a browser.
+  // So it is checked against the web platform's types only, with no Bun or
+  // Node types; tests/no-platform.test.ts guards the source text as well.
+  // The tests run under bun:test and are checked by tsconfig.test.json.
   "extends": "../../tsconfig.base.json",
-  "include": ["src", "tests"]
+  "compilerOptions": {
+    "lib": ["ESNext", "DOM"],
+    "types": []
+  },
+  "include": ["src"]
 }

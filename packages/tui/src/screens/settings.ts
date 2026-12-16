@@ -16,15 +16,8 @@ import { makeModelCombobox } from "../components/model-combobox.ts";
 import { makeBaseUrlCombobox, refuseKeyVar, showVerdict } from "../components/provider-fields.ts";
 import { makeButton, makeButtonRow, makeFormRows, makeTextField, makeToggle, tabWalk, type Toggle } from "../components/ui.ts";
 import { theme } from "../theme.ts";
-import {
-  abbreviateHome,
-  defaultConfigDir,
-  expandHome,
-  showsThinking,
-  withThinking,
-  type Settings,
-  type ThinkingMode,
-} from "@scribe/core/store/settings.ts";
+import { showsThinking, withThinking, type Settings, type ThinkingMode } from "@scribe/core/store/settings.ts";
+import { abbreviateHome, defaultConfigDir, expandHome } from "../platform/settings-file.ts";
 import {
   baseUrlProblem,
   checkProvider,

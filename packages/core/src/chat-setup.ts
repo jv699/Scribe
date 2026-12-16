@@ -12,6 +12,8 @@ import { namesInConversation } from "./agent/tools/generate-names.ts";
 import type { ActiveOneshot } from "./agent/tools/types.ts";
 import { DEFAULT_NAMES_KEY_ENV } from "./names/behind-the-name.ts";
 import { makeNameService, type NameService } from "./names/index.ts";
+import type { MarkdownRenderer } from "./pdf.ts";
+import type { Workspace } from "./platform/fs.ts";
 import type { ChatMessage } from "./provider/types.ts";
 import { loadCampaign, type Campaign } from "./store/campaigns.ts";
 import { loadChatLog, saveChatLog } from "./store/chat-log.ts";
@@ -31,6 +33,8 @@ export interface AgentSetup {
 export interface SetupDeps {
   names: NameService;
   ask?: AskChannel;
+  /** The host's markdown parser for PDF export; without one, export_pdf drops out. */
+  renderMarkdown?: MarkdownRenderer;
 }
 
 export interface ChatLog {
@@ -48,36 +52,38 @@ export function makeNames(settings: Settings): NameService {
 
 /** The Drafting Table. `activeOneshot` is the plan the tools act on, shared with the screen's commands. */
 export async function oneshotSetup(
+  workspace: Workspace,
   settings: Settings,
   activeOneshot: ActiveOneshot,
   deps: SetupDeps,
 ): Promise<AgentSetup> {
   return {
-    systemPrompt: unattendedIfNoAsk(await buildOneshotSystemPrompt(settings, !deps.ask), deps),
+    systemPrompt: unattendedIfNoAsk(await buildOneshotSystemPrompt(workspace, settings, !deps.ask), deps),
     tools: toolsFor("oneshot", {
-      oneshotsDir: settings.oneshotsDir,
+      workspace,
       activeOneshot,
-      sourcesDir: settings.sourcesDir,
       names: deps.names,
       ...(deps.ask ? { ask: deps.ask } : {}),
+      ...(deps.renderMarkdown ? { renderMarkdown: deps.renderMarkdown } : {}),
     }),
   };
 }
 
 /** A campaign session's planning chat, re-reading the campaign so each turn sees the latest edits. */
 export async function sessionSetup(
+  workspace: Workspace,
   settings: Settings,
   campaign: Campaign,
   session: Session,
   deps: SetupDeps,
 ): Promise<AgentSetup> {
-  const fresh = (await loadCampaign(campaign.dir)) ?? campaign;
+  const fresh = (await loadCampaign(workspace.campaigns, campaign.dir)) ?? campaign;
   return {
-    systemPrompt: unattendedIfNoAsk(await buildPlanningSystemPrompt(fresh, session, settings), deps),
+    systemPrompt: unattendedIfNoAsk(await buildPlanningSystemPrompt(workspace, fresh, session, settings), deps),
     tools: toolsFor("planning", {
       campaign: fresh,
+      workspace,
       session,
-      sourcesDir: settings.sourcesDir,
       defaultSystem: fresh.system,
       names: deps.names,
       ...(deps.ask ? { ask: deps.ask } : {}),
@@ -91,13 +97,14 @@ function unattendedIfNoAsk(prompt: string, deps: SetupDeps): string {
 }
 
 /** A session's planning conversation on disk. Loading it also tells `names` what it already offered. */
-export function sessionChatLog(campaign: Campaign, session: Session, names: NameService): ChatLog {
+export function sessionChatLog(workspace: Workspace, campaign: Campaign, session: Session, names: NameService): ChatLog {
+  const campaigns = workspace.campaigns;
   return {
     load: async () => {
-      const messages = await loadChatLog(campaign.dir, session.number, "plan");
+      const messages = await loadChatLog(campaigns, campaign.dir, session.number, "plan");
       names.exclude(namesInConversation(messages));
       return messages;
     },
-    save: (messages) => saveChatLog(campaign.dir, session.number, "plan", messages),
+    save: (messages) => saveChatLog(campaigns, campaign.dir, session.number, "plan", messages),
   };
 }
