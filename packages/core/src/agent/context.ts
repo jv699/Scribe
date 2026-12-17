@@ -12,9 +12,8 @@ import { listSources } from "../store/sources.ts";
 import {
   CORE_BENCH_PROMPT,
   CORE_CAMPAIGN_PROMPT,
-  CORE_ONESHOT_PROMPT,
-  CORE_ONESHOT_UNATTENDED_PROMPT,
   NAMING_RULE,
+  oneshotCorePrompt,
 } from "./prompts.ts";
 
 /** Omit the source section when no library is configured or indexed. */
@@ -157,13 +156,10 @@ ${instructions}`;
 export async function buildOneshotSystemPrompt(
   workspace: Workspace,
   settings: Settings,
-  unattended = false,
+  /** `unattended` for print mode; `pdf: false` where there is no PDF export (see `oneshotCorePrompt`). */
+  options: { unattended?: boolean; pdf?: boolean } = {},
 ): Promise<string> {
-  const base = await core(
-    workspace,
-    unattended ? CORE_ONESHOT_UNATTENDED_PROMPT : CORE_ONESHOT_PROMPT,
-    settings.oneshotPromptOverride,
-  );
+  const base = await core(workspace, oneshotCorePrompt(options), settings.oneshotPromptOverride);
   const sources = await sourcesSection(workspace.sources);
   const instructions = instructionsSection(await loadOneshotInstructions(workspace.config));
   return `${base}${sources}${instructions}`;

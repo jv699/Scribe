@@ -5,11 +5,13 @@ import type { Campaign } from "@scribe/core/store/campaigns.ts";
 import type { Settings } from "@scribe/core/store/settings.ts";
 import { accountHandle, isSessionError, makeOAuthClient, resumeSession } from "../auth.ts";
 import type { ChatController } from "../chat/controller.ts";
+import type { LeaveCheck } from "../chat/leave.ts";
 import { forgetAllKeys, hasKey, OPENROUTER_KEY_REF, useKeys } from "../model/keys.ts";
 import { completeOpenRouterConnect, type OpenRouterConnectResult } from "../model/openrouter.ts";
 import { loadWebSettings, providerProblem, updateWebSettings, type WebSettingsPatch } from "../model/settings.ts";
 import { forgetAccount, openWorkspace, type OpenedSpace } from "../storage.ts";
 import { CampaignView } from "./CampaignView.tsx";
+import { DraftingTable } from "./DraftingTable.tsx";
 import { Campaigns } from "./Campaigns.tsx";
 import { ModelSettings } from "./ModelSettings.tsx";
 import { SignIn } from "./SignIn.tsx";
@@ -24,10 +26,9 @@ type State =
   | { kind: "failed"; session: OAuthSession; handle: string | null; message: string };
 
 const SESSION_LOST = "Your sign-in expired or was revoked. Sign in again to continue.";
-const LEAVE_MID_TURN = "Scribe is still replying. Leave and stop it? What it has done so far is kept.";
 
 /** Where a signed-in user is. */
-type View = { kind: "campaigns" } | { kind: "campaign"; campaign: Campaign } | { kind: "model" };
+type View = { kind: "campaigns" } | { kind: "campaign"; campaign: Campaign } | { kind: "oneshot" } | { kind: "model" };
 
 export function App() {
   const [state, setState] = useState<State>({ kind: "starting" });
@@ -47,6 +48,8 @@ export function App() {
   }, []);
   /** The open chat, so leaving it mid-turn asks first. */
   const chatRef = useRef<ChatController | null>(null);
+  /** Set by the open page: what to ask before leaving it (a turn in flight, unsaved edits, an unsaved conversation). */
+  const leaveRef = useRef<LeaveCheck | null>(null);
   // Whether a chat can run depends on which keys this tab holds.
   useKeys();
 
@@ -106,11 +109,26 @@ export function App() {
     })();
   }, [open]);
 
-  /** Run `go` unless a chat is mid-turn and the user would rather stay. */
+  /** Run `go` once the user agrees to everything the open page says leaving it would lose. */
   const guard = (go: () => void) => {
-    if (chatRef.current?.isBusy && !window.confirm(LEAVE_MID_TURN)) return;
+    for (const question of leaveRef.current?.() ?? []) if (!window.confirm(question)) return;
     go();
   };
+
+  /** A header button: nothing to do (or ask) for the page already shown. */
+  const goTo = (next: View) => {
+    if (next.kind === view.kind && next.kind !== "campaign") return;
+    guard(() => setView(next));
+  };
+
+  // Closing or reloading the tab loses the same things: the browser asks, in its own words.
+  useEffect(() => {
+    const warn = (event: BeforeUnloadEvent) => {
+      if ((leaveRef.current?.() ?? []).length > 0) event.preventDefault();
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, []);
 
   const leave = async (session: OAuthSession) => {
     leaving.current = true;
@@ -144,10 +162,13 @@ export function App() {
             <span className="actions">
               {state.kind === "ready" && (
                 <>
-                  <button type="button" className="ghost" onClick={() => guard(() => setView({ kind: "campaigns" }))}>
+                  <button type="button" className="ghost" onClick={() => goTo({ kind: "campaigns" })}>
                     Campaigns
                   </button>
-                  <button type="button" className="ghost" onClick={() => guard(() => setView({ kind: "model" }))}>
+                  <button type="button" className="ghost" onClick={() => goTo({ kind: "oneshot" })}>
+                    Drafting Table
+                  </button>
+                  <button type="button" className="ghost" onClick={() => goTo({ kind: "model" })}>
                     Model
                   </button>
                 </>
@@ -190,6 +211,8 @@ export function App() {
             setView={setView}
             connect={connect}
             chatRef={chatRef}
+            leaveRef={leaveRef}
+            guard={guard}
             onSettings={(settings) => setState((now) => (now.kind === "ready" && now.space === state.space ? { ...now, settings } : now))}
           />
         )}
@@ -204,6 +227,8 @@ function Ready({
   setView,
   connect,
   chatRef,
+  leaveRef,
+  guard,
   onSettings,
 }: {
   state: Extract<State, { kind: "ready" }>;
@@ -211,6 +236,9 @@ function Ready({
   setView: (view: View) => void;
   connect: OpenRouterConnectResult;
   chatRef: { current: ChatController | null };
+  leaveRef: { current: LeaveCheck | null };
+  /** Run a way out of the page, asking first when something would be lost. */
+  guard: (go: () => void) => void;
   onSettings: (settings: Settings) => void;
 }) {
   const { space, settings } = state;
@@ -240,7 +268,22 @@ function Ready({
         updateSettings={updateSettings}
         modelProblem={providerProblem(settings)}
         chatRef={chatRef}
-        onOpenModel={() => setView({ kind: "model" })}
+        leaveRef={leaveRef}
+        onOpenModel={() => guard(() => setView({ kind: "model" }))}
+        onBack={() => setView({ kind: "campaigns" })}
+      />
+    );
+  }
+  if (view.kind === "oneshot") {
+    return (
+      <DraftingTable
+        space={space}
+        settings={settings}
+        updateSettings={updateSettings}
+        modelProblem={providerProblem(settings)}
+        chatRef={chatRef}
+        leaveRef={leaveRef}
+        onOpenModel={() => guard(() => setView({ kind: "model" }))}
         onBack={() => setView({ kind: "campaigns" })}
       />
     );

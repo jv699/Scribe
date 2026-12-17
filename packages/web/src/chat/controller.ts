@@ -83,6 +83,9 @@ export interface Activity {
 /** A dialog the view must show; the controller waits for the matching call. */
 export type ChatDialog = { kind: "confirm-clear" } | { kind: "effort"; current: ReasoningEffort | undefined };
 
+/** Asked before any way out of a chat while a turn is in flight. */
+export const LEAVE_MID_TURN = "Scribe is still replying. Leave and stop it? What it has done so far is kept.";
+
 export class ChatController {
   readonly messages: ChatMessage[] = [];
   /** Messages and UI rows in the order they appeared. Message rows may hold messages since dropped: see `rows`. */

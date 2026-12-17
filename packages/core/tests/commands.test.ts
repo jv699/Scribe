@@ -61,6 +61,10 @@ describe("/save", () => {
   test("lists before /map and /pdf", () => {
     expect(oneshotCommands(workspace, { current: null }, bunMarkdown).map((command) => command.name)).toEqual(["save", "map", "pdf"]);
   });
+
+  test("there is no /pdf without a markdown parser to print with", () => {
+    expect(oneshotCommands(workspace, { current: null }).map((command) => command.name)).toEqual(["save", "map"]);
+  });
 });
 
 describe("/map", () => {

@@ -1,27 +1,44 @@
 /**
- * One campaign: its sessions, and the open session's planning chat. The
- * minimum Phase 4 needs to plan a session end to end; the full two-pane
- * workspace (Characters, Story So Far, campaign settings) is Phase 5.
+ * One campaign, as the terminal app's two-pane workspace: a sidebar with the
+ * sessions and, pinned below them, Characters, Story So Far, and Campaign
+ * settings; the right pane shows the open session's chat or the chosen view.
+ * The chat stays mounted (hidden) while a view is shown, so a turn in flight,
+ * a pending question, and the prompt's draft survive the visit; only opening
+ * another session replaces it.
  */
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type Dispatch,
+  type FormEvent,
+  type SetStateAction,
+} from "react";
 import { makeAskChannel } from "@scribe/core/agent/ask.ts";
 import { makeNames, sessionChatLog, sessionSetup } from "@scribe/core/chat-setup.ts";
 import { thinkingCommand } from "@scribe/core/commands.ts";
 import { campaignCompletions } from "@scribe/core/completions.ts";
 import { errorMessage } from "@scribe/core/format.ts";
-import { createProviderFromSettings, listModelInfos, modelOrDefault, resolveProvider } from "@scribe/core/provider/openai.ts";
-import type { ModelInfo } from "@scribe/core/provider/types.ts";
+import { createProviderFromSettings, modelOrDefault } from "@scribe/core/provider/openai.ts";
 import type { Campaign } from "@scribe/core/store/campaigns.ts";
 import { createSession, listSessions, type Session } from "@scribe/core/store/sessions.ts";
 import { showsThinking, type Settings } from "@scribe/core/store/settings.ts";
+import { leaveQuestions, PANE_LABELS, type PaneName } from "../campaign/panes.ts";
 import { ChatController } from "../chat/controller.ts";
+import type { LeaveCheck } from "../chat/leave.ts";
 import type { WebSettingsPatch } from "../model/settings.ts";
 import type { OpenedSpace } from "../storage.ts";
+import { CampaignSettingsPane, CharactersPane, StoryPane, type CampaignPaneProps } from "./CampaignPanes.tsx";
 import { Chat } from "./Chat.tsx";
-
-const LEAVE_MID_TURN = "Scribe is still replying. Leave and stop it? What it has done so far is kept.";
+import { ChatActivity, modelBlocked, modelInfoFor, useLeaveCheck } from "./chat-shell.tsx";
 
 type UpdateSettings = (patch: WebSettingsPatch) => Promise<void>;
+
+/** What the right pane shows: the open session's chat, or one of the campaign views. */
+type Pane = "chat" | PaneName;
+
+const PANES: PaneName[] = ["characters", "story", "settings"];
 
 export interface CampaignViewProps {
   space: OpenedSpace;
@@ -33,16 +50,46 @@ export interface CampaignViewProps {
   modelProblem: string | null;
   /** The open chat, shared with the app so any way out asks first while it is mid-turn. */
   chatRef: { current: ChatController | null };
+  /** Set while mounted to what leaving the campaign would lose, so the app's buttons and the tab ask first. */
+  leaveRef: { current: LeaveCheck | null };
   onOpenModel: () => void;
   onBack: () => void;
 }
 
-export function CampaignView({ space, campaign, settings, updateSettings, modelProblem, chatRef, onOpenModel, onBack }: CampaignViewProps) {
+export function CampaignView({
+  space,
+  campaign,
+  settings,
+  updateSettings,
+  modelProblem,
+  chatRef,
+  leaveRef,
+  onOpenModel,
+  onBack,
+}: CampaignViewProps) {
   const fs = space.workspace.campaigns;
   const [sessions, setSessions] = useState<Session[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState<Session | null>(null);
   const [creating, setCreating] = useState(false);
+  const [pane, setPane] = useState<Pane>("chat");
+  /** The open session's chat once it has loaded, for the sidebar's activity mark. */
+  const [chat, setChat] = useState<ChatController | null>(null);
+  // The store renames the campaign object in place; this re-renders what shows it.
+  const [, setCampaignVersion] = useState(0);
+  const campaignChanged = useCallback(() => setCampaignVersion((version) => version + 1), []);
+
+  /** Set by the shown view while it holds unsaved edits. */
+  const dirtyRef = useRef(false);
+  const paneRef = useRef(pane);
+  paneRef.current = pane;
+  const unsaved = useCallback(
+    (): string | null => (paneRef.current !== "chat" && dirtyRef.current ? PANE_LABELS[paneRef.current] : null),
+    [],
+  );
+
+  // Leaving the campaign loses the shown view's unsaved edits and stops a turn in flight.
+  useLeaveCheck(leaveRef, () => leaveQuestions({ unsaved: unsaved(), stopsChat: true, chatBusy: chatRef.current?.isBusy ?? false }));
 
   const load = useCallback(async () => {
     try {
@@ -63,16 +110,39 @@ export function CampaignView({ space, campaign, settings, updateSettings, modelP
     });
   }, [load]);
 
-  /** Run `go` unless a turn is in flight and the user would rather stay. */
-  const leaveChat = (go: () => void) => {
-    if (chatRef.current?.isBusy && !window.confirm(LEAVE_MID_TURN)) return;
+  /**
+   * Run `go` once the user agrees to what it would lose: the shown view's
+   * unsaved edits, and, when `stopsChat` (another session, or out of the
+   * campaign), a turn in flight.
+   */
+  const guard = (stopsChat: boolean, go: () => void) => {
+    const questions = leaveQuestions({ unsaved: unsaved(), stopsChat, chatBusy: chatRef.current?.isBusy ?? false });
+    for (const question of questions) if (!window.confirm(question)) return;
     go();
   };
+
+  const showSession = (session: Session) => {
+    const same = open?.number === session.number;
+    if (same && pane === "chat") return;
+    guard(!same, () => {
+      setOpen(session);
+      setPane("chat");
+    });
+  };
+
+  const showPane = (next: PaneName) => {
+    if (pane === next) return;
+    guard(false, () => setPane(next));
+  };
+
+  const back = () => guard(true, onBack);
+
+  const paneProps: CampaignPaneProps = { space, campaign, dirtyRef, onCampaignChange: campaignChanged };
 
   return (
     <div className="campaign">
       <aside className="sessions">
-        <button type="button" className="ghost back" onClick={() => leaveChat(onBack)}>
+        <button type="button" className="ghost back" onClick={back}>
           ← Campaigns
         </button>
         <h1>{campaign.name}</h1>
@@ -82,18 +152,23 @@ export function CampaignView({ space, campaign, settings, updateSettings, modelP
         {sessions?.length === 0 && <p className="muted">No sessions yet.</p>}
         {sessions && sessions.length > 0 && (
           <ul className="session-list">
-            {sessions.map((session) => (
-              <li key={session.number}>
-                <button
-                  type="button"
-                  className={open?.number === session.number ? "" : "ghost"}
-                  aria-current={open?.number === session.number ? "true" : undefined}
-                  onClick={() => leaveChat(() => setOpen(session))}
-                >
-                  {session.number}. {session.title}
-                </button>
-              </li>
-            ))}
+            {sessions.map((session) => {
+              const isOpen = open?.number === session.number;
+              const shown = isOpen && pane === "chat";
+              return (
+                <li key={session.number}>
+                  <button
+                    type="button"
+                    className={shown ? "" : isOpen ? "ghost open" : "ghost"}
+                    aria-current={shown ? "true" : undefined}
+                    onClick={() => showSession(session)}
+                  >
+                    {session.number}. {session.title}
+                    {isOpen && !shown && chat && <ChatActivity chat={chat} />}
+                  </button>
+                </li>
+              );
+            })}
           </ul>
         )}
         {creating ? (
@@ -103,7 +178,7 @@ export function CampaignView({ space, campaign, settings, updateSettings, modelP
               const created = await createSession(fs, campaign, title);
               setCreating(false);
               await load();
-              leaveChat(() => setOpen(created));
+              showSession(created);
             }}
           />
         ) : (
@@ -111,23 +186,46 @@ export function CampaignView({ space, campaign, settings, updateSettings, modelP
             New session
           </button>
         )}
+        <nav className="campaign-nav" aria-label="Campaign">
+          <ul>
+            {PANES.map((name) => (
+              <li key={name}>
+                <button
+                  type="button"
+                  className={pane === name ? "" : "ghost"}
+                  aria-current={pane === name ? "true" : undefined}
+                  onClick={() => showPane(name)}
+                >
+                  {PANE_LABELS[name]}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </nav>
       </aside>
       <div className="session-pane">
-        {!open && <p className="muted">Create a session to start planning it with Scribe.</p>}
-        {open && (
-          <SessionChat
-            key={`${campaign.dir}#${open.number}`}
-            space={space}
-            campaign={campaign}
-            session={open}
-            settings={settings}
-            updateSettings={updateSettings}
-            chatRef={chatRef}
-            modelProblem={modelProblem}
-            onOpenModel={onOpenModel}
-            onBack={() => leaveChat(onBack)}
-          />
-        )}
+        {/* Hidden, not unmounted, while a view is shown: the chat keeps its turn, question, and draft. */}
+        <div hidden={pane !== "chat"}>
+          {!open && <p className="muted">Create a session to start planning it with Scribe.</p>}
+          {open && (
+            <SessionChat
+              key={`${campaign.dir}#${open.number}`}
+              space={space}
+              campaign={campaign}
+              session={open}
+              settings={settings}
+              updateSettings={updateSettings}
+              chatRef={chatRef}
+              onChat={setChat}
+              modelProblem={modelProblem}
+              onOpenModel={onOpenModel}
+              onBack={back}
+            />
+          )}
+        </div>
+        {pane === "characters" && <CharactersPane {...paneProps} />}
+        {pane === "story" && <StoryPane {...paneProps} />}
+        {pane === "settings" && <CampaignSettingsPane {...paneProps} />}
       </div>
     </div>
   );
@@ -140,6 +238,7 @@ function SessionChat({
   settings,
   updateSettings,
   chatRef,
+  onChat,
   modelProblem,
   onOpenModel,
   onBack,
@@ -150,6 +249,8 @@ function SessionChat({
   settings: Settings;
   updateSettings: UpdateSettings;
   chatRef: { current: ChatController | null };
+  /** Told which controller is this session's once it has loaded, and when it goes. */
+  onChat: Dispatch<SetStateAction<ChatController | null>>;
   modelProblem: string | null;
   onOpenModel: () => void;
   onBack: () => void;
@@ -196,12 +297,14 @@ function SessionChat({
         if (!live) return;
         chatRef.current = controller;
         setChat(controller);
+        onChat(controller);
       },
       (e) => live && setError(`Couldn't load this session's conversation: ${errorMessage(e)}`),
     );
     return () => {
       live = false;
       if (chatRef.current === controller) chatRef.current = null;
+      onChat((current) => (current === controller ? null : current));
       const done = controller.stop();
       settling.set(key, done);
       void done.then(() => {
@@ -212,14 +315,6 @@ function SessionChat({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [space, campaign.dir, session.number]);
 
-  // A browser turn can't outlive its tab: warn before closing or reloading mid-turn.
-  useEffect(() => {
-    const warn = (event: BeforeUnloadEvent) => {
-      if (chatRef.current?.isBusy) event.preventDefault();
-    };
-    window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
-  }, [chatRef]);
 
   if (error) return <p className="error">{error}</p>;
   if (!chat) return <p className="muted">Loading the conversation…</p>;
@@ -229,18 +324,7 @@ function SessionChat({
       title={`Session ${session.number}: ${session.title}`}
       model={modelOrDefault(settings.model)}
       emptyHint="Plan this session with Scribe. Type / for commands, or @ to mention a session or the campaign summary."
-      blocked={
-        modelProblem && (
-          <div className="panel">
-            <p>{modelProblem}</p>
-            <div className="buttons">
-              <button type="button" onClick={onOpenModel}>
-                Choose a model
-              </button>
-            </div>
-          </div>
-        )
-      }
+      blocked={modelBlocked(modelProblem, onOpenModel)}
     />
   );
 }
@@ -251,21 +335,6 @@ function SessionChat({
  * rather than racing it. Resolves once it has landed (or failed).
  */
 const settling = new Map<string, Promise<void>>();
-
-/** Model metadata for the header (name, context size, prices), fetched once per provider. */
-const listings = new Map<string, Promise<ModelInfo[]>>();
-function modelInfoFor(settings: Settings): Promise<ModelInfo | undefined> {
-  const { baseUrl, apiKey, model } = resolveProvider(settings);
-  let listing = listings.get(baseUrl);
-  if (!listing) {
-    listing = listModelInfos({ baseUrl, apiKey }).catch(() => {
-      listings.delete(baseUrl);
-      return [];
-    });
-    listings.set(baseUrl, listing);
-  }
-  return listing.then((models) => models.find((info) => info.id === model));
-}
 
 function NewSessionForm({ onCreate, onCancel }: { onCreate: (title: string) => Promise<void>; onCancel: () => void }) {
   const [title, setTitle] = useState("");

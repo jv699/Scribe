@@ -81,14 +81,15 @@ export function saveUpdateRequest(displayName: string): string {
  * The Drafting Table's commands. /save and /map turn into plain-language
  * requests the agent acts on with its tools, after checking locally whatever
  * they can, so a request that can't succeed costs no model turn. /pdf needs no
- * agent at all and runs here.
+ * agent at all and runs here; without a markdown parser (the web app) there is
+ * no /pdf, as there is no export_pdf.
  */
 export function oneshotCommands(
   { oneshots }: Workspace,
   active: ActiveOneshot,
-  renderMarkdown: MarkdownRenderer,
+  renderMarkdown?: MarkdownRenderer,
 ): ChatCommand[] {
-  return [
+  const commands: ChatCommand[] = [
     {
       name: "save",
       description: "Save the plan, or save changes to the open one",
@@ -133,27 +134,29 @@ export function oneshotCommands(
         }
       },
     },
-    {
-      name: "pdf",
-      description: "Save a printable PDF of the saved plan",
-      /**
-       * Runs here rather than as a model turn: the PDF is a printout of the
-       * saved markdown, so there is nothing for the agent to decide.
-       */
-      run: async (chat) => {
-        try {
-          const result = await exportActivePdf(oneshots, active, renderMarkdown);
-          if (result.ok) {
-            chat.notice(`Saved a PDF to ${describePdf(result)}.`);
-          } else if (result.problem === "unsaved") {
-            chat.notice("Save the plan first — /pdf prints the saved plan.");
-          } else {
-            chat.notice(`${planMissing(result.name)}.`, "danger");
-          }
-        } catch (error) {
-          chat.notice(`Couldn't save the PDF: ${errorMessage(error)}`, "danger");
-        }
-      },
-    },
   ];
+  if (!renderMarkdown) return commands;
+  commands.push({
+    name: "pdf",
+    description: "Save a printable PDF of the saved plan",
+    /**
+     * Runs here rather than as a model turn: the PDF is a printout of the
+     * saved markdown, so there is nothing for the agent to decide.
+     */
+    run: async (chat) => {
+      try {
+        const result = await exportActivePdf(oneshots, active, renderMarkdown);
+        if (result.ok) {
+          chat.notice(`Saved a PDF to ${describePdf(result)}.`);
+        } else if (result.problem === "unsaved") {
+          chat.notice("Save the plan first — /pdf prints the saved plan.");
+        } else {
+          chat.notice(`${planMissing(result.name)}.`, "danger");
+        }
+      } catch (error) {
+        chat.notice(`Couldn't save the PDF: ${errorMessage(error)}`, "danger");
+      }
+    },
+  });
+  return commands;
 }

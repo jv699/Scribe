@@ -196,7 +196,7 @@ const UserRow = memo(function UserRow({ content }: { content: string }) {
  * text, because a reply steered by text it read (a source, a shared
  * campaign) could otherwise send conversation content out in an image URL.
  */
-const MARKDOWN_COMPONENTS: Components = {
+export const MARKDOWN_COMPONENTS: Components = {
   img: ({ alt }) => <span className="muted">[image{alt ? `: ${alt}` : ""}]</span>,
 };
 

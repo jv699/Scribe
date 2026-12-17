@@ -9,6 +9,9 @@ import {
   buildReportSystemPrompt,
 } from "../src/agent/context.ts";
 import { CORE_BENCH_PROMPT, CORE_CAMPAIGN_PROMPT, CORE_ONESHOT_PROMPT } from "../src/agent/prompts.ts";
+import { makeNames, oneshotSetup } from "../src/chat-setup.ts";
+import { makeAskChannel } from "../src/agent/ask.ts";
+import { bunMarkdown } from "./helpers/platform.ts";
 import type { Campaign } from "../src/store/campaigns.ts";
 import { createCharacter } from "../src/store/characters.ts";
 import type { Session } from "../src/store/sessions.ts";
@@ -123,6 +126,22 @@ describe("prompt assembly", () => {
     // The campaign instructions layer must not leak into one-shot mode.
     expect(prompt).not.toContain("CAMPAIGN ONLY.");
     expect(prompt).not.toContain("# Campaign");
+  });
+
+  test("without a markdown parser the Drafting Table neither offers nor promises a PDF", async () => {
+    const deps = { ask: makeAskChannel(), names: makeNames(settings) };
+    const withPdf = await oneshotSetup(workspace, settings, { current: null }, { ...deps, renderMarkdown: bunMarkdown });
+    const without = await oneshotSetup(workspace, settings, { current: null }, deps);
+
+    expect(withPdf.systemPrompt).toContain("export_pdf");
+    expect(withPdf.tools.map((tool) => tool.definition.function.name)).toContain("export_pdf");
+    expect(without.systemPrompt).not.toContain("export_pdf");
+    expect(without.systemPrompt).not.toContain("/pdf");
+    expect(without.systemPrompt).toContain("Printable PDFs aren't");
+    expect(without.tools.map((tool) => tool.definition.function.name)).not.toContain("export_pdf");
+    // Everything else about saving and maps is unchanged.
+    expect(without.systemPrompt).toContain("save_session");
+    expect(without.systemPrompt).toContain("draw_map");
   });
 
   test("bench prompt forbids questions, keeps the one-shot craft and instructions, and ignores overrides", async () => {
