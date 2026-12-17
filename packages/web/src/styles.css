@@ -159,3 +159,24 @@ ul.characters .buttons { margin-bottom: 0; }
 .plan-reader h1 { overflow-wrap: anywhere; }
 /* A drawn map is a fixed 100-column page: keep every column, scroll sideways on a narrow screen. */
 .plan-map { background: var(--surface); color: var(--text); padding: 0.75rem; overflow-x: auto; border-radius: 4px; font-family: ui-monospace, monospace; font-size: 0.8rem; line-height: 1.2; }
+
+/* Sources */
+.sources-about { margin-bottom: 1rem; }
+.sources-about p { margin: 0; }
+.sources input[type="file"] { padding: 0.5rem; }
+ul.uploads { list-style: none; padding: 0; margin: 1rem 0 0; }
+ul.uploads li {
+  display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; align-items: baseline;
+  padding: 0.5rem 0.75rem; background: var(--surface); border-radius: 4px; margin-bottom: 0.25rem;
+}
+ul.uploads .name { color: var(--text); overflow-wrap: anywhere; }
+ul.uploads .upload-status { flex: 1 1 12rem; text-align: right; overflow-wrap: anywhere; }
+.source-group h3 { color: var(--text-muted); font-size: 0.95rem; font-weight: 600; margin: 1rem 0 0.5rem; overflow-wrap: anywhere; }
+ul.source-docs { list-style: none; padding: 0; margin: 0 0 1rem; }
+ul.source-docs li {
+  display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; align-items: center; justify-content: space-between;
+  padding: 0.5rem 0.75rem; background: var(--surface); border-radius: 4px; margin-bottom: 0.5rem;
+}
+.source-doc { display: flex; flex-direction: column; gap: 0.125rem; min-width: 0; flex: 1 1 16rem; }
+.source-doc .name { color: var(--text); overflow-wrap: anywhere; }
+.source-doc .details { color: var(--text-muted); font-size: 0.9rem; overflow-wrap: anywhere; }

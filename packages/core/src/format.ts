@@ -33,3 +33,26 @@ export function errorMessage(error: unknown): string {
 export function plural(count: number, noun: string): string {
   return `${count} ${noun}${count === 1 ? "" : "s"}`;
 }
+
+const BYTE_UNITS = ["B", "KB", "MB", "GB", "TB"] as const;
+
+/**
+ * A file size the way a file browser shows one, in powers of 1000: "512 B",
+ * "4.2 MB", "78 MB" (one decimal below 10, whole numbers above).
+ */
+export function formatBytes(bytes: number): string {
+  let value = Math.max(0, bytes);
+  let unit = 0;
+  while (value >= 1000 && unit < BYTE_UNITS.length - 1) {
+    value /= 1000;
+    unit++;
+  }
+  if (unit === 0) return `${Math.round(value)} B`;
+  let shown = value < 10 ? value.toFixed(1) : value.toFixed(0);
+  // Rounding can reach the next unit: 999,999 bytes is "1.0 MB", not "1000 KB".
+  if (Number(shown) >= 1000 && unit < BYTE_UNITS.length - 1) {
+    unit++;
+    shown = (Number(shown) / 1000).toFixed(1);
+  }
+  return `${shown.replace(/\.0$/, "")} ${BYTE_UNITS[unit]}`;
+}
