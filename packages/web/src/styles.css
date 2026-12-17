@@ -132,3 +132,30 @@ ul.models .details { color: var(--text-muted); font-size: 0.9rem; overflow-wrap:
 details.advanced { margin-top: 2rem; }
 details.advanced summary { color: var(--text); font-weight: 600; cursor: pointer; padding: 0.5rem 0; min-height: 2.5rem; }
 details.advanced form { margin-top: 0.5rem; }
+
+/* Campaign workspace views */
+.sessions { display: flex; flex-direction: column; max-height: calc(100dvh - 8rem); }
+.sessions > * { flex-shrink: 0; }
+.sessions .session-list { flex-shrink: 1; min-height: 3rem; overflow-y: auto; }
+.session-list button.open { border-left: 3px solid var(--accent-dark); }
+.session-activity { margin-left: 0.5rem; color: var(--text-muted); font-size: 0.85rem; white-space: nowrap; }
+.campaign-nav { margin-top: 1rem; padding-top: 1rem; border-top: 1px solid var(--surface-active); }
+.campaign-nav ul { list-style: none; padding: 0; margin: 0; }
+.campaign-nav li { margin-bottom: 0.25rem; }
+.campaign-nav button { width: 100%; text-align: left; }
+.campaign-pane h2 { margin-top: 0; overflow-wrap: anywhere; }
+.campaign-pane form { margin-bottom: 1rem; }
+.campaign-pane .buttons { margin-bottom: 1rem; }
+.pane-failure .error { margin-bottom: 0.5rem; }
+ul.characters { list-style: none; padding: 0; margin: 0 0 1rem; }
+ul.characters li { margin-bottom: 0.75rem; }
+ul.characters .buttons { margin-bottom: 0; }
+.character-name { color: var(--text); font-weight: 600; overflow-wrap: anywhere; margin-bottom: 0.5rem; }
+.character-description { white-space: pre-wrap; overflow-wrap: anywhere; }
+.story-editor { min-height: 20rem; }
+
+/* Drafting Table */
+.plans-heading { font-size: 1rem; margin: 1rem 0 0.5rem; padding-top: 1rem; border-top: 1px solid var(--surface-active); }
+.plan-reader h1 { overflow-wrap: anywhere; }
+/* A drawn map is a fixed 100-column page: keep every column, scroll sideways on a narrow screen. */
+.plan-map { background: var(--surface); color: var(--text); padding: 0.75rem; overflow-x: auto; border-radius: 4px; font-family: ui-monospace, monospace; font-size: 0.8rem; line-height: 1.2; }

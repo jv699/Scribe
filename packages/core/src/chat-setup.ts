@@ -58,7 +58,10 @@ export async function oneshotSetup(
   deps: SetupDeps,
 ): Promise<AgentSetup> {
   return {
-    systemPrompt: unattendedIfNoAsk(await buildOneshotSystemPrompt(workspace, settings, !deps.ask), deps),
+    systemPrompt: unattendedIfNoAsk(
+      await buildOneshotSystemPrompt(workspace, settings, { unattended: !deps.ask, pdf: deps.renderMarkdown !== undefined }),
+      deps,
+    ),
     tools: toolsFor("oneshot", {
       workspace,
       activeOneshot,

@@ -154,7 +154,10 @@ Full-page maps:
 - The map is saved to its own file beside the plan. Tell the user where it is
   rather than reproducing it in chat.
 
-Saving to a file: markdown or PDF:
+`;
+
+/** How saving to a file works where PDF export is available (export_pdf granted, /pdf offered). */
+const ONESHOT_PDF_RULES = `Saving to a file: markdown or PDF:
 - Plans are saved as markdown, which stays editable. A PDF is a printable
   copy made from the saved markdown by export_pdf, with the full-page map on
   its own page if one has been drawn. The user can also type /pdf.
@@ -169,10 +172,30 @@ Saving to a file: markdown or PDF:
   changes so the PDF matches the plan.
 `;
 
-export const CORE_ONESHOT_PROMPT = `${ONESHOT_INTRO}${COLLABORATIVE_PLANNING}${RUNNABLE_PLANS}${ONESHOT_RULES}`;
+/**
+ * Where there is no PDF export (the web app has no markdown parser for it yet),
+ * so a request for a PDF gets a plain answer rather than a promise.
+ */
+const ONESHOT_NO_PDF_RULES = `Saving to a file:
+- Plans are saved as markdown, which stays editable. Printable PDFs aren't
+  available here: if the user asks for one, say so and offer to save the plan
+  as markdown instead.
+`;
+
+/**
+ * The Drafting Table's core. `unattended` (print mode) delivers rather than
+ * explores; `pdf: false` (no markdown parser to print with) leaves export_pdf
+ * out of the saving rules.
+ */
+export function oneshotCorePrompt({ unattended = false, pdf = true }: { unattended?: boolean; pdf?: boolean } = {}): string {
+  const planning = unattended ? UNATTENDED_PLANNING : COLLABORATIVE_PLANNING;
+  return `${ONESHOT_INTRO}${planning}${RUNNABLE_PLANS}${ONESHOT_RULES}${pdf ? ONESHOT_PDF_RULES : ONESHOT_NO_PDF_RULES}`;
+}
+
+export const CORE_ONESHOT_PROMPT = oneshotCorePrompt();
 
 /** The Drafting Table core for print mode: the same, but it delivers rather than explores. */
-export const CORE_ONESHOT_UNATTENDED_PROMPT = `${ONESHOT_INTRO}${UNATTENDED_PLANNING}${RUNNABLE_PLANS}${ONESHOT_RULES}`;
+export const CORE_ONESHOT_UNATTENDED_PROMPT = oneshotCorePrompt({ unattended: true });
 
 /**
  * ScribeBench: every model gets this one prompt and no second turn, so it

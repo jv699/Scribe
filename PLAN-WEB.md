@@ -481,6 +481,30 @@ reference. Differences from the plan:
 Not yet checked: Safari and Firefox, phones, a provider other than OpenRouter
 from the advanced form, and OpenRouter's redirect when the user declines.
 
+### Phase 5 status, 2026-12-16
+
+Built on `feature/web-workspace`. The exit check passed live in the browser
+pane: a character added, the Story So Far edited (a `##` heading refused with
+the store's guidance, then saved as `###`) and the campaign's description and
+planning preferences changed all landed in the Space in the terminal app's
+layout and read back after a reload. Leaving a view with unsaved edits asks
+first, from the sidebar and from the header. Differences from the plan:
+
+- PDF export drops out through the existing seam rather than a web agent
+  entry: `oneshotSetup` and `oneshotCommands` without a markdown renderer
+  leave out `export_pdf`, `/pdf`, and the prompt's PDF rules (replaced by a
+  line saying PDFs aren't available). The terminal app's prompts are
+  unchanged byte for byte.
+- The Drafting Table has a saved-plans list and a plan reader (the plan as
+  markdown, its drawn map in a monospace block), because a web user has no
+  file to open.
+- The keyboard model (double Escape, Tab between lists) isn't ported; the web
+  uses ordinary focus and buttons.
+
+Not yet checked live: a one-shot planned, saved and mapped on the web (needs
+an OpenRouter connection), and a save refused because another device changed
+the file (covered by tests on the fake Space).
+
 ### Live spikes, 2026-12-15
 
 **1. Browser-only private Space: passed, so the Phase 0 gate is clear.** Run
