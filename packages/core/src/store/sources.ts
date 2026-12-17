@@ -286,7 +286,10 @@ async function scanLibrary(fs: ScribeFs, systemFilter?: string): Promise<Library
     const data = await cacheFrontmatter(fs, cache.path, cache.entry);
     if (data?.["origin"] !== UPLOAD_ORIGIN) continue;
     const stem = baseName(cache.path, ".md");
-    const slug = uniqueName(slugify(stem) || "document", assigned, { separator: "-" });
+    // The slug chosen when it was saved, so adding another book never renames it;
+    // a number only if a PDF (the terminal app) or another device got there first.
+    const stored = data["slug"] && slugify(data["slug"]) === data["slug"] ? data["slug"] : slugify(stem) || "document";
+    const slug = uniqueName(stored, assigned, { separator: "-" });
     assigned.push(slug);
     const size = Number(data["size"]);
     docs.push({
@@ -410,10 +413,40 @@ export interface SourceUpload {
  * at the top, as loose PDFs do). Throws for a name the library can't hold.
  */
 export function uploadFolder(system: string): string {
-  const name = sanitizeFolderName(system).replace(/^\.+/, "").trim();
-  if (name === "" || /^\.*$/.test(system.trim()) || name.toLowerCase() === UNSORTED.toLowerCase()) return "";
+  // Only dots and spaces ("..", ". ."): no name at all.
+  if (/^[.\s]*$/.test(system)) return "";
+  // Leading dots would hide the folder from discovery, which skips dot-folders.
+  const name = sanitizeFolderName(system).replace(/^[.\s]+/, "").trim();
+  if (name === "" || name.toLowerCase() === UNSORTED.toLowerCase()) return "";
   if (name.toLowerCase() === EXTRACTED_DIR) throw new Error(`"${system.trim()}" can't be a system name here; choose another.`);
   return name;
+}
+
+/**
+ * `uploadFolder`, matched to a system folder already in the library whatever
+ * its letter case ("shadowdark" → "Shadowdark"), so a re-upload typed
+ * differently replaces the earlier text instead of starting a second copy.
+ */
+export async function resolveUploadFolder(fs: ScribeFs, system: string): Promise<string> {
+  const folder = uploadFolder(system);
+  if (folder === "") return "";
+  const existing = (await sortedEntries(fs, ""))?.find(
+    (entry) => entry.kind === "dir" && entry.name.toLowerCase() === folder.toLowerCase(),
+  );
+  return existing?.name ?? folder;
+}
+
+/**
+ * A new upload's slug, chosen once and kept in its file so it never changes
+ * while the document exists: its title's, or, when another book already has
+ * that, the system's and title's together ("shadowdark-core-rules"), so the
+ * model can tell same-named books apart; a number only as a last resort.
+ */
+function uploadSlug(title: string, system: string, library: readonly SourceDoc[]): string {
+  const taken = library.map((doc) => doc.slug);
+  const plain = slugify(title) || "document";
+  if (!taken.includes(plain)) return plain;
+  return uniqueName(slugify(`${system} ${title}`) || plain, taken, { separator: "-" });
 }
 
 function pageBody(pages: readonly string[]): string {
@@ -429,21 +462,25 @@ function pageBody(pages: readonly string[]): string {
  * document as the library now lists it.
  */
 export async function saveUploadedSource(fs: ScribeFs, upload: SourceUpload): Promise<SourceDoc> {
-  const dir = uploadFolder(upload.system);
+  const dir = await resolveUploadFolder(fs, upload.system);
+  const system = dir === "" ? UNSORTED : dir;
   const extracted = joinPath(dir, EXTRACTED_DIR);
   const title = baseName(upload.fileName, extName(upload.fileName)).replace(/\s+/g, " ").trim() || "Document";
-  const content = serializeFrontmatter(
-    {
-      origin: UPLOAD_ORIGIN,
-      source: upload.fileName,
-      title,
-      system: dir === "" ? UNSORTED : dir,
-      pages: String(upload.pages.length),
-      size: String(upload.size),
-      sha256: upload.sha256,
-    },
-    pageBody(upload.pages),
-  );
+  const library = await listSources(fs);
+  const content = (slug: string) =>
+    serializeFrontmatter(
+      {
+        origin: UPLOAD_ORIGIN,
+        source: upload.fileName,
+        slug,
+        title,
+        system,
+        pages: String(upload.pages.length),
+        size: String(upload.size),
+        sha256: upload.sha256,
+      },
+      pageBody(upload.pages),
+    );
 
   let path: string | null = null;
   for (const entry of (await sortedEntries(fs, extracted)) ?? []) {
@@ -456,12 +493,13 @@ export async function saveUploadedSource(fs: ScribeFs, upload: SourceUpload): Pr
     if (!read) continue;
     const { data } = parseFrontmatter(read.text);
     if (data["origin"] !== UPLOAD_ORIGIN || data["source"] !== upload.fileName) continue;
-    // The same file uploaded again: replace it, unless it changed meanwhile.
-    await fs.writeText(candidate, content, { expected: read.version });
+    // The same file uploaded again: replace it, keeping its slug, unless it changed meanwhile.
+    const slug = library.find((doc) => doc.cachePath === candidate)?.slug ?? uploadSlug(title, system, library);
+    await fs.writeText(candidate, content(slug), { expected: read.version });
     path = candidate;
     break;
   }
-  path ??= await createUniqueMarkdown(fs, extracted, slugify(title) || "document", content);
+  path ??= await createUniqueMarkdown(fs, extracted, slugify(title) || "document", content(uploadSlug(title, system, library)));
 
   const doc = (await listSources(fs)).find((candidate) => candidate.cachePath === path);
   if (!doc) throw new Error(`Saved ${upload.fileName}, but the library doesn't list it.`);

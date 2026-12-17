@@ -5,7 +5,7 @@
  * `build.ts`), so pdf.js loads only when someone uploads.
  */
 import { extractPdfPagesFrom } from "@scribe/core/store/sources.ts";
-import type { ExtractReply, ExtractRequest } from "./messages.ts";
+import { extractFailure, type ExtractReply, type ExtractRequest } from "./messages.ts";
 
 /** The worker's own scope, typed by hand: the web package's types are the page's (DOM), not a worker's. */
 const scope = self as unknown as {
@@ -26,12 +26,17 @@ scope.onmessage = (event) => {
       const bytes = await file.arrayBuffer();
       // Hash first: the parser may take the buffer over.
       const sha256 = hex(await crypto.subtle.digest("SHA-256", bytes));
+      if (sha256 === request.unlessSha256) {
+        // Already in the library: no need to read a page.
+        scope.postMessage({ type: "scribe-done", sha256, size: file.size, pages: null });
+        return;
+      }
       const { pages } = await extractPdfPagesFrom(new Uint8Array(bytes), (done, total) =>
         scope.postMessage({ type: "scribe-progress", done, total }),
       );
       scope.postMessage({ type: "scribe-done", sha256, size: file.size, pages });
     } catch (error) {
-      scope.postMessage({ type: "scribe-failed", message: error instanceof Error ? error.message : String(error) });
+      scope.postMessage({ type: "scribe-failed", message: extractFailure(error, file.name) });
     }
   })();
 };

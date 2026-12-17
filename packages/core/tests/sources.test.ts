@@ -15,6 +15,7 @@ import {
   listSystems,
   readSourcePages,
   removeUploadedSource,
+  resolveUploadFolder,
   saveUploadedSource,
   searchSources,
   uploadFolder,
@@ -338,6 +339,9 @@ describe("uploads (the web app: the PDF stays on the device, its text is stored)
     expect(uploadFolder("")).toBe("");
     expect(uploadFolder("  unsorted ")).toBe("");
     expect(uploadFolder("..")).toBe("");
+    expect(uploadFolder(". .")).toBe("");
+    expect(uploadFolder(" .. . ")).toBe("");
+    expect(uploadFolder(". hidden")).toBe("hidden");
     expect(uploadFolder(".hidden")).toBe("hidden");
     expect(() => uploadFolder("Extracted")).toThrow("can't be a system name");
     const doc = await saveUploadedSource(fs, upload({ system: "" }));
@@ -352,7 +356,7 @@ describe("uploads (the web app: the PDF stays on the device, its text is stored)
 
     const other = await saveUploadedSource(fs, upload({ fileName: "core rules!.pdf" }));
     expect(other.cachePath).toBe("Shadowdark/extracted/core-rules-2.md");
-    expect((await listSources(fs)).map((d) => d.slug)).toEqual(["core-rules", "core-rules-2"]);
+    expect((await listSources(fs)).map((d) => d.slug)).toEqual(["core-rules", "shadowdark-core-rules"]);
   });
 
   test("uploads never change a PDF's slug, and a PDF of the same name takes its cache over", async () => {
@@ -363,7 +367,7 @@ describe("uploads (the web app: the PDF stays on the device, its text is stored)
     const docs = await listSources(fs);
     expect(docs.map((d) => [d.slug, d.system, d.origin])).toEqual([
       ["rules", "Shadowdark", "pdf"],
-      ["rules-2", "Knave", "upload"],
+      ["knave-rules", "Knave", "upload"],
     ]);
 
     // The terminal app with the PDF beside an exported upload: the PDF wins and re-extracts.
@@ -372,6 +376,33 @@ describe("uploads (the web app: the PDF stays on the device, its text is stored)
     const [bestiary] = (await indexSources(fs)).filter((d) => d.title === "bestiary");
     expect(bestiary).toMatchObject({ origin: "pdf", cachePath: uploaded.cachePath });
     expect(parseFrontmatter(await textOf(fs, uploaded.cachePath)).data["origin"]).toBeUndefined();
+  });
+
+  test("a system typed in another letter case goes to the folder already there", async () => {
+    const first = await saveUploadedSource(fs, upload());
+    expect(await resolveUploadFolder(fs, "  SHADOWDARK ")).toBe("Shadowdark");
+    expect(await resolveUploadFolder(fs, "Knave")).toBe("Knave");
+    const again = await saveUploadedSource(fs, upload({ system: "shadowdark", pages: ["Revised."] }));
+    expect(again).toMatchObject({ cachePath: first.cachePath, system: "Shadowdark", pages: 1 });
+    expect(await listSources(fs)).toHaveLength(1);
+  });
+
+  test("an upload's slug is chosen once and never changes as books are added", async () => {
+    const knave = await saveUploadedSource(fs, upload({ system: "Knave", fileName: "Core.pdf" }));
+    const shadowdark = await saveUploadedSource(fs, upload({ system: "Shadowdark", fileName: "Core.pdf" }));
+    // Cairn sorts first and would have taken "core" when slugs came from folder order.
+    const cairn = await saveUploadedSource(fs, upload({ system: "Cairn", fileName: "Core.pdf" }));
+    expect([knave.slug, shadowdark.slug, cairn.slug]).toEqual(["core", "shadowdark-core", "cairn-core"]);
+    expect(Object.fromEntries((await listSources(fs)).map((d) => [d.system, d.slug]))).toEqual({
+      Cairn: "cairn-core",
+      Knave: "core",
+      Shadowdark: "shadowdark-core",
+    });
+    expect((await readSourcePages(fs, "core", 1, 1))?.doc.system).toBe("Knave");
+
+    // Replacing the text keeps the slug.
+    const replaced = await saveUploadedSource(fs, upload({ system: "Shadowdark", fileName: "Core.pdf", pages: ["New."] }));
+    expect(replaced.slug).toBe("shadowdark-core");
   });
 
   test("removing an upload deletes its text; a PDF's document can't be removed this way", async () => {

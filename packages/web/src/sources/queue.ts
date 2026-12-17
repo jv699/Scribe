@@ -97,8 +97,8 @@ export async function runUploads(fs: ScribeFs, files: readonly File[], system: s
         fs,
         { file, system },
         {
-          extract: async (pdf, onProgress, signal) => {
-            const extracted = await deps.extract(pdf, onProgress, signal);
+          extract: async (pdf, onProgress, signal, unlessSha256) => {
+            const extracted = await deps.extract(pdf, onProgress, signal, unlessSha256);
             reading = false;
             set(index, { kind: "saving" });
             return extracted;

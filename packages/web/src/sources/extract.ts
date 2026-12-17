@@ -11,13 +11,23 @@ export const EXTRACT_WORKER_URL = "/extract-worker.js";
 export interface ExtractedPdf {
   sha256: string;
   size: number;
-  pages: string[];
+  /** Null when the hash was `unlessSha256`, so nothing was read. */
+  pages: string[] | null;
 }
 
-/** Read a PDF's text: what `uploadSource` needs. Tests pass their own. */
-export type ExtractPdf = (file: File, onProgress: (done: number, total: number) => void, signal?: AbortSignal) => Promise<ExtractedPdf>;
+/**
+ * Read a PDF's text: what `uploadSource` needs. With `unlessSha256`, stop
+ * after hashing when the PDF's SHA-256 is that one (pages null); a reader may
+ * ignore it and read anyway. Tests pass their own.
+ */
+export type ExtractPdf = (
+  file: File,
+  onProgress: (done: number, total: number) => void,
+  signal?: AbortSignal,
+  unlessSha256?: string,
+) => Promise<ExtractedPdf>;
 
-export const extractInWorker: ExtractPdf = (file, onProgress, signal) =>
+export const extractInWorker: ExtractPdf = (file, onProgress, signal, unlessSha256) =>
   new Promise((resolve, reject) => {
     if (signal?.aborted) {
       reject(signal.reason);
@@ -50,6 +60,6 @@ export const extractInWorker: ExtractPdf = (file, onProgress, signal) =>
       finish();
       reject(new Error(event.message || "The PDF reader stopped unexpectedly."));
     };
-    const request: ExtractRequest = { type: "scribe-extract", file };
+    const request: ExtractRequest = { type: "scribe-extract", file, ...(unlessSha256 ? { unlessSha256 } : {}) };
     worker.postMessage(request);
   });

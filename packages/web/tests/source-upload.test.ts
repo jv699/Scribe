@@ -3,7 +3,7 @@ import { listSources, searchSources } from "@scribe/core/store/sources.ts";
 import { makeMemoryWorkspace } from "@scribe/core/testing/memory-fs.ts";
 import { openSpaceWorkspace } from "../src/platform/atproto-fs.ts";
 import type { ExtractPdf } from "../src/sources/extract.ts";
-import { isExtractReply } from "../src/sources/messages.ts";
+import { extractFailure, isExtractReply } from "../src/sources/messages.ts";
 import { pdfProblem, uploadSource } from "../src/sources/upload.ts";
 import { makeFakeSpace } from "./helpers/fake-space.ts";
 
@@ -50,11 +50,40 @@ describe("uploading a source", () => {
     // The same name in another system is another book.
     const other = await uploadSource(fs, { file: pdf("Core.pdf", "Knave rules"), system: "Knave" }, { extract: fakeExtract });
     expect(other).toMatchObject({ kind: "saved", replaced: false, doc: { system: "Knave", cachePath: "Knave/extracted/core.md" } });
-    // Slugs are unique across the library, in folder order (as for PDFs), so both books stay addressable.
+    // Slugs are unique across the library and named for the system when a title repeats.
     expect((await listSources(fs)).map((doc) => [doc.system, doc.slug])).toEqual([
-      ["Knave", "core"],
-      ["Shadowdark", "core-2"],
+      ["Knave", "knave-core"],
+      ["Shadowdark", "core"],
     ]);
+  });
+
+  test("an unchanged re-upload stops at the hash; a re-upload typed in another case replaces", async () => {
+    const fs = makeMemoryWorkspace().sources;
+    const file = () => pdf("Core.pdf", "Torches burn\nGrapple checks");
+    await uploadSource(fs, { file: file(), system: "Shadowdark" }, { extract: fakeExtract });
+
+    const asked: (string | undefined)[] = [];
+    const hashOnly: ExtractPdf = async (f, onProgress, signal, unlessSha256) => {
+      asked.push(unlessSha256);
+      const read = await fakeExtract(f, onProgress, signal);
+      return read.sha256 === unlessSha256 ? { ...read, pages: null } : read;
+    };
+    const same = await uploadSource(fs, { file: file(), system: "shadowdark" }, { extract: hashOnly });
+    expect(same.kind).toBe("unchanged");
+    expect(asked[0]).toMatch(/^[0-9a-f]{64}$/);
+
+    const changed = await uploadSource(fs, { file: pdf("Core.pdf", "Errata"), system: "SHADOWDARK" }, { extract: hashOnly });
+    expect(changed).toMatchObject({ kind: "saved", replaced: true, doc: { system: "Shadowdark", slug: "core", pages: 1 } });
+    expect(await listSources(fs)).toHaveLength(1);
+  });
+
+  test("password-protected and damaged PDFs say so", () => {
+    const named = (name: string) => Object.assign(new Error("No password given"), { name });
+    expect(extractFailure(named("PasswordException"), "Core.pdf")).toBe(
+      "Core.pdf is password-protected. Save a copy without the password and upload that.",
+    );
+    expect(extractFailure(named("InvalidPDFException"), "Core.pdf")).toContain("may be damaged");
+    expect(extractFailure(new Error("boom"), "Core.pdf")).toBe("boom");
   });
 
   test("an upload on one device is searchable on another", async () => {
