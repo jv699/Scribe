@@ -11,7 +11,6 @@ import {
   useEffect,
   useRef,
   useState,
-  useSyncExternalStore,
   type Dispatch,
   type FormEvent,
   type SetStateAction,
@@ -27,11 +26,12 @@ import { createSession, listSessions, type Session } from "@scribe/core/store/se
 import { showsThinking, type Settings } from "@scribe/core/store/settings.ts";
 import { leaveQuestions, PANE_LABELS, type PaneName } from "../campaign/panes.ts";
 import { ChatController } from "../chat/controller.ts";
+import type { LeaveCheck } from "../chat/leave.ts";
 import type { WebSettingsPatch } from "../model/settings.ts";
 import type { OpenedSpace } from "../storage.ts";
 import { CampaignSettingsPane, CharactersPane, StoryPane, type CampaignPaneProps } from "./CampaignPanes.tsx";
 import { Chat } from "./Chat.tsx";
-import { modelBlocked, modelInfoFor, useWarnBeforeUnload } from "./chat-shell.tsx";
+import { ChatActivity, modelBlocked, modelInfoFor, useLeaveCheck } from "./chat-shell.tsx";
 
 type UpdateSettings = (patch: WebSettingsPatch) => Promise<void>;
 
@@ -50,12 +50,8 @@ export interface CampaignViewProps {
   modelProblem: string | null;
   /** The open chat, shared with the app so any way out asks first while it is mid-turn. */
   chatRef: { current: ChatController | null };
-  /**
-   * Set while mounted to a function naming the view with unsaved edits
-   * ("Story So Far"), or returning null when nothing is unsaved, so the app
-   * can ask before its own buttons leave the campaign.
-   */
-  unsavedRef: { current: (() => string | null) | null };
+  /** Set while mounted to what leaving the campaign would lose, so the app's buttons and the tab ask first. */
+  leaveRef: { current: LeaveCheck | null };
   onOpenModel: () => void;
   onBack: () => void;
 }
@@ -67,7 +63,7 @@ export function CampaignView({
   updateSettings,
   modelProblem,
   chatRef,
-  unsavedRef,
+  leaveRef,
   onOpenModel,
   onBack,
 }: CampaignViewProps) {
@@ -92,14 +88,8 @@ export function CampaignView({
     [],
   );
 
-  useEffect(() => {
-    unsavedRef.current = unsaved;
-    return () => {
-      if (unsavedRef.current === unsaved) unsavedRef.current = null;
-    };
-  }, [unsavedRef, unsaved]);
-
-  // App warns before the tab closes on unsaved edits, through `unsavedRef`.
+  // Leaving the campaign loses the shown view's unsaved edits and stops a turn in flight.
+  useLeaveCheck(leaveRef, () => leaveQuestions({ unsaved: unsaved(), stopsChat: true, chatBusy: chatRef.current?.isBusy ?? false }));
 
   const load = useCallback(async () => {
     try {
@@ -241,14 +231,6 @@ export function CampaignView({
   );
 }
 
-/** The open session's row, while a view hides its chat: whether Scribe is working or waiting on an answer. */
-function ChatActivity({ chat }: { chat: ChatController }) {
-  const state = useSyncExternalStore(chat.subscribe, () => chat.state);
-  if (state === "working") return <span className="session-activity">working…</span>;
-  if (state === "awaiting-answer") return <span className="session-activity">needs your answer</span>;
-  return null;
-}
-
 function SessionChat({
   space,
   campaign,
@@ -333,7 +315,6 @@ function SessionChat({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [space, campaign.dir, session.number]);
 
-  useWarnBeforeUnload(chatRef);
 
   if (error) return <p className="error">{error}</p>;
   if (!chat) return <p className="muted">Loading the conversation…</p>;

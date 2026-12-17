@@ -6,9 +6,9 @@
  * setup gets no `renderMarkdown` and both drop out.
  *
  * Like the terminal app's, the conversation lives only as long as the page:
- * what lasts is the saved plan.
+ * what lasts is the saved plan. So leaving one that has begun asks first.
  */
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { makeAskChannel } from "@scribe/core/agent/ask.ts";
@@ -20,11 +20,12 @@ import { errorMessage } from "@scribe/core/format.ts";
 import { createProviderFromSettings, modelOrDefault } from "@scribe/core/provider/openai.ts";
 import { findOneshot, listOneshots, readOneshotMap, type SavedOneshot } from "@scribe/core/store/oneshots.ts";
 import { showsThinking, type Settings } from "@scribe/core/store/settings.ts";
-import { ChatController, LEAVE_MID_TURN } from "../chat/controller.ts";
+import { ChatController } from "../chat/controller.ts";
+import { oneshotLeaveQuestions, type LeaveCheck } from "../chat/leave.ts";
 import type { WebSettingsPatch } from "../model/settings.ts";
 import type { OpenedSpace } from "../storage.ts";
 import { Chat, MARKDOWN_COMPONENTS } from "./Chat.tsx";
-import { modelBlocked, modelInfoFor, useWarnBeforeUnload } from "./chat-shell.tsx";
+import { ChatActivity, modelBlocked, modelInfoFor, useLeaveCheck } from "./chat-shell.tsx";
 
 const TITLE = "Drafting Table";
 
@@ -36,11 +37,13 @@ export interface DraftingTableProps {
   modelProblem: string | null;
   /** The open chat, shared with the app so any way out asks first while it is mid-turn. */
   chatRef: { current: ChatController | null };
+  /** Set while mounted to what leaving would lose, so the app's buttons and the tab ask first. */
+  leaveRef: { current: LeaveCheck | null };
   onOpenModel: () => void;
   onBack: () => void;
 }
 
-export function DraftingTable({ space, settings, updateSettings, modelProblem, chatRef, onOpenModel, onBack }: DraftingTableProps) {
+export function DraftingTable({ space, settings, updateSettings, modelProblem, chatRef, leaveRef, onOpenModel, onBack }: DraftingTableProps) {
   const fs = space.workspace.oneshots;
   const [plans, setPlans] = useState<SavedOneshot[] | null>(null);
   const [listError, setListError] = useState<string | null>(null);
@@ -48,6 +51,21 @@ export function DraftingTable({ space, settings, updateSettings, modelProblem, c
   const [reading, setReading] = useState<string | null>(null);
   /** The plan the conversation is working on (read or saved by the agent), by display name. */
   const [active, setActive] = useState<SavedOneshot | null>(null);
+  /** The conversation once it has loaded. */
+  const [chat, setChat] = useState<ChatController | null>(null);
+  const chatNow = useRef(chat);
+  chatNow.current = chat;
+
+  /** The conversation has no log: leaving one that has begun loses it, so every way out asks first. */
+  const leaveQuestions = useCallback(
+    () =>
+      oneshotLeaveQuestions({
+        hasMessages: (chatNow.current?.messages.length ?? 0) > 0,
+        busy: chatNow.current?.isBusy ?? false,
+      }),
+    [],
+  );
+  useLeaveCheck(leaveRef, leaveQuestions);
 
   const load = useCallback(async () => {
     try {
@@ -62,9 +80,9 @@ export function DraftingTable({ space, settings, updateSettings, modelProblem, c
     void load();
   }, [load]);
 
-  /** Back to the campaign list, asking first mid-turn. */
+  /** Back to the campaign list (the button, or /back), asking first. */
   const back = () => {
-    if (chatRef.current?.isBusy && !window.confirm(LEAVE_MID_TURN)) return;
+    for (const question of leaveQuestions()) if (!window.confirm(question)) return;
     onBack();
   };
 
@@ -94,6 +112,7 @@ export function DraftingTable({ space, settings, updateSettings, modelProblem, c
               onClick={() => setReading(null)}
             >
               Conversation
+              {reading !== null && chat && <ChatActivity chat={chat} />}
             </button>
           </li>
         </ul>
@@ -127,6 +146,7 @@ export function DraftingTable({ space, settings, updateSettings, modelProblem, c
             settings={settings}
             updateSettings={updateSettings}
             chatRef={chatRef}
+            onChat={setChat}
             modelProblem={modelProblem}
             title={active ? `${TITLE} • ${active.displayName}` : TITLE}
             onActive={onActive}
@@ -145,6 +165,7 @@ function OneshotChat({
   settings,
   updateSettings,
   chatRef,
+  onChat,
   modelProblem,
   title,
   onActive,
@@ -155,6 +176,8 @@ function OneshotChat({
   settings: Settings;
   updateSettings: (patch: WebSettingsPatch) => Promise<void>;
   chatRef: { current: ChatController | null };
+  /** Told which controller is the conversation once it has loaded, and when it goes. */
+  onChat: Dispatch<SetStateAction<ChatController | null>>;
   modelProblem: string | null;
   title: string;
   onActive: (plan: SavedOneshot) => void;
@@ -203,19 +226,20 @@ function OneshotChat({
         if (!live) return;
         chatRef.current = controller;
         setChat(controller);
+        onChat(controller);
       },
       (e) => live && setError(`Couldn't start the Drafting Table: ${errorMessage(e)}`),
     );
     return () => {
       live = false;
       if (chatRef.current === controller) chatRef.current = null;
+      onChat((current) => (current === controller ? null : current));
       controller.dispose();
     };
     // One chat per visit: settings are read through `current`, not rebuilt on.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [space]);
 
-  useWarnBeforeUnload(chatRef);
 
   if (error) return <p className="error">{error}</p>;
   if (!chat) return <p className="muted">Loading…</p>;
