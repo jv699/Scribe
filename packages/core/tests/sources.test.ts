@@ -8,11 +8,17 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import {
+  extractPdfPages,
+  extractPdfPagesFrom,
   indexSources,
   listSources,
   listSystems,
   readSourcePages,
+  removeUploadedSource,
+  saveUploadedSource,
   searchSources,
+  uploadFolder,
+  type SourceUpload,
 } from "../src/store/sources.ts";
 import { parseFrontmatter } from "../src/store/frontmatter.ts";
 import { makeMemoryWorkspace, type MemoryFs } from "./helpers/memory-fs.ts";
@@ -272,5 +278,130 @@ describe("readSourcePages", () => {
   test("path-traversal-shaped slug returns null, not a file read", async () => {
     await setup();
     expect(await readSourcePages(fs, "../../etc/passwd", 1, 1)).toBeNull();
+  });
+});
+
+describe("uploads (the web app: the PDF stays on the device, its text is stored)", () => {
+  function upload(fields: Partial<SourceUpload> = {}): SourceUpload {
+    return {
+      system: "Shadowdark",
+      fileName: "Core Rules.pdf",
+      size: 1234,
+      sha256: "ab".repeat(32),
+      pages: ["Torches burn for one hour of real time.", "A grapple check uses STR."],
+      ...fields,
+    };
+  }
+
+  test("page-by-page extraction gives the same text as extractPdfPages", async () => {
+    const whole = await extractPdfPages(RULES);
+    const progress: number[] = [];
+    const paged = await extractPdfPagesFrom(new Uint8Array(RULES), (done) => progress.push(done));
+    expect(paged).toEqual(whole);
+    expect(progress).toEqual(whole.pages.map((_, i) => i + 1));
+  });
+
+  test("an upload is a document: listed, searchable, and readable, with no PDF", async () => {
+    const doc = await saveUploadedSource(fs, upload());
+    expect(doc).toMatchObject({
+      slug: "core-rules",
+      title: "Core Rules",
+      system: "Shadowdark",
+      origin: "upload",
+      pdfPath: "",
+      cachePath: "Shadowdark/extracted/core-rules.md",
+      pages: 2,
+      size: 1234,
+      sourceName: "Core Rules.pdf",
+      sha256: "ab".repeat(32),
+    });
+    expect(await listSystems(fs)).toEqual(["Shadowdark"]);
+    expect((await indexSources(fs)).map((d) => [d.slug, d.pages])).toEqual([["core-rules", 2]]);
+
+    const hits = await searchSources(fs, "grapple", { system: "Shadowdark" });
+    expect(hits[0]).toMatchObject({ page: 2, doc: { slug: "core-rules" } });
+    const read = await readSourcePages(fs, "core-rules", 1, 1);
+    expect(read?.text).toBe("<!-- page 1 -->\nTorches burn for one hour of real time.");
+
+    const { data } = parseFrontmatter(await textOf(fs, doc.cachePath));
+    expect(data).toMatchObject({ origin: "upload", source: "Core Rules.pdf", system: "Shadowdark", pages: "2", size: "1234" });
+  });
+
+  test("indexing never rewrites an upload", async () => {
+    const doc = await saveUploadedSource(fs, upload());
+    const before = await fs.readText(doc.cachePath);
+    await indexSources(fs);
+    expect((await fs.readText(doc.cachePath))?.version).toBe(before!.version);
+  });
+
+  test("no system, or Unsorted, files it with the loose PDFs", async () => {
+    expect(uploadFolder("")).toBe("");
+    expect(uploadFolder("  unsorted ")).toBe("");
+    expect(uploadFolder("..")).toBe("");
+    expect(uploadFolder(".hidden")).toBe("hidden");
+    expect(() => uploadFolder("Extracted")).toThrow("can't be a system name");
+    const doc = await saveUploadedSource(fs, upload({ system: "" }));
+    expect(doc).toMatchObject({ system: "Unsorted", cachePath: "extracted/core-rules.md" });
+  });
+
+  test("the same file name again replaces its text; another file gets a name of its own", async () => {
+    const first = await saveUploadedSource(fs, upload());
+    const again = await saveUploadedSource(fs, upload({ pages: ["Revised."], sha256: "cd".repeat(32) }));
+    expect(again.cachePath).toBe(first.cachePath);
+    expect(again).toMatchObject({ pages: 1, sha256: "cd".repeat(32) });
+
+    const other = await saveUploadedSource(fs, upload({ fileName: "core rules!.pdf" }));
+    expect(other.cachePath).toBe("Shadowdark/extracted/core-rules-2.md");
+    expect((await listSources(fs)).map((d) => d.slug)).toEqual(["core-rules", "core-rules-2"]);
+  });
+
+  test("uploads never change a PDF's slug, and a PDF of the same name takes its cache over", async () => {
+    await fs.makeDir("Shadowdark");
+    await fs.writeBytes("Shadowdark/rules.pdf", RULES);
+    await indexSources(fs);
+    await saveUploadedSource(fs, upload({ system: "Knave", fileName: "rules.pdf" }));
+    const docs = await listSources(fs);
+    expect(docs.map((d) => [d.slug, d.system, d.origin])).toEqual([
+      ["rules", "Shadowdark", "pdf"],
+      ["rules-2", "Knave", "upload"],
+    ]);
+
+    // The terminal app with the PDF beside an exported upload: the PDF wins and re-extracts.
+    const uploaded = await saveUploadedSource(fs, upload({ fileName: "bestiary.pdf" }));
+    await fs.writeBytes("Shadowdark/bestiary.pdf", BESTIARY);
+    const [bestiary] = (await indexSources(fs)).filter((d) => d.title === "bestiary");
+    expect(bestiary).toMatchObject({ origin: "pdf", cachePath: uploaded.cachePath });
+    expect(parseFrontmatter(await textOf(fs, uploaded.cachePath)).data["origin"]).toBeUndefined();
+  });
+
+  test("removing an upload deletes its text; a PDF's document can't be removed this way", async () => {
+    const doc = await saveUploadedSource(fs, upload());
+    await removeUploadedSource(fs, doc);
+    expect(await listSources(fs)).toEqual([]);
+    await removeUploadedSource(fs, doc); // Already gone: fine.
+
+    await fs.writeBytes("rules.pdf", RULES);
+    const [pdf] = await indexSources(fs);
+    await expect(removeUploadedSource(fs, pdf!)).rejects.toThrow("not an upload");
+  });
+
+  test("listing reads no extracted file whose listing hasn't changed", async () => {
+    await saveUploadedSource(fs, upload());
+    await fs.writeBytes("rules.pdf", RULES);
+    await indexSources(fs);
+    let reads = 0;
+    const counting = { ...fs, readText: (...args: Parameters<MemoryFs["readText"]>) => (reads++, fs.readText(...args)) };
+    await listSources(counting);
+    const first = reads;
+    reads = 0;
+    await listSources(counting);
+    await listSystems(counting);
+    expect(first).toBeGreaterThan(0);
+    expect(reads).toBe(0);
+
+    // A changed file is read again.
+    await saveUploadedSource(fs, upload({ pages: ["Changed."] }));
+    await listSources(counting);
+    expect(reads).toBe(1);
   });
 });

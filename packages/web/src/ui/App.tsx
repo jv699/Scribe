@@ -15,6 +15,7 @@ import { DraftingTable } from "./DraftingTable.tsx";
 import { Campaigns } from "./Campaigns.tsx";
 import { ModelSettings } from "./ModelSettings.tsx";
 import { SignIn } from "./SignIn.tsx";
+import { Sources } from "./Sources.tsx";
 
 type State =
   | { kind: "starting" }
@@ -28,7 +29,7 @@ type State =
 const SESSION_LOST = "Your sign-in expired or was revoked. Sign in again to continue.";
 
 /** Where a signed-in user is. */
-type View = { kind: "campaigns" } | { kind: "campaign"; campaign: Campaign } | { kind: "oneshot" } | { kind: "model" };
+type View = { kind: "campaigns" } | { kind: "campaign"; campaign: Campaign } | { kind: "oneshot" } | { kind: "sources" } | { kind: "model" };
 
 export function App() {
   const [state, setState] = useState<State>({ kind: "starting" });
@@ -168,6 +169,9 @@ export function App() {
                   <button type="button" className="ghost" onClick={() => goTo({ kind: "oneshot" })}>
                     Drafting Table
                   </button>
+                  <button type="button" className="ghost" onClick={() => goTo({ kind: "sources" })}>
+                    Sources
+                  </button>
                   <button type="button" className="ghost" onClick={() => goTo({ kind: "model" })}>
                     Model
                   </button>
@@ -274,6 +278,7 @@ function Ready({
       />
     );
   }
+  if (view.kind === "sources") return <Sources space={space} leaveRef={leaveRef} />;
   if (view.kind === "oneshot") {
     return (
       <DraftingTable

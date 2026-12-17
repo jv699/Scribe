@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { errorMessage, formatDollars, formatDuration, formatTokenCount, plural, truncate } from "../src/format.ts";
+import { errorMessage, formatBytes, formatDollars, formatDuration, formatTokenCount, plural, truncate } from "../src/format.ts";
 
 describe("formatTokenCount", () => {
   test("leaves counts under 1000 alone", () => {
@@ -88,5 +88,25 @@ describe("plural", () => {
     expect(plural(1, "page")).toBe("1 page");
     expect(plural(0, "page")).toBe("0 pages");
     expect(plural(3, "running model")).toBe("3 running models");
+  });
+});
+
+describe("formatBytes", () => {
+  test("bytes below a kilobyte are counted whole", () => {
+    expect(formatBytes(0)).toBe("0 B");
+    expect(formatBytes(999)).toBe("999 B");
+  });
+
+  test("one decimal below 10, whole numbers above, no trailing .0", () => {
+    expect(formatBytes(1000)).toBe("1 KB");
+    expect(formatBytes(4_200_000)).toBe("4.2 MB");
+    expect(formatBytes(78_123_456)).toBe("78 MB");
+    expect(formatBytes(332_400)).toBe("332 KB");
+    expect(formatBytes(1_500_000_000)).toBe("1.5 GB");
+  });
+
+  test("rounding up to a thousand moves to the next unit", () => {
+    expect(formatBytes(999_999)).toBe("1 MB");
+    expect(formatBytes(999_400)).toBe("999 KB");
   });
 });
