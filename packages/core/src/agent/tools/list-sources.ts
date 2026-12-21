@@ -31,7 +31,7 @@ export const listSourcesTool: ToolSpec = {
         await indexSources(sources);
         const system = stringArg(args, "system").trim();
         const docs = await listSources(sources, system !== "" ? system : undefined);
-        if (docs.length === 0) return "(no source documents — the user can add PDFs under the Sources folder)";
+        if (docs.length === 0) return "(no source documents — the user can add rulebook PDFs to their source library under Sources)";
 
         const bySystem = new Map<string, typeof docs>();
         for (const doc of docs) {

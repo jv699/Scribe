@@ -505,6 +505,36 @@ Not yet checked live: a one-shot planned, saved and mapped on the web (needs
 an OpenRouter connection), and a save refused because another device changed
 the file (covered by tests on the fake Space).
 
+### Phase 6 status, 2026-12-16
+
+Built on `feature/web-sources`. Checked live in the browser pane with a small
+test PDF (the repo's own fixture, so no rulebook text went to Bluesky's
+servers): the extraction worker read it, the Space holds
+`sources/Shadowdark/extracted/rules.md` with the PDF's SHA-256 and the same
+page text the terminal app extracts, a fresh page load lists it, and
+uploading the same file again changes nothing. The production page no longer
+carries pdf.js (its bundle went from 2.8 MB to 1.26 MB); the worker is its own
+file. Differences from the plan:
+
+- An upload is marked in its extracted file (`origin: upload`, with the PDF's
+  name, size and SHA-256) rather than judged stale: it is the document itself,
+  never re-extracted. `indexSources` still looks for PDFs, so the same core
+  serves both apps, and an exported web library works in the terminal app (a
+  PDF of the same name there takes its cache over).
+- Listing the library no longer reads every extracted file: parsed
+  frontmatter is remembered while a file's listed size and stamp hold. This
+  also speeds up the terminal app's `@` list and source tools.
+- Bun doesn't bundle a `new Worker(new URL(...))` target, so the worker has its
+  own build entry (`extract-worker-build.ts`) and a fixed address.
+- Several PDFs upload in one go, one at a time, with Stop; leaving mid-upload
+  asks first. PDFs the terminal app put in the library are listed but can't
+  be removed from the web.
+
+Not yet checked live: the agent searching an upload in a chat (needs an
+OpenRouter connection; the search on a second device is covered by a test on
+the fake Space), and a rulebook-sized PDF (the Shadowdark PDF was not
+uploaded, pending the owner's choice).
+
 ### Live spikes, 2026-12-15
 
 **1. Browser-only private Space: passed, so the Phase 0 gate is clear.** Run
