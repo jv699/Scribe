@@ -12,6 +12,8 @@ export interface OpenedSpace {
   workspace: Workspace;
   /** Re-read the Space, to pick up changes made on another device. */
   refresh(): Promise<void>;
+  /** Delete the Space and everything in it, for good. Sign out afterward: the workspace is useless. */
+  deleteAll(): Promise<void>;
 }
 
 /** One cache per account: IndexedDB is shared by everyone who signs in on this browser. */

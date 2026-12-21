@@ -9,6 +9,7 @@ import type { LeaveCheck } from "../chat/leave.ts";
 import { forgetAllKeys, hasKey, OPENROUTER_KEY_REF, useKeys } from "../model/keys.ts";
 import { completeOpenRouterConnect, type OpenRouterConnectResult } from "../model/openrouter.ts";
 import { loadWebSettings, providerProblem, updateWebSettings, type WebSettingsPatch } from "../model/settings.ts";
+import { DELETED } from "../data/delete.ts";
 import { forgetAccount, openWorkspace, type OpenedSpace } from "../storage.ts";
 import { CampaignView } from "./CampaignView.tsx";
 import { DraftingTable } from "./DraftingTable.tsx";
@@ -16,12 +17,13 @@ import { Campaigns } from "./Campaigns.tsx";
 import { ModelSettings } from "./ModelSettings.tsx";
 import { SignIn } from "./SignIn.tsx";
 import { Sources } from "./Sources.tsx";
+import { YourData } from "./YourData.tsx";
 
 type State =
   | { kind: "starting" }
   /** Sign-in itself couldn't be set up (e.g. the client metadata didn't load): nothing to sign in with. */
   | { kind: "unavailable"; message: string }
-  | { kind: "signed-out"; notice?: string }
+  | { kind: "signed-out"; notice?: string; done?: string }
   | { kind: "opening"; session: OAuthSession }
   | { kind: "ready"; session: OAuthSession; handle: string | null; space: OpenedSpace; settings: Settings }
   | { kind: "failed"; session: OAuthSession; handle: string | null; message: string };
@@ -29,7 +31,7 @@ type State =
 const SESSION_LOST = "Your sign-in expired or was revoked. Sign in again to continue.";
 
 /** Where a signed-in user is. */
-type View = { kind: "campaigns" } | { kind: "campaign"; campaign: Campaign } | { kind: "oneshot" } | { kind: "sources" } | { kind: "model" };
+type View = { kind: "campaigns" } | { kind: "campaign"; campaign: Campaign } | { kind: "oneshot" } | { kind: "sources" } | { kind: "model" } | { kind: "data" };
 
 export function App() {
   const [state, setState] = useState<State>({ kind: "starting" });
@@ -131,7 +133,7 @@ export function App() {
     return () => window.removeEventListener("beforeunload", warn);
   }, []);
 
-  const leave = async (session: OAuthSession) => {
+  const leave = async (session: OAuthSession, done?: string) => {
     leaving.current = true;
     // Stop the chat while the session can still save what its turn did.
     await chatRef.current?.stop();
@@ -146,8 +148,14 @@ export function App() {
       current.current = null;
       leaving.current = false;
       setView({ kind: "campaigns" });
-      setState({ kind: "signed-out" });
+      setState({ kind: "signed-out", ...(done !== undefined && { done }) });
     }
+  };
+
+  /** Delete the Space, then sign out: there is nothing left to be signed in to. Throws, still signed in, when deleting failed. */
+  const deleteEverything = async (session: OAuthSession, space: OpenedSpace) => {
+    await space.deleteAll();
+    await leave(session, DELETED);
   };
 
   const session = state.kind === "opening" || state.kind === "ready" || state.kind === "failed" ? state.session : undefined;
@@ -175,6 +183,9 @@ export function App() {
                   <button type="button" className="ghost" onClick={() => goTo({ kind: "model" })}>
                     Model
                   </button>
+                  <button type="button" className="ghost" onClick={() => goTo({ kind: "data" })}>
+                    Your data
+                  </button>
                 </>
               )}
               <button type="button" className="ghost" onClick={() => guard(() => void leave(session))}>
@@ -196,7 +207,7 @@ export function App() {
             </div>
           </div>
         )}
-        {state.kind === "signed-out" && client && <SignIn client={client} notice={state.notice} />}
+        {state.kind === "signed-out" && client && <SignIn client={client} notice={state.notice} done={state.done} />}
         {state.kind === "opening" && <p className="muted">Opening your Scribe space…</p>}
         {state.kind === "failed" && (
           <div className="panel">
@@ -217,10 +228,16 @@ export function App() {
             chatRef={chatRef}
             leaveRef={leaveRef}
             guard={guard}
+            onDelete={() => deleteEverything(state.session, state.space)}
             onSettings={(settings) => setState((now) => (now.kind === "ready" && now.space === state.space ? { ...now, settings } : now))}
           />
         )}
       </main>
+      <footer>
+        <a href="/privacy" target="_blank" rel="noreferrer">
+          Privacy
+        </a>
+      </footer>
     </>
   );
 }
@@ -233,6 +250,7 @@ function Ready({
   chatRef,
   leaveRef,
   guard,
+  onDelete,
   onSettings,
 }: {
   state: Extract<State, { kind: "ready" }>;
@@ -243,6 +261,8 @@ function Ready({
   leaveRef: { current: LeaveCheck | null };
   /** Run a way out of the page, asking first when something would be lost. */
   guard: (go: () => void) => void;
+  /** Delete the Space and sign out. */
+  onDelete: () => Promise<void>;
   onSettings: (settings: Settings) => void;
 }) {
   const { space, settings } = state;
@@ -277,6 +297,9 @@ function Ready({
         onBack={() => setView({ kind: "campaigns" })}
       />
     );
+  }
+  if (view.kind === "data") {
+    return <YourData space={space} account={state.handle ? `@${state.handle}` : state.session.did} onDelete={onDelete} />;
   }
   if (view.kind === "sources") return <Sources space={space} leaveRef={leaveRef} />;
   if (view.kind === "oneshot") {

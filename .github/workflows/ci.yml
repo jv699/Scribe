@@ -22,6 +22,8 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun run typecheck
       - run: bun test
+      # What Cloudflare runs, so a branch that can't be deployed fails here first.
+      - run: bun run build:web
       # Compile and run the binary from outside the checkout: inside it, a
       # binary can quietly resolve files from node_modules and pass.
       - name: Compile smoke test

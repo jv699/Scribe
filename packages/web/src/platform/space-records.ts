@@ -4,9 +4,10 @@
  * to the `SpaceRecords` interface, and tests use a fake of it.
  */
 import { Client, getBlobCid, l, type AccountAgent, type BlobRef as LexBlobRef } from "@atproto/lex";
-import { SpaceClient, personalspace } from "@atproto/lex-space";
+import { SpaceClient, SpaceManager, personalspace } from "@atproto/lex-space";
 import { FILE_COLLECTION, SPACE_TYPE } from "./nsid.ts";
 import {
+  DeleteNotAllowedError,
   RecordExistsError,
   RecordMissingError,
   type BlobRef,
@@ -176,6 +177,16 @@ export function spaceRecords(space: ScribeSpace): SpaceRecords {
       const body: unknown = response.body;
       if (body instanceof Uint8Array) return body;
       return new Uint8Array(await new Response(body as BodyInit).arrayBuffer());
+    },
+
+    async deleteSpace() {
+      try {
+        await new SpaceManager(space.agent, space.ref).deleteSpace();
+      } catch (error) {
+        if (isXrpcError(error, "SpaceNotFound")) return;
+        if (isXrpcError(error, "ScopeMissingError")) throw new DeleteNotAllowedError();
+        throw error;
+      }
     },
   };
 }

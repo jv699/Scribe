@@ -17,7 +17,8 @@ plan → export → play (offline, at the table) → report → summary grows �
 ```
 
 Everything Scribe writes is a plain markdown file in a folder you own. There is
-no database and no account.
+no database and no account. (An early [browser version](#the-web-app) keeps the
+same files in your own AT Protocol account.)
 
 ## Install
 
@@ -146,6 +147,57 @@ All three folders can be moved from the Settings screen. App settings live in
 `~/.config/scribe/config.json`; set `SCRIBE_CONFIG_DIR` to keep them somewhere
 else.
 
+## The web app
+
+There is also a browser version, in early form, in `packages/web`. It has the
+same campaigns, planning chats, Drafting Table and rulebook search, and there
+is still no Scribe server: your files live in a private space in your own
+[AT Protocol](https://atproto.com) account (such as a Bluesky account), and
+your browser talks to your model provider directly. It holds an API key in the
+tab's memory only, so a reload means connecting again.
+
+Private spaces are a beta feature of the AT Protocol, and your account's host
+can read what is stored in one. **Your data** in the app downloads everything
+as a zip, or deletes all of it. To carry on in the terminal app, put the zip's
+`Scribe` folder in your home folder; if you already have one, move what is
+inside it across instead of replacing it.
+
+Not in the web app: PDF export, ScribeBench, and real-world names from Behind
+the Name.
+
+```bash
+bun run web        # development server on http://127.0.0.1:8101
+bun run build:web  # production build into packages/web/dist
+```
+
+### Deploying the web app
+
+The build is static files. [Cloudflare Workers](https://developers.cloudflare.com/workers/static-assets/)
+serves them, set up by `wrangler.jsonc`, and Cloudflare's own Git integration
+builds them, so GitHub holds no deploy workflow or secrets. The live site
+follows the `web-release` branch: merge `main` into it to publish.
+
+To set it up once:
+
+1. Create the `web-release` branch from `main` and push it.
+2. In the Cloudflare dashboard, under **Workers & Pages**, choose **Create
+   application**, then **GitHub**, and pick the repository. The project name
+   must match `name` in `wrangler.jsonc`, and becomes the start of the address:
+   `https://<name>.<your subdomain>.workers.dev`.
+3. Set the build command to `bun run build:web`. Leave the path at the
+   repository root and the deploy and preview commands at their defaults
+   (`npx wrangler deploy` and `npx wrangler preview`).
+4. In the project's **Settings → Build**, set the production branch to
+   `web-release`, turn on preview builds if you want an address for every other
+   branch, and add a build variable for production: `SCRIBE_WEB_ORIGIN`, the
+   site's full address with no slash at the end.
+5. Build `web-release` again. `<address>/client-metadata.json` should now show
+   a few lines of JSON, and sign-in should work.
+
+Sign-in belongs to that one address, so preview addresses load the app but
+can't sign in. Changing the address means changing `SCRIBE_WEB_ORIGIN`, and
+everyone signs in again.
+
 ## Debug logs
 
 When something misbehaves, run `scribe --debug` (or set `SCRIBE_DEBUG=1`).
@@ -179,6 +231,7 @@ produces a standalone binary in `dist/`.
 
 - [CLAUDE.md](CLAUDE.md) — the authoritative map of the codebase: per-module
   notes, invariants, gotchas, and how releases are cut.
+- [PLAN-WEB.md](PLAN-WEB.md) — the web app's design and progress.
 - [PLAN.md](PLAN.md) — product design, domain model, and roadmap.
 
 ## License

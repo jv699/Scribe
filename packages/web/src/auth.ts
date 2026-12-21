@@ -16,6 +16,7 @@ import {
   buildAtprotoLoopbackClientMetadata,
   type OAuthSession,
 } from "@atproto/oauth-client-browser";
+import { errorMessage } from "@scribe/core/format.ts";
 import { OAUTH_SCOPE } from "./platform/nsid.ts";
 
 /** Resolves handles to accounts; any handle works, not only bsky.social ones. */
@@ -51,11 +52,16 @@ export async function makeOAuthClient(onSessionLost: (did: string) => void): Pro
       onSessionDeleted,
     });
   }
-  return BrowserOAuthClient.load({
-    clientId: `${location.origin}/client-metadata.json`,
-    handleResolver: HANDLE_RESOLVER,
-    onSessionDeleted,
-  });
+  try {
+    return await BrowserOAuthClient.load({
+      clientId: `${location.origin}/client-metadata.json`,
+      handleResolver: HANDLE_RESOLVER,
+      onSessionDeleted,
+    });
+  } catch (error) {
+    // Chiefly a preview deploy: it has no metadata of its own, so the page itself comes back.
+    throw new Error(`${location.host} isn't set up for sign-in, or its sign-in details didn't load (${errorMessage(error)})`);
+  }
 }
 
 /** Finish a sign-in that just came back from the authorization server, or restore the last one. */

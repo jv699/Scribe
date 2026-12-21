@@ -6,6 +6,13 @@ layout and config format may still change between minor versions.
 
 ## Unreleased
 
+### Web app (early)
+
+- A browser version of Scribe that keeps your campaigns in a private space in
+  your own AT Protocol account, with planning chats, the Drafting Table and
+  rulebook search. "Your data" downloads everything as a zip the terminal app
+  can open, or deletes it all. See the README.
+
 ### Reasoning effort
 
 - `/effort` in any chat sets how long a reasoning model thinks before it
