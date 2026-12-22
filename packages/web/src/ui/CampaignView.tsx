@@ -205,7 +205,7 @@ export function CampaignView({
       </aside>
       <div className="session-pane">
         {/* Hidden, not unmounted, while a view is shown: the chat keeps its turn, question, and draft. */}
-        <div hidden={pane !== "chat"}>
+        <div className="chat-pane" hidden={pane !== "chat"}>
           {!open && <p className="muted">Create a session to start planning it with Scribe.</p>}
           {open && (
             <SessionChat
