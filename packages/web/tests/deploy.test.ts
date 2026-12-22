@@ -16,7 +16,9 @@ describe("the Cloudflare deploy", () => {
     expect(CSP["script-src"]).toBe("'self'");
     const file = headersFile();
     expect(file).not.toContain("unsafe-");
-    expect(file).toMatch(/^\/\*\n {2}Content-Security-Policy: default-src 'none'; /);
+    expect(file).toMatch(/^\/\*\n/);
+    expect(file).toContain("\n  Content-Security-Policy: default-src 'none'; ");
+    expect(file).toContain("\n  Strict-Transport-Security: max-age=31536000\n");
     expect(file).toContain("/client-metadata.json\n  Content-Type: application/json\n");
     for (const line of file.split("\n")) expect(line.length).toBeLessThan(2000);
   });

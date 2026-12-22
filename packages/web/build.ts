@@ -2,7 +2,7 @@
  * Production build into `dist/`, ready to serve as static files: the app, the
  * extraction worker, and Cloudflare's `_headers` (see `headers.ts`). Set
  * SCRIBE_WEB_ORIGIN to the address the app is served from (e.g.
- * https://scribe.example.workers.dev) to also write the OAuth client metadata
+ * https://scribe.example.com) to also write the OAuth client metadata
  * document, whose URL is the app's client id.
  */
 import { rm } from "node:fs/promises";
@@ -53,7 +53,7 @@ if (origin) {
     // Reported below.
   }
   if (!url || url.protocol !== "https:" || url.origin !== origin) {
-    console.error("SCRIBE_WEB_ORIGIN must be an https:// origin with no path, e.g. https://scribe.example.workers.dev");
+    console.error("SCRIBE_WEB_ORIGIN must be an https:// origin with no path, e.g. https://scribe.example.com");
     process.exit(1);
   }
   const metadata = {
