@@ -10,6 +10,8 @@
 import {
   useCallback,
   useEffect,
+  useId,
+  useLayoutEffect,
   useRef,
   useState,
   type Dispatch,
@@ -74,7 +76,6 @@ export function CampaignView({
   const [sessions, setSessions] = useState<Session[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState<Session | null>(null);
-  const [creating, setCreating] = useState(false);
   const [pane, setPane] = useState<Pane>("chat");
   /** The open session's chat once it has loaded, for the sidebar's activity mark. */
   const [chat, setChat] = useState<ChatController | null>(null);
@@ -124,6 +125,12 @@ export function CampaignView({
     else if (at.top < box.top) list.scrollTop -= box.top - at.top;
   }, [open, sessions]);
 
+  // The views share one scrolling box: each starts at its top.
+  const workspaceRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    workspaceRef.current?.scrollTo(0, 0);
+  }, [pane]);
+
   /**
    * Run `go` once the user agrees to what it would lose: the shown view's
    * unsaved edits, and, when `stopsChat` (another session, or out of the
@@ -145,6 +152,12 @@ export function CampaignView({
     });
   };
 
+  const create = async (title: string) => {
+    const created = await createSession(fs, campaign, title);
+    await load();
+    showSession(created);
+  };
+
   const showPane = (next: PaneName) => {
     closeDrawer();
     if (pane === next) return;
@@ -160,7 +173,6 @@ export function CampaignView({
       <SidebarSection label={campaign.name}>
         <h1>{campaign.name}</h1>
         {campaign.system && <p className="muted">{campaign.system}</p>}
-        {error && <p className="error">{error}</p>}
         {sessions === null && !error && <p className="muted">Loading…</p>}
         {sessions?.length === 0 && <p className="muted">No sessions yet.</p>}
         {sessions && sessions.length > 0 && (
@@ -184,21 +196,7 @@ export function CampaignView({
             })}
           </ul>
         )}
-        {creating ? (
-          <NewSessionForm
-            onCancel={() => setCreating(false)}
-            onCreate={async (title) => {
-              const created = await createSession(fs, campaign, title);
-              setCreating(false);
-              await load();
-              showSession(created);
-            }}
-          />
-        ) : (
-          <button type="button" className="ghost" onClick={() => setCreating(true)}>
-            New session
-          </button>
-        )}
+        <NewSession onCreate={create} buttonClass="ghost" />
         <nav className="campaign-nav" aria-label="Campaign">
           <ul className="rows">
             {PANES.map((name) => (
@@ -221,10 +219,18 @@ export function CampaignView({
           <ChatActivity chat={chat} />
         </TopBarStatus>
       )}
-      <div className="workspace">
+      <div className="workspace" ref={workspaceRef}>
+        {/* Here rather than beside the list: on a narrow screen the sidebar is closed. */}
+        {error && <p className="error">{error}</p>}
         {/* Hidden, not unmounted, while a view is shown: the chat keeps its turn, question, and draft. */}
         <div className="chat-pane" hidden={pane !== "chat"}>
-          {!open && <p className="muted">Create a session to start planning it with Scribe.</p>}
+          {!open && sessions === null && !error && <p className="muted">Loading…</p>}
+          {!open && sessions?.length === 0 && (
+            <>
+              <p className="muted">Create a session to start planning it with Scribe.</p>
+              <NewSession onCreate={create} />
+            </>
+          )}
           {open && (
             <SessionChat
               key={`${campaign.dir}#${open.number}`}
@@ -354,7 +360,29 @@ function SessionChat({
  */
 const settling = new Map<string, Promise<void>>();
 
+/** The New session button, which becomes its form. In the sidebar, and in the page of a campaign with no sessions. */
+function NewSession({ onCreate, buttonClass }: { onCreate: (title: string) => Promise<void>; buttonClass?: string }) {
+  const [creating, setCreating] = useState(false);
+  if (!creating) {
+    return (
+      <button type="button" className={buttonClass} onClick={() => setCreating(true)}>
+        New session
+      </button>
+    );
+  }
+  return (
+    <NewSessionForm
+      onCancel={() => setCreating(false)}
+      onCreate={async (title) => {
+        await onCreate(title);
+        setCreating(false);
+      }}
+    />
+  );
+}
+
 function NewSessionForm({ onCreate, onCancel }: { onCreate: (title: string) => Promise<void>; onCancel: () => void }) {
+  const id = useId();
   const [title, setTitle] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -378,8 +406,8 @@ function NewSessionForm({ onCreate, onCancel }: { onCreate: (title: string) => P
   return (
     <form onSubmit={(e) => void submit(e)} className="new-session">
       <div className="field">
-        <label htmlFor="session-title">Session title</label>
-        <input id="session-title" autoFocus value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Into the Abbey" />
+        <label htmlFor={id}>Session title</label>
+        <input id={id} autoFocus value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Into the Abbey" />
       </div>
       {error && <p className="error">{error}</p>}
       <div className="buttons">

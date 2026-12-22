@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { BrowserOAuthClient, OAuthSession } from "@atproto/oauth-client-browser";
 import { errorMessage } from "@scribe/core/format.ts";
 import type { Campaign } from "@scribe/core/store/campaigns.ts";
@@ -53,6 +53,11 @@ export function App() {
     if (next.kind !== "model") setConnect({ kind: "none" });
     setViewState(next);
   }, []);
+  // The sidebar is in reach however far down a page is scrolled: the next one still starts at its top.
+  useLayoutEffect(() => {
+    // Braces: newer browsers return a promise here, which React would take for the effect's cleanup.
+    window.scrollTo(0, 0);
+  }, [view]);
   /** The open chat, so leaving it mid-turn asks first. */
   const chatRef = useRef<ChatController | null>(null);
   /** Set by the open page: what to ask before leaving it (a turn in flight, unsaved edits, an unsaved conversation). */

@@ -207,11 +207,6 @@ function AccountMenu({ account, inside, children }: { account: string; /** The p
 
   return (
     <div className="account" ref={box} onKeyDown={onKeyDown} onBlur={onBlur}>
-      {open && (
-        <ul id="account-menu" className="rows account-menu" onClick={() => setOpen(false)}>
-          {children}
-        </ul>
-      )}
       <button
         ref={button}
         type="button"
@@ -226,6 +221,12 @@ function AccountMenu({ account, inside, children }: { account: string; /** The p
           <path d={open ? "M6 9l6 6 6-6" : "M6 15l6-6 6 6"} />
         </svg>
       </button>
+      {/* After its button, though shown above it: Tab goes from the button into the menu. */}
+      {open && (
+        <ul id="account-menu" className="rows account-menu" onClick={() => setOpen(false)}>
+          {children}
+        </ul>
+      )}
     </div>
   );
 }

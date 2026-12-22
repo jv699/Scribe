@@ -115,7 +115,6 @@ export function DraftingTable({ space, settings, updateSettings, modelProblem, c
           </li>
         </ul>
         <h2 className="plans-heading">Saved plans</h2>
-        {listError && <p className="error">{listError}</p>}
         {plans === null && !listError && <p className="muted">Loading…</p>}
         {plans?.length === 0 && <p className="muted">None yet. Ask Scribe to save a plan, or type /save.</p>}
         {plans && plans.length > 0 && (
@@ -142,6 +141,8 @@ export function DraftingTable({ space, settings, updateSettings, modelProblem, c
         </TopBarStatus>
       )}
       <div className="workspace">
+        {/* Here rather than beside the list: on a narrow screen the sidebar is closed. */}
+        {listError && <p className="error">{listError}</p>}
         {/* The conversation stays mounted while a plan is read, so a turn, a question, and the draft survive. */}
         <div className="chat-pane" hidden={reading !== null}>
           <OneshotChat
