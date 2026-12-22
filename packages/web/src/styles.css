@@ -40,6 +40,12 @@ button:hover, button:focus-visible { background: var(--accent-hover); }
 button:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
 button.ghost { background: var(--surface-raised); }
 button.ghost:hover, button.ghost:focus-visible { background: var(--surface-active); }
+/* With `icon`: a small icon button that stays out of the way of the text it belongs to. */
+button.quiet { color: var(--text-muted); width: 2rem; min-height: 2rem; }
+button.quiet svg { width: 1.1rem; height: 1.1rem; }
+button.quiet:hover, button.quiet:focus-visible { color: var(--text); }
+/* Inside the button: the transcript scrolls, and would cut an outline drawn around it. */
+button.quiet:focus-visible { outline-offset: -2px; }
 button:disabled { opacity: 0.6; cursor: default; }
 .buttons { display: flex; gap: 0.75rem; flex-wrap: wrap; }
 
@@ -133,6 +139,7 @@ ul.campaigns .system { color: var(--text-muted); }
   .drawer-open .backdrop { display: block; position: fixed; inset: 0; z-index: 2; background: var(--scrim); }
   .icon.close { display: inline-flex; }
   .row { min-height: 2.75rem; padding-block: 0.6rem; }
+  button.quiet { width: 2.75rem; min-height: 2.75rem; }
   .account-button { padding-block: 0.35rem; }
   html:has(.drawer-open) { overflow: hidden; }
 }
@@ -162,6 +169,7 @@ ul.campaigns .system { color: var(--text-muted); }
 .msg.assistant code { font-family: ui-monospace, monospace; font-size: 0.9em; }
 .msg.assistant table { border-collapse: collapse; display: block; overflow-x: auto; margin: 0 0 1rem; }
 .msg.assistant th, .msg.assistant td { border: 1px solid var(--surface-active); padding: 0.25rem 0.5rem; text-align: left; }
+.msg-actions { display: flex; align-items: center; gap: 0.5rem; margin-top: -0.5rem; font-size: 0.9rem; }
 .msg.qa { border-left: 2px solid var(--surface-active); padding-left: 0.75rem; }
 .msg.qa .answer { color: var(--text-dim); }
 .activity { color: var(--text-muted); font-size: 0.9rem; margin: 0 0 0.5rem; border-left: 2px solid var(--surface-active); padding-left: 0.75rem; }
