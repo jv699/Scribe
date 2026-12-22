@@ -288,6 +288,13 @@ describe("renderPlanPdf", () => {
     const { pages: [page] } = render("AC 15  \nHP 22\\\nSpeed 30\nsoft");
     expect(page!.text.slice(1, 4)).toEqual(["AC 15", "HP 22", "Speed 30 soft"]);
 
+    // A bold label right before the break stays bold, whatever it ends in.
+    for (const end of ["  ", "\\"]) {
+      expect(parseMarkdown(`**AC:**${end}\n15`)).toEqual([
+        { kind: "paragraph", spans: [span("AC:", { bold: true }), span("\n"), span("15")] },
+      ]);
+    }
+
     expect(parseMarkdown("```\na  \nb\\\nc\n```")).toEqual([{ kind: "code", text: "a  \nb\\\nc" }]);
     expect(parseMarkdown("    a  \n    b")).toEqual([{ kind: "code", text: "a  \nb" }]);
     // Trailing spaces on table lines are never breaks, and are dropped: Bun
