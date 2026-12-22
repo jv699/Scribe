@@ -140,7 +140,7 @@ export function DraftingTable({ space, settings, updateSettings, modelProblem, c
       </aside>
       <div className="session-pane">
         {/* The conversation stays mounted while a plan is read, so a turn, a question, and the draft survive. */}
-        <div hidden={reading !== null}>
+        <div className="chat-pane" hidden={reading !== null}>
           <OneshotChat
             space={space}
             settings={settings}

@@ -131,6 +131,16 @@ function Transcript({
     const el = box.current;
     if (el && pinned.current) el.scrollTop = el.scrollHeight;
   });
+  // The transcript's height follows the window: a shorter one must not hide the newest lines.
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const observer = new ResizeObserver(() => {
+      if (pinned.current) el.scrollTop = el.scrollHeight;
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
 
   return (
     <div

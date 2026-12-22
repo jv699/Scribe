@@ -83,7 +83,7 @@ main:has(.campaign) { max-width: 80rem; }
 .chat-header { display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; justify-content: space-between; padding-bottom: 0.5rem; }
 .chat-title { color: var(--accent); font-weight: 600; overflow-wrap: anywhere; }
 .chat-model { color: var(--text-muted); font-size: 0.9rem; overflow-wrap: anywhere; }
-.transcript { flex: 1; overflow-y: auto; padding-right: 0.25rem; }
+.transcript { flex: 1; min-height: 6rem; overflow-y: auto; padding-right: 0.25rem; }
 .msg { margin: 0 0 1rem; overflow-wrap: anywhere; }
 .msg.user { white-space: pre-wrap; color: var(--text); background: var(--surface); border-left: 3px solid var(--accent); padding: 0.5rem 0.75rem; border-radius: 4px; }
 .msg.assistant { color: var(--text); }
@@ -111,7 +111,7 @@ main:has(.campaign) { max-width: 80rem; }
 .completions li.selected { background: var(--surface-active); }
 .completions .label { color: var(--text); }
 .completions .description { color: var(--text-muted); }
-.ask { margin-top: 0.5rem; }
+.ask { margin-top: 0.5rem; overflow-y: auto; }
 .ask .question { color: var(--text); }
 .ask fieldset { border: 0; padding: 0; margin: 0 0 1rem; }
 .ask .option { display: flex; gap: 0.5rem; align-items: baseline; color: var(--text); margin-bottom: 0.25rem; cursor: pointer; }
@@ -183,3 +183,21 @@ ul.source-docs li {
 .source-doc { display: flex; flex-direction: column; gap: 0.125rem; min-width: 0; flex: 1 1 16rem; }
 .source-doc .name { color: var(--text); overflow-wrap: anywhere; }
 .source-doc .details { color: var(--text-muted); font-size: 0.9rem; overflow-wrap: anywhere; }
+
+/*
+ * The two-pane pages (a campaign, the Drafting Table) fit the window: the page itself never scrolls, only
+ * the transcript, the session list, or a view inside its pane. The chat takes the height the header and
+ * footer leave, however tall those are. Narrower than this the panes stack, and the page scrolls.
+ */
+@media (min-width: 46rem) {
+  #root:has(.campaign) { display: flex; flex-direction: column; height: 100dvh; }
+  #root:has(.campaign) > * { flex-shrink: 0; }
+  main:has(.campaign) { flex: 1; min-height: 0; box-sizing: border-box; width: 100%; padding: 1rem 1rem 0.5rem; }
+  #root:has(.campaign) > footer { padding-bottom: 0.5rem; }
+  .campaign { flex-wrap: nowrap; align-items: stretch; height: 100%; }
+  /* The padding keeps focus outlines, drawn outside a control, from being cut off by the scrolling box. */
+  .sessions, .session-pane { box-sizing: border-box; overflow-y: auto; padding: 0.25rem; }
+  .sessions { max-height: none; }
+  .session-pane > .chat-pane:not([hidden]) { height: 100%; }
+  .chat { height: 100%; min-height: 0; }
+}
