@@ -24,6 +24,9 @@ export const CSP: Record<string, string> = {
 };
 
 const EVERYWHERE: Record<string, string> = {
+  // Once a browser has seen the site over https, it never tries plain http
+  // again. This site only: other subdomains aren't Scribe's to decide for.
+  "Strict-Transport-Security": "max-age=31536000",
   "Content-Security-Policy": Object.entries(CSP)
     .map(([directive, value]) => `${directive} ${value}`)
     .join("; "),

@@ -80,6 +80,8 @@ The implementing agent cannot supply these. Ask before Phase 3 if still open:
   carries it, so changing it later means migrating users' data. A custom
   domain is therefore only needed before real users; the proof of concept may
   use a provisional NSID, kept in one constant. This plan writes `<nsid>`.
+  **Chosen (owner, 2026-12-22):** the address `https://scribe.josh.rodeo` and
+  the NSID `rodeo.josh.scribe`.
 - A test atproto account and an OpenRouter account for the spikes.
 - Static hosting choice (any static host works).
 - ~~Sign-off on amending the "never store keys" rule for the web.~~ Not
@@ -562,6 +564,14 @@ Not yet checked: anything signed in under the new scope and policy (the test
 account's sign-in had expired), deleting a real Space from the app (the call
 itself passed in the Phase 0 spike), the live address with its client metadata
 and two-week sessions, and Safari, Firefox and phones.
+
+**Live, 2026-12-22**, at `https://scribe.josh.rodeo`: Cloudflare builds
+`web-release`, the client metadata names that address, the headers are served,
+and the page and the PDF worker load without errors. The provisional NSID
+(`social.bsky.scribetest`) became `rodeo.josh.scribe`, so campaigns the test
+account made before then are no longer shown: they sit in its old Space, which
+"Delete everything" doesn't reach. Everything behind sign-in is still to check
+there.
 
 ### Live spikes, 2026-12-15
 
