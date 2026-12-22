@@ -1,11 +1,12 @@
 /**
  * The web app's record types. Every record a user stores carries these names,
- * so changing them later means migrating users' data.
+ * so changing them later means migrating users' data: files stored under an
+ * old name stay in the account, but the app no longer sees or deletes them.
  *
- * PROVISIONAL: reverse-DNS of the test account's handle, for the proof of
- * concept. Replace with a domain the owner controls before real users.
+ * Reverse-DNS of scribe.josh.rodeo, a domain the owner controls. It names the
+ * data, not the site: serving the app from another address doesn't change it.
  */
-export const NSID = "social.bsky.scribetest";
+export const NSID = "rodeo.josh.scribe";
 
 /** The Space type: one private Space per account (`literal:self`). */
 export const SPACE_TYPE = `${NSID}.space` as const;
