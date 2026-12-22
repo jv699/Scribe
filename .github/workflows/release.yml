@@ -34,8 +34,8 @@ jobs:
     strategy:
       matrix:
         include:
-          # macOS binaries are built on macOS so they are ad-hoc signed;
-          # Apple Silicon refuses to run unsigned executables.
+          # macOS binaries are built on macOS because the Compile step signs
+          # them with codesign; Apple Silicon refuses to run unsigned executables.
           - { runner: macos-latest, os: darwin, cpu: arm64, target: bun-darwin-arm64, name: scribe-darwin-arm64 }
           - { runner: macos-latest, os: darwin, cpu: x64, target: bun-darwin-x64, name: scribe-darwin-x64 }
           - { runner: ubuntu-latest, os: linux, cpu: x64, target: bun-linux-x64, name: scribe-linux-x64 }
@@ -58,6 +58,12 @@ jobs:
             (cd out && zip ../${{ matrix.name }}.zip scribe.exe)
           else
             bun build --compile --target=${{ matrix.target }} packages/tui/src/index.ts --outfile out/scribe
+            if [ "${{ matrix.os }}" = "darwin" ]; then
+              # Bun ad-hoc signs only its arm64 output. The x64 binary keeps
+              # Bun's own signature, which compiling Scribe into it breaks.
+              codesign --force --sign - out/scribe
+              codesign --verify --verbose=2 out/scribe
+            fi
             cp LICENSE out/
             tar -czf ${{ matrix.name }}.tar.gz -C out scribe LICENSE
           fi

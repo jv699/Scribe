@@ -39,8 +39,9 @@ tar -xzf scribe-darwin-arm64.tar.gz
 ./scribe
 ```
 
-The binaries are not signed or notarized. On macOS, a downloaded binary is
-quarantined and Gatekeeper will refuse to open it until you clear the flag:
+The binaries are not signed with a developer certificate or notarized. On
+macOS, a downloaded binary is quarantined and Gatekeeper will refuse to open it
+until you clear the flag:
 
 ```bash
 xattr -d com.apple.quarantine ./scribe
