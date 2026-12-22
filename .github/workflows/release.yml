@@ -13,7 +13,7 @@ jobs:
   check:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version-file: .bun-version
@@ -42,7 +42,7 @@ jobs:
           - { runner: ubuntu-latest, os: linux, cpu: arm64, target: bun-linux-arm64, name: scribe-linux-arm64 }
           - { runner: ubuntu-latest, os: win32, cpu: x64, target: bun-windows-x64, name: scribe-windows-x64 }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version-file: .bun-version
@@ -61,7 +61,7 @@ jobs:
             cp LICENSE out/
             tar -czf ${{ matrix.name }}.tar.gz -C out scribe LICENSE
           fi
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.name }}
           path: |
@@ -73,8 +73,8 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
           path: assets
           merge-multiple: true
