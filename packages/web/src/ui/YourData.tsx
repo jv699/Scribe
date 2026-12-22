@@ -1,7 +1,8 @@
 /**
  * The Your data page: download everything as a zip, or delete everything.
  * What goes in the zip is `data/export.ts`; deleting is `OpenedSpace.deleteAll`
- * and then a sign-out, both run by the app through `onDelete`.
+ * and then a sign-out, both run by the app through `onDelete`. The app keeps
+ * the user on this page meanwhile, so a failure is always shown here.
  */
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { errorMessage, plural } from "@scribe/core/format.ts";
@@ -23,10 +24,13 @@ function saveFile(name: string, parts: Uint8Array[]): void {
 
 export function YourData({ space, account, onDelete }: { space: OpenedSpace; account: string; onDelete: () => Promise<void> }) {
   const mounted = useRef(true);
+  /** Stops the export being collected. */
+  const collecting = useRef<AbortController | null>(null);
   useEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
+      collecting.current?.abort();
     };
   }, []);
 
@@ -45,10 +49,12 @@ export function YourData({ space, account, onDelete }: { space: OpenedSpace; acc
     setExported(null);
     setExportError(null);
     setFailed([]);
+    const controller = new AbortController();
+    collecting.current = controller;
     try {
       // Another device may have added files since this page listed them.
       await space.refresh();
-      const result = await exportWorkspace(space.workspace);
+      const result = await exportWorkspace(space.workspace, controller.signal);
       // Left the page meanwhile: a download now would come out of nowhere.
       if (!mounted.current) return;
       setFailed(result.failed);

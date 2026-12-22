@@ -39,6 +39,31 @@ export function memoryBlobCache(): BlobCache {
   };
 }
 
+export interface ClosableCache extends BlobCache {
+  /** Stop keeping anything: from now on nothing is found and nothing is stored. Clearing still works. */
+  close(): void;
+}
+
+/**
+ * `cache`, able to be closed for good. A download still running when the
+ * account signs out finishes after its cache was cleared, and would store the
+ * file again.
+ */
+export function closableCache(cache: BlobCache): ClosableCache {
+  let closed = false;
+  return {
+    get: async (key) => (closed ? null : cache.get(key)),
+    put: async (key, bytes) => {
+      if (!closed) await cache.put(key, bytes);
+    },
+    delete: (key) => cache.delete(key),
+    clear: () => cache.clear(),
+    close: () => {
+      closed = true;
+    },
+  };
+}
+
 const STORE = "blobs";
 
 function request<T>(req: IDBRequest<T>): Promise<T> {

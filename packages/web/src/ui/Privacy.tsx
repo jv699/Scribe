@@ -41,10 +41,19 @@ export function Privacy() {
           <li>
             <strong>The model provider you choose</strong> gets your messages and whatever Scribe needs to answer them:
             your campaign and session notes, and pages from your sources. Their privacy policy covers what they do with
-            it. With a model on your own computer, nothing leaves it.
+            it. With a model on your own computer, those messages stay on it.
           </li>
           <li>
             <strong>Bluesky's servers</strong> look up the handle you type to sign in, wherever your account is hosted.
+          </li>
+          <li>
+            <strong>The PLC directory</strong> (plc.directory), the AT Protocol's public list of accounts, is asked
+            where your account is hosted.
+          </li>
+          <li>
+            <strong>OpenRouter</strong> is asked for its list of models when you open the Model page, even if you use
+            another provider. Nothing about you or your campaigns goes with the request, but it sees ordinary visit
+            details such as your IP address.
           </li>
           <li>
             <strong>Cloudflare</strong> delivers this site, so it sees ordinary visit details such as your IP address.

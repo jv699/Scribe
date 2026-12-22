@@ -32,23 +32,52 @@ export function exportFileName(now: Date): string {
   return `scribe-${localDate(now)}.zip`;
 }
 
-/** Read every file of every store. One unreadable file doesn't cost the user the others. */
-export async function exportWorkspace(workspace: Workspace): Promise<Export> {
+/**
+ * What a name comes down to on a disk that ignores letter case and Unicode
+ * form (macOS, Windows) or drops trailing dots (Windows). The Space keeps
+ * "Strahd" and "strahd" apart; unzipped there, one would replace the other.
+ */
+function onDisk(name: string): string {
+  return name.normalize("NFD").toUpperCase().toLowerCase().normalize("NFC").replace(/[. ]+$/, "");
+}
+
+/** `name`, or "name 2" ("name-2.md" for a file), "name 3"… until `free` takes it. */
+function numbered(name: string, isFolder: boolean, free: (name: string) => boolean): string {
+  const dot = isFolder ? -1 : name.lastIndexOf(".");
+  const [stem, ext] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ""];
+  for (let n = 2; ; n++) {
+    const candidate = `${stem}${isFolder ? " " : "-"}${n}${ext}`;
+    if (free(candidate)) return candidate;
+  }
+}
+
+/**
+ * Read every file of every store. One unreadable file doesn't cost the user
+ * the others. An aborted `signal` stops it before the next file.
+ */
+export async function exportWorkspace(workspace: Workspace, signal?: AbortSignal): Promise<Export> {
   const result: Export = { entries: [], files: 0, failed: [] };
 
   async function walk(fs: ScribeFs, dir: string, target: string): Promise<void> {
     const listed = (await fs.list(dir)).sort((a, b) => (a.name < b.name ? -1 : 1));
-    const names = new Set(listed.map((entry) => entry.name.toLowerCase()));
+    // A name nothing else here has, now or further down the list.
+    const names = new Set(listed.map((entry) => onDisk(entry.name)));
+    const used = new Set<string>();
+    const free = (name: string) => !names.has(onDisk(name)) && !used.has(onDisk(name));
     for (const entry of listed) {
+      signal?.throwIfAborted();
       const path = joinPath(dir, entry.name);
+      let name = entry.name;
+      // A campaign called "Sources" would land inside the Sources folder. Its
+      // name is in campaign.md, so its folder can be called something else.
+      if (target === "Scribe" && TAKEN.has(onDisk(name))) {
+        do name += " campaign";
+        while (!free(name));
+      } else if (used.has(onDisk(name))) {
+        name = numbered(name, entry.kind === "dir", free);
+      }
+      used.add(onDisk(name));
       if (entry.kind === "dir") {
-        let name = entry.name;
-        // A campaign called "Sources" would land inside the Sources folder. Its
-        // name is in campaign.md, so its folder can be called something else.
-        if (target === "Scribe" && TAKEN.has(name.toLowerCase())) {
-          do name += " campaign";
-          while (names.has(name.toLowerCase()));
-        }
         // Folders get entries of their own, so an empty one survives.
         result.entries.push({ path: `${target}/${name}/`, bytes: new Uint8Array(), modified: new Date() });
         await walk(fs, path, `${target}/${name}`);
@@ -58,7 +87,7 @@ export async function exportWorkspace(workspace: Workspace): Promise<Export> {
           if (!bytes) continue; // Deleted while the export ran.
           const written = new Date(entry.modified ?? "");
           result.entries.push({
-            path: `${target}/${entry.name}`,
+            path: `${target}/${name}`,
             bytes,
             modified: Number.isNaN(written.getTime()) ? new Date() : written,
           });

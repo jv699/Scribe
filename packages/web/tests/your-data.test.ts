@@ -8,7 +8,7 @@ import { deleteConfirmed } from "../src/data/delete.ts";
 import { exportFileName, exportWorkspace } from "../src/data/export.ts";
 import { crc32, zipParts, type ZipEntry } from "../src/data/zip.ts";
 import { openSpaceWorkspace } from "../src/platform/atproto-fs.ts";
-import { memoryBlobCache } from "../src/platform/blob-cache.ts";
+import { closableCache, memoryBlobCache } from "../src/platform/blob-cache.ts";
 import { INLINE_TEXT_LIMIT } from "../src/platform/nsid.ts";
 import { DeleteNotAllowedError } from "../src/platform/records.ts";
 import { makeFakeSpace } from "./helpers/fake-space.ts";
@@ -112,6 +112,73 @@ describe("downloading everything", () => {
     expect(zip.get("Scribe/Sources campaign campaign/campaign.md")).toBe("a campaign");
     expect(zip.get("Scribe/Sources campaign/campaign.md")).toBe("another");
     expect(zip.get("Scribe/Sources/Knave/extracted/core.md")).toBe("a book");
+  });
+
+  test("names a disk would treat as one come out apart", async () => {
+    const { workspace } = await openSpaceWorkspace(makeFakeSpace());
+    await createCampaign(workspace.campaigns, { name: "Strahd", system: "5e", description: "first" });
+    await createCampaign(workspace.campaigns, { name: "strahd", system: "5e", description: "second" });
+    // The same letters in two Unicode forms, and a name the numbering must step around.
+    await workspace.campaigns.writeText("Caf\u00e9/campaign.md", "composed");
+    await workspace.campaigns.writeText("Cafe\u0301/campaign.md", "decomposed");
+    await workspace.campaigns.writeText("STRAHD 2/campaign.md", "third");
+    await workspace.campaigns.writeText("sources/campaign.md", "lower");
+    await workspace.campaigns.writeText("Sources/campaign.md", "upper");
+    await workspace.oneshots.writeText("Plan.md", "a");
+    await workspace.oneshots.writeText("plan.md", "b");
+
+    const { entries, files } = await exportWorkspace(workspace);
+    const paths = entries.map((entry) => entry.path);
+    expect(new Set(paths.map((path) => path.normalize("NFC").toLowerCase())).size).toBe(paths.length);
+    expect(files).toBe(9);
+    const zip = await unzip(zipParts(entries));
+    expect(zip.get("Scribe/Strahd/campaign.md")).toContain("first");
+    expect(zip.get("Scribe/strahd 3/campaign.md")).toContain("second");
+    expect(zip.get("Scribe/STRAHD 2/campaign.md")).toBe("third");
+    expect([zip.get("Scribe/One-Shots/Plan.md"), zip.get("Scribe/One-Shots/plan-2.md")]).toEqual(["a", "b"]);
+  });
+
+  test("stops when the page is left", async () => {
+    const records = makeFakeSpace();
+    const { workspace } = await openSpaceWorkspace(records);
+    await workspace.campaigns.writeText("A/note.md", "note");
+    const controller = new AbortController();
+    controller.abort(new Error("left"));
+    await expect(exportWorkspace(workspace, controller.signal)).rejects.toThrow("left");
+  });
+
+  test("a file still downloading when the account is forgotten isn't kept in the browser", async () => {
+    const records = makeFakeSpace();
+    const seed = await openSpaceWorkspace(records);
+    await seed.workspace.sources.writeBytes("Knave/extracted/book.md", text("a rulebook"));
+
+    const kept = memoryBlobCache();
+    const cache = closableCache(kept);
+    let arrive = () => {};
+    const held = new Promise<void>((resolve) => (arrive = resolve));
+    let asked = () => {};
+    const fetching = new Promise<void>((resolve) => (asked = resolve));
+    const keys: string[] = [];
+    const slow = {
+      ...records,
+      getBlob: async (ref: Parameters<typeof records.getBlob>[0]) => {
+        asked();
+        await held;
+        return records.getBlob(ref);
+      },
+    };
+    const { workspace } = await openSpaceWorkspace(slow, {
+      blobCache: { ...cache, put: (key, bytes) => (keys.push(key), cache.put(key, bytes)) },
+    });
+    const exporting = exportWorkspace(workspace);
+    await fetching;
+    // What `forgetAccount` does when the account signs out.
+    cache.close();
+    await cache.clear();
+    arrive();
+    await exporting;
+    expect(keys).toHaveLength(1);
+    expect(await kept.get(keys[0]!)).toBeNull();
   });
 
   test("keeps empty folders, and one unreadable file doesn't lose the rest", async () => {

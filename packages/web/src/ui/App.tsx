@@ -9,7 +9,7 @@ import type { LeaveCheck } from "../chat/leave.ts";
 import { forgetAllKeys, hasKey, OPENROUTER_KEY_REF, useKeys } from "../model/keys.ts";
 import { completeOpenRouterConnect, type OpenRouterConnectResult } from "../model/openrouter.ts";
 import { loadWebSettings, providerProblem, updateWebSettings, type WebSettingsPatch } from "../model/settings.ts";
-import { DELETED } from "../data/delete.ts";
+import { DELETED, DELETE_UNKNOWN } from "../data/delete.ts";
 import { forgetAccount, openWorkspace, type OpenedSpace } from "../storage.ts";
 import { CampaignView } from "./CampaignView.tsx";
 import { DraftingTable } from "./DraftingTable.tsx";
@@ -41,6 +41,9 @@ export function App() {
   const current = useRef<OAuthSession | null>(null);
   /** Set while this tab signs out, so its own sign-out doesn't read as an expired session. */
   const leaving = useRef(false);
+  /** Set while everything is being deleted: the page stays put, so how it went is always seen. */
+  const deleting = useRef(false);
+  const [busyDeleting, setBusyDeleting] = useState(false);
   const [view, setViewState] = useState<View>({ kind: "campaigns" });
   /** How the OpenRouter connect this page came back from went, until it has been shown. */
   const [connect, setConnect] = useState<OpenRouterConnectResult>({ kind: "none" });
@@ -95,7 +98,8 @@ export function App() {
           forgetAllKeys();
           chatRef.current?.dispose();
           current.current = null;
-          setState(leaving.current ? { kind: "signed-out" } : { kind: "signed-out", notice: SESSION_LOST });
+          const notice = deleting.current ? DELETE_UNKNOWN : SESSION_LOST;
+          setState(leaving.current ? { kind: "signed-out" } : { kind: "signed-out", notice });
         });
       } catch (error) {
         setState({ kind: "unavailable", message: `Sign-in isn't available right now: ${errorMessage(error)}` });
@@ -127,7 +131,7 @@ export function App() {
   // Closing or reloading the tab loses the same things: the browser asks, in its own words.
   useEffect(() => {
     const warn = (event: BeforeUnloadEvent) => {
-      if ((leaveRef.current?.() ?? []).length > 0) event.preventDefault();
+      if (deleting.current || (leaveRef.current?.() ?? []).length > 0) event.preventDefault();
     };
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
@@ -154,8 +158,15 @@ export function App() {
 
   /** Delete the Space, then sign out: there is nothing left to be signed in to. Throws, still signed in, when deleting failed. */
   const deleteEverything = async (session: OAuthSession, space: OpenedSpace) => {
-    await space.deleteAll();
-    await leave(session, DELETED);
+    deleting.current = true;
+    setBusyDeleting(true);
+    try {
+      await space.deleteAll();
+      await leave(session, DELETED);
+    } finally {
+      deleting.current = false;
+      setBusyDeleting(false);
+    }
   };
 
   const session = state.kind === "opening" || state.kind === "ready" || state.kind === "failed" ? state.session : undefined;
@@ -171,24 +182,24 @@ export function App() {
             <span className="actions">
               {state.kind === "ready" && (
                 <>
-                  <button type="button" className="ghost" onClick={() => goTo({ kind: "campaigns" })}>
+                  <button type="button" className="ghost" disabled={busyDeleting} onClick={() => goTo({ kind: "campaigns" })}>
                     Campaigns
                   </button>
-                  <button type="button" className="ghost" onClick={() => goTo({ kind: "oneshot" })}>
+                  <button type="button" className="ghost" disabled={busyDeleting} onClick={() => goTo({ kind: "oneshot" })}>
                     Drafting Table
                   </button>
-                  <button type="button" className="ghost" onClick={() => goTo({ kind: "sources" })}>
+                  <button type="button" className="ghost" disabled={busyDeleting} onClick={() => goTo({ kind: "sources" })}>
                     Sources
                   </button>
-                  <button type="button" className="ghost" onClick={() => goTo({ kind: "model" })}>
+                  <button type="button" className="ghost" disabled={busyDeleting} onClick={() => goTo({ kind: "model" })}>
                     Model
                   </button>
-                  <button type="button" className="ghost" onClick={() => goTo({ kind: "data" })}>
+                  <button type="button" className="ghost" disabled={busyDeleting} onClick={() => goTo({ kind: "data" })}>
                     Your data
                   </button>
                 </>
               )}
-              <button type="button" className="ghost" onClick={() => guard(() => void leave(session))}>
+              <button type="button" className="ghost" disabled={busyDeleting} onClick={() => guard(() => void leave(session))}>
                 Sign out
               </button>
             </span>
