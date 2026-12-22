@@ -84,6 +84,7 @@ Releases are standalone binaries built with `bun build --compile`. To cut one: b
 
 - OpenTUI's native library lives in a per-platform optional package (`@opentui/core-<os>-<cpu>`). Cross-compiling needs the *target's* package installed (`bun install --os=<os> --cpu=<cpu>`, run from the root so it covers every workspace), which is why each build job installs separately.
 - `bun build --compile` embeds the native library, the tree-sitter worker, and the grammar assets on its own — no extra entrypoints or `OTUI_*` defines are needed as of `@opentui/core` 0.5.1. If highlighting ever breaks only in the binary, that is the first thing to recheck.
+- The release workflow signs both macOS binaries ad hoc (`codesign --force --sign -`) and verifies them before packaging: `bun build --compile` leaves the x64 one with Bun's own signature, broken by the code added to it. That is why they build on a macOS runner.
 - Always test a binary from **outside** the repo, or it can quietly resolve files from `node_modules`.
 
 ## TypeScript / Bun specifics
