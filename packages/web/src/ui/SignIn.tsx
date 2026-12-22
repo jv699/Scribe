@@ -3,7 +3,17 @@ import type { BrowserOAuthClient } from "@atproto/oauth-client-browser";
 import { errorMessage } from "@scribe/core/format.ts";
 import { signIn } from "../auth.ts";
 
-export function SignIn({ client, notice }: { client: BrowserOAuthClient; notice?: string | undefined }) {
+export function SignIn({
+  client,
+  notice,
+  done,
+}: {
+  client: BrowserOAuthClient;
+  /** Why the user is back here, when something went wrong. */
+  notice?: string | undefined;
+  /** What just finished, when that is why. */
+  done?: string | undefined;
+}) {
   const [handle, setHandle] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -31,6 +41,7 @@ export function SignIn({ client, notice }: { client: BrowserOAuthClient; notice?
         Scribe keeps your campaigns in your own AT Protocol account (such as a Bluesky account), in a private space
         only you and the apps you allow can read. Your account's host can read it too.
       </p>
+      {done && <p className="ok">{done}</p>}
       {notice && <p className="error">{notice}</p>}
       <div className="field">
         <label htmlFor="handle">Handle</label>

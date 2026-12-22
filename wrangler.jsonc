@@ -1,0 +1,18 @@
+// The web app on Cloudflare: static files only, no Worker script. Cloudflare's
+// Git integration builds and deploys it; see "Deploying the web app" in README.md.
+{
+  // Must match the Worker's name in the Cloudflare dashboard. The address is
+  // https://<name>.<your account's subdomain>.workers.dev
+  "name": "scribe",
+  "compatibility_date": "2026-09-01",
+  "assets": {
+    "directory": "./packages/web/dist",
+    // Every path that isn't a file is the app.
+    "not_found_handling": "single-page-application"
+  },
+  "workers_dev": true,
+  // Branches other than the production one get their own address. The app loads
+  // there but can't sign in: sign-in belongs to the address in SCRIBE_WEB_ORIGIN.
+  "preview_urls": true,
+  "previews": {}
+}

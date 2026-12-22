@@ -535,6 +535,34 @@ OpenRouter connection; the search on a second device is covered by a test on
 the fake Space), and a rulebook-sized PDF (the Shadowdark PDF was not
 uploaded, pending the owner's choice).
 
+### Phase 7 status, 2026-12-21
+
+Built, except the parts that need the owner's Cloudflare account:
+
+- **Workers static assets, not Pages.** Cloudflare recommends Workers for new
+  static sites; the Git integration, previews and `_headers` work the same.
+  The address is `https://<name>.<subdomain>.workers.dev`. `wrangler.jsonc`
+  holds the site's settings and README.md the dashboard steps.
+- **The Bun version comes from `packageManager` in `package.json`.** Cloudflare
+  doesn't read `.bun-version`; a test keeps the two the same.
+- The build pulls in nothing from the terminal app or OpenTUI, and CI now runs
+  it on every pull request. Cloudflare still *installs* the whole workspace.
+- **Content-Security-Policy** checked in Chromium on a build served by
+  `wrangler dev`: the app, its styles, the PDF worker reading a PDF, and
+  requests to bsky.social and OpenRouter work; an inline script and a plain
+  http request are blocked.
+- **Delete everything** deletes the Space itself, so the sign-in scope now
+  includes `manage=delete`. That changes the scope everyone signs in with, so
+  earlier sign-ins have to be made again.
+- **Export** was unpacked with `unzip` and macOS's `ditto` and read by the
+  terminal app's store: campaigns, sessions, one-shots and uploaded sources
+  all load.
+
+Not yet checked: anything signed in under the new scope and policy (the test
+account's sign-in had expired), deleting a real Space from the app (the call
+itself passed in the Phase 0 spike), the live address with its client metadata
+and two-week sessions, and Safari, Firefox and phones.
+
 ### Live spikes, 2026-12-15
 
 **1. Browser-only private Space: passed, so the Phase 0 gate is clear.** Run

@@ -51,6 +51,8 @@ export interface SpaceWorkspace {
   workspace: Workspace;
   /** List the Space again and replace the index, to see what other devices changed. */
   refresh(): Promise<void>;
+  /** Delete the Space with every file in it, and this device's cached copies. The workspace is useless afterward. */
+  deleteAll(): Promise<void>;
 }
 
 const encoder = new TextEncoder();
@@ -392,6 +394,13 @@ export async function openSpaceWorkspace(records: SpaceRecords, options: SpaceWo
     refresh: () =>
       serial(async () => {
         index = await loadIndex(records);
+      }),
+    deleteAll: () =>
+      // After any write already on its way, so none lands behind the deletion.
+      serial(async () => {
+        await records.deleteSpace();
+        index = new Map();
+        await cache.clear();
       }),
   };
 }

@@ -291,8 +291,8 @@ describe("renderPlanPdf", () => {
     expect(parseMarkdown("```\na  \nb\\\nc\n```")).toEqual([{ kind: "code", text: "a  \nb\\\nc" }]);
     expect(parseMarkdown("    a  \n    b")).toEqual([{ kind: "code", text: "a  \nb" }]);
     // Trailing spaces on table lines are never breaks, and are dropped: Bun
-    // 1.4.2 (CI's version) reads a table whose lines end in spaces as a
-    // paragraph, while 1.4.4 reads it as a table.
+    // 1.4.2 and earlier read a table whose lines end in spaces as a
+    // paragraph, while 1.4.4 and later read it as a table.
     for (const table of ["| A |\n|---|\n| 1 |\n", "| A | B |\n|---|---|\n| 1 | 2 |\n"]) {
       const trailing = parseMarkdown(table.replaceAll("\n", "  \n"));
       expect(trailing).toEqual(parseMarkdown(table));

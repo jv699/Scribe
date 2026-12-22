@@ -58,6 +58,14 @@ export class RecordMissingError extends Error {
   }
 }
 
+/** The sign-in doesn't cover deleting the Space: it was made before the app asked for that. */
+export class DeleteNotAllowedError extends Error {
+  constructor() {
+    super("This sign-in doesn't include permission to delete your space. Sign out, sign in again, and then delete.");
+    this.name = "DeleteNotAllowedError";
+  }
+}
+
 export interface SpaceRecords {
   /** Every record, in pages. Called once when the store opens, and again to refresh. */
   listAll(): AsyncIterable<StoredRecord>;
@@ -80,4 +88,9 @@ export interface SpaceRecords {
   uploadBlob(bytes: Uint8Array): Promise<BlobRef>;
   /** The bytes of a blob a record references. */
   getBlob(ref: BlobRef): Promise<Uint8Array>;
+  /**
+   * Delete the whole Space and everything in it, for good. Already gone is
+   * fine; `DeleteNotAllowedError` when the sign-in lacks the permission.
+   */
+  deleteSpace(): Promise<void>;
 }

@@ -17,7 +17,7 @@ import {
   type StoredRecord,
 } from "../../src/platform/records.ts";
 
-export type SpaceOperation = "listAll" | "get" | "create" | "put" | "delete" | "applyWrites" | "uploadBlob" | "getBlob";
+export type SpaceOperation = "listAll" | "get" | "create" | "put" | "delete" | "applyWrites" | "uploadBlob" | "getBlob" | "deleteSpace";
 
 export interface FakeSpace extends SpaceRecords {
   /** Calls made through the `SpaceRecords` interface, by operation. */
@@ -45,7 +45,7 @@ export function makeFakeSpace(): FakeSpace {
   let counter = 0;
   const failures = new Map<SpaceOperation, Error>();
 
-  const operations: SpaceOperation[] = ["listAll", "get", "create", "put", "delete", "applyWrites", "uploadBlob", "getBlob"];
+  const operations: SpaceOperation[] = ["listAll", "get", "create", "put", "delete", "applyWrites", "uploadBlob", "getBlob", "deleteSpace"];
   const calls = Object.fromEntries(operations.map((op) => [op, 0])) as Record<SpaceOperation, number>;
 
   function call(operation: SpaceOperation): void {
@@ -135,6 +135,12 @@ export function makeFakeSpace(): FakeSpace {
       const bytes = blobs.get(String(ref["ref"]));
       if (!bytes) throw new Error("BlobNotFound");
       return new Uint8Array(bytes);
+    },
+
+    async deleteSpace() {
+      call("deleteSpace");
+      records.clear();
+      blobs.clear();
     },
 
     otherDevice: {
