@@ -42,7 +42,7 @@ export function modelBlocked(problem: string | null, onOpenModel: () => void): R
 }
 
 /**
- * Make `check` the app's question before leaving this page (header buttons,
+ * Make `check` the app's question before leaving this page (the sidebar,
  * signing out, closing the tab) while the page is mounted. `check` is read
  * at the moment of leaving, so it may close over refs.
  */

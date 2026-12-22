@@ -15,6 +15,7 @@ import { CampaignView } from "./CampaignView.tsx";
 import { DraftingTable } from "./DraftingTable.tsx";
 import { Campaigns } from "./Campaigns.tsx";
 import { ModelSettings } from "./ModelSettings.tsx";
+import { Shell } from "./Shell.tsx";
 import { SignIn } from "./SignIn.tsx";
 import { Sources } from "./Sources.tsx";
 import { YourData } from "./YourData.tsx";
@@ -122,9 +123,9 @@ export function App() {
     go();
   };
 
-  /** A header button: nothing to do (or ask) for the page already shown. */
+  /** A sidebar destination: nothing to do (or ask) for the page already shown. */
   const goTo = (next: View) => {
-    if (next.kind === view.kind && next.kind !== "campaign") return;
+    if (next.kind === view.kind) return;
     guard(() => setView(next));
   };
 
@@ -172,53 +173,15 @@ export function App() {
   const session = state.kind === "opening" || state.kind === "ready" || state.kind === "failed" ? state.session : undefined;
   const handle = state.kind === "ready" || state.kind === "failed" ? state.handle : null;
 
-  return (
-    <>
-      <header>
-        <span className="brand">SCRIBE</span>
-        {session && (
-          <>
-            <span className="who">{handle ? `@${handle}` : session.did}</span>
-            <span className="actions">
-              {state.kind === "ready" && (
-                <>
-                  <button type="button" className="ghost" disabled={busyDeleting} onClick={() => goTo({ kind: "campaigns" })}>
-                    Campaigns
-                  </button>
-                  <button type="button" className="ghost" disabled={busyDeleting} onClick={() => goTo({ kind: "oneshot" })}>
-                    Drafting Table
-                  </button>
-                  <button type="button" className="ghost" disabled={busyDeleting} onClick={() => goTo({ kind: "sources" })}>
-                    Sources
-                  </button>
-                  <button type="button" className="ghost" disabled={busyDeleting} onClick={() => goTo({ kind: "model" })}>
-                    Model
-                  </button>
-                  <button type="button" className="ghost" disabled={busyDeleting} onClick={() => goTo({ kind: "data" })}>
-                    Your data
-                  </button>
-                </>
-              )}
-              <button type="button" className="ghost" disabled={busyDeleting} onClick={() => guard(() => void leave(session))}>
-                Sign out
-              </button>
-            </span>
-          </>
-        )}
-      </header>
-      <main>
-        {state.kind === "starting" && <p className="muted">Loading…</p>}
-        {state.kind === "unavailable" && (
-          <div className="panel">
-            <p className="error">{state.message}</p>
-            <div className="buttons">
-              <button type="button" onClick={() => location.reload()}>
-                Reload
-              </button>
-            </div>
-          </div>
-        )}
-        {state.kind === "signed-out" && client && <SignIn client={client} notice={state.notice} done={state.done} />}
+  if (session) {
+    return (
+      <Shell
+        account={handle ? `@${handle}` : session.did}
+        place={state.kind === "ready" ? view.kind : null}
+        disabled={busyDeleting}
+        onGo={(to) => goTo({ kind: to })}
+        onSignOut={() => guard(() => void leave(session))}
+      >
         {state.kind === "opening" && <p className="muted">Opening your Scribe space…</p>}
         {state.kind === "failed" && (
           <div className="panel">
@@ -243,6 +206,28 @@ export function App() {
             onSettings={(settings) => setState((now) => (now.kind === "ready" && now.space === state.space ? { ...now, settings } : now))}
           />
         )}
+      </Shell>
+    );
+  }
+
+  return (
+    <>
+      <header>
+        <span className="brand">SCRIBE</span>
+      </header>
+      <main>
+        {state.kind === "starting" && <p className="muted">Loading…</p>}
+        {state.kind === "unavailable" && (
+          <div className="panel">
+            <p className="error">{state.message}</p>
+            <div className="buttons">
+              <button type="button" onClick={() => location.reload()}>
+                Reload
+              </button>
+            </div>
+          </div>
+        )}
+        {state.kind === "signed-out" && client && <SignIn client={client} notice={state.notice} done={state.done} />}
       </main>
       <footer>
         <a href="/privacy" target="_blank" rel="noreferrer">

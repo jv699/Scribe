@@ -1,7 +1,7 @@
 /**
  * The Drafting Table: the campaign-free one-shot planner, with `/save` and
- * `/map`, beside the saved plans. On disk a plan and its map are files the
- * user opens; here the plan reader is how they see them. There is no `/pdf`
+ * `/map`, with the saved plans in the app's sidebar. On disk a plan and its map
+ * are files the user opens; here the plan reader is how they see them. There is no `/pdf`
  * or `export_pdf` on the web yet (no markdown parser to print with), so the
  * setup gets no `renderMarkdown` and both drop out.
  *
@@ -26,6 +26,7 @@ import type { WebSettingsPatch } from "../model/settings.ts";
 import type { OpenedSpace } from "../storage.ts";
 import { Chat, MARKDOWN_COMPONENTS } from "./Chat.tsx";
 import { ChatActivity, modelBlocked, modelInfoFor, useLeaveCheck } from "./chat-shell.tsx";
+import { SidebarSection, TopBarStatus, useCloseDrawer } from "./Shell.tsx";
 
 const TITLE = "Drafting Table";
 
@@ -45,6 +46,7 @@ export interface DraftingTableProps {
 
 export function DraftingTable({ space, settings, updateSettings, modelProblem, chatRef, leaveRef, onOpenModel, onBack }: DraftingTableProps) {
   const fs = space.workspace.oneshots;
+  const closeDrawer = useCloseDrawer();
   const [plans, setPlans] = useState<SavedOneshot[] | null>(null);
   const [listError, setListError] = useState<string | null>(null);
   /** The plan being read, by slug, or null for the conversation. */
@@ -80,7 +82,13 @@ export function DraftingTable({ space, settings, updateSettings, modelProblem, c
     void load();
   }, [load]);
 
-  /** Back to the campaign list (the button, or /back), asking first. */
+  /** Pick from the sidebar: a plan by slug, or null for the conversation. */
+  const read = (slug: string | null) => {
+    closeDrawer();
+    setReading(slug);
+  };
+
+  /** Back to the campaign list (/back), asking first. */
   const back = () => {
     for (const question of leaveQuestions()) if (!window.confirm(question)) return;
     onBack();
@@ -96,21 +104,11 @@ export function DraftingTable({ space, settings, updateSettings, modelProblem, c
   );
 
   return (
-    <div className="campaign drafting">
-      <aside className="sessions">
-        <button type="button" className="ghost back" onClick={back}>
-          ← Campaigns
-        </button>
-        <h1>{TITLE}</h1>
-        <p className="muted">Plan a one-shot or brainstorm an idea. Plans you save are kept in your account.</p>
-        <ul className="session-list">
+    <>
+      <SidebarSection label={TITLE}>
+        <ul className="rows">
           <li>
-            <button
-              type="button"
-              className={reading === null ? "" : "ghost"}
-              aria-current={reading === null ? "true" : undefined}
-              onClick={() => setReading(null)}
-            >
+            <button type="button" className="row" aria-current={reading === null ? "true" : undefined} onClick={() => read(null)}>
               Conversation
               {reading !== null && chat && <ChatActivity chat={chat} />}
             </button>
@@ -121,14 +119,14 @@ export function DraftingTable({ space, settings, updateSettings, modelProblem, c
         {plans === null && !listError && <p className="muted">Loading…</p>}
         {plans?.length === 0 && <p className="muted">None yet. Ask Scribe to save a plan, or type /save.</p>}
         {plans && plans.length > 0 && (
-          <ul className="session-list">
+          <ul className="rows session-list">
             {plans.map((plan) => (
               <li key={plan.slug}>
                 <button
                   type="button"
-                  className={reading === plan.slug ? "" : "ghost"}
+                  className="row"
                   aria-current={reading === plan.slug ? "true" : undefined}
-                  onClick={() => setReading(plan.slug)}
+                  onClick={() => read(plan.slug)}
                 >
                   {plan.displayName}
                   {active?.slug === plan.slug && <span className="muted"> · open in chat</span>}
@@ -137,8 +135,13 @@ export function DraftingTable({ space, settings, updateSettings, modelProblem, c
             ))}
           </ul>
         )}
-      </aside>
-      <div className="session-pane">
+      </SidebarSection>
+      {reading !== null && chat && (
+        <TopBarStatus>
+          <ChatActivity chat={chat} />
+        </TopBarStatus>
+      )}
+      <div className="workspace">
         {/* The conversation stays mounted while a plan is read, so a turn, a question, and the draft survive. */}
         <div className="chat-pane" hidden={reading !== null}>
           <OneshotChat
@@ -156,7 +159,7 @@ export function DraftingTable({ space, settings, updateSettings, modelProblem, c
         </div>
         {reading !== null && <PlanReader key={reading} space={space} slug={reading} onClose={() => setReading(null)} />}
       </div>
-    </div>
+    </>
   );
 }
 
@@ -248,7 +251,7 @@ function OneshotChat({
       chat={chat}
       title={title}
       model={modelOrDefault(settings.model)}
-      emptyHint="Describe what you have in mind and Scribe will help shape it. Type / for commands (/save keeps the plan, /map draws it) and @ to bring in a saved plan."
+      emptyHint="Describe what you have in mind and Scribe will help shape it. Type / for commands (/save keeps the plan in your account, /map draws it) and @ to bring in a saved plan."
       blocked={modelBlocked(modelProblem, onOpenModel)}
     />
   );

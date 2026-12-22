@@ -1,7 +1,8 @@
 /**
- * One campaign, as the terminal app's two-pane workspace: a sidebar with the
- * sessions and, pinned below them, Characters, Story So Far, and Campaign
- * settings; the right pane shows the open session's chat or the chosen view.
+ * One campaign, as the terminal app's two-pane workspace: its section of the
+ * app's sidebar holds the sessions and, pinned below them, Characters, Story So
+ * Far, and Campaign settings; the page shows the open session's chat or the
+ * chosen view.
  * The chat stays mounted (hidden) while a view is shown, so a turn in flight,
  * a pending question, and the prompt's draft survive the visit; only opening
  * another session replaces it.
@@ -32,10 +33,11 @@ import type { OpenedSpace } from "../storage.ts";
 import { CampaignSettingsPane, CharactersPane, StoryPane, type CampaignPaneProps } from "./CampaignPanes.tsx";
 import { Chat } from "./Chat.tsx";
 import { ChatActivity, modelBlocked, modelInfoFor, useLeaveCheck } from "./chat-shell.tsx";
+import { SidebarSection, TopBarStatus, useCloseDrawer } from "./Shell.tsx";
 
 type UpdateSettings = (patch: WebSettingsPatch) => Promise<void>;
 
-/** What the right pane shows: the open session's chat, or one of the campaign views. */
+/** What the page shows: the open session's chat, or one of the campaign views. */
 type Pane = "chat" | PaneName;
 
 const PANES: PaneName[] = ["characters", "story", "settings"];
@@ -68,6 +70,7 @@ export function CampaignView({
   onBack,
 }: CampaignViewProps) {
   const fs = space.workspace.campaigns;
+  const closeDrawer = useCloseDrawer();
   const [sessions, setSessions] = useState<Session[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState<Session | null>(null);
@@ -110,6 +113,17 @@ export function CampaignView({
     });
   }, [load]);
 
+  // The newest session opens and is last in the list: scroll the list, and only the list, to the open row.
+  const listRef = useRef<HTMLUListElement>(null);
+  useEffect(() => {
+    const list = listRef.current;
+    const row = list?.querySelector(".inside, [aria-current]");
+    if (!list || !row) return;
+    const [box, at] = [list.getBoundingClientRect(), row.getBoundingClientRect()];
+    if (at.bottom > box.bottom) list.scrollTop += at.bottom - box.bottom;
+    else if (at.top < box.top) list.scrollTop -= box.top - at.top;
+  }, [open, sessions]);
+
   /**
    * Run `go` once the user agrees to what it would lose: the shown view's
    * unsaved edits, and, when `stopsChat` (another session, or out of the
@@ -122,6 +136,7 @@ export function CampaignView({
   };
 
   const showSession = (session: Session) => {
+    closeDrawer();
     const same = open?.number === session.number;
     if (same && pane === "chat") return;
     guard(!same, () => {
@@ -131,6 +146,7 @@ export function CampaignView({
   };
 
   const showPane = (next: PaneName) => {
+    closeDrawer();
     if (pane === next) return;
     guard(false, () => setPane(next));
   };
@@ -140,18 +156,15 @@ export function CampaignView({
   const paneProps: CampaignPaneProps = { space, campaign, dirtyRef, onCampaignChange: campaignChanged };
 
   return (
-    <div className="campaign">
-      <aside className="sessions">
-        <button type="button" className="ghost back" onClick={back}>
-          ← Campaigns
-        </button>
+    <>
+      <SidebarSection label={campaign.name}>
         <h1>{campaign.name}</h1>
         {campaign.system && <p className="muted">{campaign.system}</p>}
         {error && <p className="error">{error}</p>}
         {sessions === null && !error && <p className="muted">Loading…</p>}
         {sessions?.length === 0 && <p className="muted">No sessions yet.</p>}
         {sessions && sessions.length > 0 && (
-          <ul className="session-list">
+          <ul className="rows session-list" ref={listRef}>
             {sessions.map((session) => {
               const isOpen = open?.number === session.number;
               const shown = isOpen && pane === "chat";
@@ -159,7 +172,7 @@ export function CampaignView({
                 <li key={session.number}>
                   <button
                     type="button"
-                    className={shown ? "" : isOpen ? "ghost open" : "ghost"}
+                    className={isOpen && !shown ? "row inside" : "row"}
                     aria-current={shown ? "true" : undefined}
                     onClick={() => showSession(session)}
                   >
@@ -182,17 +195,17 @@ export function CampaignView({
             }}
           />
         ) : (
-          <button type="button" onClick={() => setCreating(true)}>
+          <button type="button" className="ghost" onClick={() => setCreating(true)}>
             New session
           </button>
         )}
         <nav className="campaign-nav" aria-label="Campaign">
-          <ul>
+          <ul className="rows">
             {PANES.map((name) => (
               <li key={name}>
                 <button
                   type="button"
-                  className={pane === name ? "" : "ghost"}
+                  className="row"
                   aria-current={pane === name ? "true" : undefined}
                   onClick={() => showPane(name)}
                 >
@@ -202,8 +215,13 @@ export function CampaignView({
             ))}
           </ul>
         </nav>
-      </aside>
-      <div className="session-pane">
+      </SidebarSection>
+      {pane !== "chat" && chat && (
+        <TopBarStatus>
+          <ChatActivity chat={chat} />
+        </TopBarStatus>
+      )}
+      <div className="workspace">
         {/* Hidden, not unmounted, while a view is shown: the chat keeps its turn, question, and draft. */}
         <div className="chat-pane" hidden={pane !== "chat"}>
           {!open && <p className="muted">Create a session to start planning it with Scribe.</p>}
@@ -227,7 +245,7 @@ export function CampaignView({
         {pane === "story" && <StoryPane {...paneProps} />}
         {pane === "settings" && <CampaignSettingsPane {...paneProps} />}
       </div>
-    </div>
+    </>
   );
 }
 
