@@ -1,4 +1,4 @@
-/** A quiet button that copies text to the clipboard and says for a moment whether it worked. */
+/** A clipboard icon that copies text to the clipboard and says for a moment whether it worked. */
 import { useEffect, useRef, useState } from "react";
 
 const RESULT_MS = 2000;
@@ -33,8 +33,10 @@ export function CopyButton({ text, label }: { text: string; label: string }) {
 
   return (
     <>
-      <button type="button" className="quiet" aria-label={label} onClick={() => void copy()}>
-        Copy
+      <button type="button" className="icon quiet" aria-label={label} title={label} onClick={() => void copy()}>
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2M10 3h4a1 1 0 0 1 1 1v2a1 1 0 0 1-1 1h-4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z" />
+        </svg>
       </button>
       <span role="status" className={result === "failed" ? "error" : "muted"}>
         {result === "copied" ? "Copied" : result === "failed" ? "Couldn't copy" : ""}
