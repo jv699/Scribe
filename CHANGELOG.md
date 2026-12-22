@@ -6,6 +6,15 @@ layout and config format may still change between minor versions.
 
 ## Unreleased
 
+### Security
+
+- Scribe is now built with Bun 1.4.5. Binaries built with Bun 1.4.3 or earlier
+  accept certificates forged with the eMudhra keys stolen in October 2026, so
+  someone able to intercept your connection could pose as your model provider
+  and read your API key and messages
+  ([advisory](https://github.com/oven-sh/bun/security/advisories/GHSA-26q8-h657-pf84)).
+  Replace any older binary with this version.
+
 ### Web app (early)
 
 - A browser version of Scribe that keeps your campaigns in a private space in
