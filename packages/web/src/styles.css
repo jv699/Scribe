@@ -228,6 +228,7 @@ ul.characters .buttons { margin-bottom: 0; }
 
 /* Drafting Table */
 .plan-reader h1 { overflow-wrap: anywhere; }
+.plan-reader .buttons { align-items: center; }
 /* A drawn map is a fixed 100-column page: keep every column, scroll sideways on a narrow screen. */
 .plan-map { background: var(--surface); color: var(--text); padding: 0.75rem; overflow-x: auto; border-radius: 4px; font-family: ui-monospace, monospace; font-size: 0.8rem; line-height: 1.2; }
 
