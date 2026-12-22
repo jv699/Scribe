@@ -73,6 +73,35 @@ function type(chat: ChatController, text: string): void {
 }
 
 describe("a turn", () => {
+  test("only the reply being written is streaming: not one waiting on its tools, nor any once the turn ends", async () => {
+    let finish = () => {};
+    const held = new Promise<void>((resolve) => (finish = resolve));
+    let returnTool = () => {};
+    const toolHeld = new Promise<string>((resolve) => (returnTool = () => resolve("notes")));
+    const provider = scriptedProvider([
+      [text("Let me look."), callTool("a", "read_session_notes")],
+      async function* () {
+        yield text("Here's ");
+        await held;
+        yield text("the plan.");
+      },
+    ]);
+    const chat = await makeChat({ provider, tools: [tool("read_session_notes", () => toolHeld)] });
+    const streaming = () => chat.messages.filter((m) => chat.isStreaming(m)).map((m) => m.content);
+
+    type(chat, "Plan session 2");
+    await settle(chat, () => chat.messages[1]?.tool_calls !== undefined);
+    expect(streaming()).toEqual([]);
+
+    returnTool();
+    await settle(chat, () => chat.messages[3]?.content === "Here's ");
+    expect(streaming()).toEqual(["Here's "]);
+
+    finish();
+    await settle(chat);
+    expect(streaming()).toEqual([]);
+  });
+
   test("runs the agent, mirrors its messages, and records activity rows", async () => {
     const provider = scriptedProvider([[callTool("a", "read_session_notes")], [text("Here's "), text("the plan.")]]);
     const { log, store } = memoryLog();
