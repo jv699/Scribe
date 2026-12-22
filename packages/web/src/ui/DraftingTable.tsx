@@ -26,6 +26,7 @@ import type { WebSettingsPatch } from "../model/settings.ts";
 import type { OpenedSpace } from "../storage.ts";
 import { Chat, MARKDOWN_COMPONENTS } from "./Chat.tsx";
 import { ChatActivity, modelBlocked, modelInfoFor, useLeaveCheck } from "./chat-shell.tsx";
+import { CopyButton } from "./CopyButton.tsx";
 import { SidebarSection, TopBarStatus, useCloseDrawer } from "./Shell.tsx";
 
 const TITLE = "Drafting Table";
@@ -291,6 +292,8 @@ function PlanReader({ space, slug, onClose }: { space: OpenedSpace; slug: string
         <button type="button" className="ghost" onClick={() => void load()}>
           Reload
         </button>
+        {/* Up here because a plan is long. The plan as its file holds it, without the frontmatter. */}
+        {state.kind === "ready" && <CopyButton text={state.plan.body} label="Copy plan as markdown" />}
       </div>
       {state.kind === "loading" && <p className="muted">Loading…</p>}
       {state.kind === "missing" && <p className="error">This plan isn't in your account any more.</p>}
