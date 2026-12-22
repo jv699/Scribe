@@ -177,6 +177,12 @@ export class ChatController {
     return this.busy;
   }
 
+  /** Whether a reply is still being written, so a view can hold back what needs all of it. */
+  isStreaming(message: ChatMessage): boolean {
+    // Tool calls land once the text is complete, so a reply waiting on its tools is finished.
+    return this.abort !== null && message.role === "assistant" && !message.tool_calls && message === this.messages[this.messages.length - 1];
+  }
+
   get effort(): ReasoningEffort | undefined {
     return this.options.effort?.get();
   }

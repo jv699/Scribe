@@ -12,6 +12,7 @@ import { formatDollars, formatTokenCount } from "@scribe/core/format.ts";
 import { REASONING_EFFORTS, type ReasoningEffort } from "@scribe/core/provider/types.ts";
 import type { ChatController, ChatItem } from "../chat/controller.ts";
 import { activeCompletion, applyCompletion, type ActiveCompletion } from "../chat/completion.ts";
+import { CopyButton } from "./CopyButton.tsx";
 
 export interface ChatProps {
   chat: ChatController;
@@ -153,7 +154,13 @@ function Transcript({
     >
       {chat.messages.length === 0 && emptyHint && <p className="muted">{emptyHint}</p>}
       {rows.map((row, index) => (
-        <Row key={rowKey(row, index)} row={row} askIds={askIds} showThinking={chat.showThinking} />
+        <Row
+          key={rowKey(row, index)}
+          row={row}
+          askIds={askIds}
+          showThinking={chat.showThinking}
+          streaming={row.kind === "message" && chat.isStreaming(row.message)}
+        />
       ))}
     </div>
   );
@@ -176,7 +183,17 @@ function rowKey(row: ChatItem, index: number): string | number {
  * (the content string, the reasoning, the end time): a keystroke in the prompt
  * or a delta into the last reply leaves every other row, and its markdown, alone.
  */
-function Row({ row, askIds, showThinking }: { row: ChatItem; askIds: Set<string>; showThinking: boolean }) {
+function Row({
+  row,
+  askIds,
+  showThinking,
+  streaming,
+}: {
+  row: ChatItem;
+  askIds: Set<string>;
+  showThinking: boolean;
+  streaming: boolean;
+}) {
   if (row.kind === "notice") return <p className={`notice ${row.tone === "danger" ? "error" : "muted"}`}>{row.text}</p>;
   if (row.kind === "activity") {
     const { activity } = row;
@@ -192,7 +209,7 @@ function Row({ row, askIds, showThinking }: { row: ChatItem; askIds: Set<string>
   }
   const message = row.message;
   if (message.role === "user") return <UserRow content={message.content} />;
-  if (message.role === "assistant") return <AssistantRow content={message.content} />;
+  if (message.role === "assistant") return <AssistantRow content={message.content} streaming={streaming} />;
   if (message.role === "tool" && message.tool_call_id && askIds.has(message.tool_call_id)) return <AnswerRow content={message.content} />;
   return null;
 }
@@ -210,13 +227,19 @@ export const MARKDOWN_COMPONENTS: Components = {
   img: ({ alt }) => <span className="muted">[image{alt ? `: ${alt}` : ""}]</span>,
 };
 
-const AssistantRow = memo(function AssistantRow({ content }: { content: string }) {
+/** A reply, and once it is all there, what can be done with it. Copying takes the markdown the model wrote. */
+const AssistantRow = memo(function AssistantRow({ content, streaming }: { content: string; streaming: boolean }) {
   if (content.trim() === "") return null;
   return (
     <div className="msg assistant">
       <Markdown remarkPlugins={[remarkGfm]} components={MARKDOWN_COMPONENTS}>
         {content}
       </Markdown>
+      {!streaming && (
+        <div className="msg-actions">
+          <CopyButton text={content} label="Copy reply as markdown" />
+        </div>
+      )}
     </div>
   );
 });
