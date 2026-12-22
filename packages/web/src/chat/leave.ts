@@ -1,7 +1,7 @@
 /**
  * What to ask before leaving a page, with no DOM. The page that is open sets
  * the app's `LeaveCheck`, since only it knows what leaving would lose; the
- * header's buttons, signing out, and closing the tab all ask through it.
+ * sidebar's destinations, signing out, and closing the tab all ask through it.
  */
 
 /** The questions to ask, in order, before leaving the open page; empty when nothing would be lost. */

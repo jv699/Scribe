@@ -13,13 +13,9 @@ h1 { font-size: 1.5rem; }
 h2 { font-size: 1.15rem; margin-top: 2rem; }
 p { margin: 0 0 1rem; }
 
-header {
-  display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; align-items: center; justify-content: space-between;
-  padding: 0.75rem 1rem; background: var(--surface); border-bottom: 2px solid var(--accent);
-}
-header .brand { color: var(--text); font-weight: 700; letter-spacing: 0.05em; }
-header .who { color: var(--text-muted); overflow-wrap: anywhere; }
-header .actions { display: flex; gap: 0.5rem; flex-wrap: wrap; }
+/* The pages outside the app: signing in, and Privacy. */
+header { padding: 0.75rem 1rem; background: var(--surface); border-bottom: 2px solid var(--accent); }
+.brand { color: var(--text); font-weight: 700; letter-spacing: 0.05em; }
 
 footer { max-width: 48rem; margin: 0 auto; padding: 0 1rem 2rem; font-size: 0.9rem; }
 a { color: var(--accent-hover); }
@@ -67,19 +63,93 @@ ul.campaigns .campaign-open:hover, ul.campaigns .campaign-open:focus-visible { b
 ul.campaigns .name { color: var(--text); overflow-wrap: anywhere; }
 ul.campaigns .system { color: var(--text-muted); }
 
-/* Campaign: sessions beside the open session's chat; stacked on a narrow screen. */
-main:has(.campaign) { max-width: 80rem; }
-.campaign { display: flex; flex-wrap: wrap; gap: 1.5rem; align-items: flex-start; }
-.sessions { flex: 1 1 14rem; max-width: 22rem; }
-.sessions h1 { overflow-wrap: anywhere; margin-top: 1rem; }
-.session-list { list-style: none; padding: 0; margin: 0 0 1rem; }
-.session-list li { margin-bottom: 0.25rem; }
-.session-list button { width: 100%; text-align: left; overflow-wrap: anywhere; }
-.new-session { margin-top: 1rem; }
-.session-pane { flex: 3 1 28rem; min-width: 0; }
+/*
+ * The signed-in app: a sidebar beside the page. Below 48rem (WIDE in Shell.tsx) the sidebar is a drawer
+ * over the page, opened from the top bar.
+ */
+.shell { display: flex; align-items: flex-start; }
+.shell > main { flex: 1; min-width: 0; box-sizing: border-box; }
+.sidebar {
+  position: sticky; top: 0; flex: none; box-sizing: border-box; width: 16rem; height: 100dvh; padding: 0.75rem 0.5rem;
+  display: flex; flex-direction: column; gap: 0.75rem; overflow-y: auto; overscroll-behavior: contain;
+  background: var(--surface); border-right: 1px solid var(--surface-active);
+}
+.sidebar > * { flex-shrink: 0; }
+.sidebar-head { display: flex; align-items: center; justify-content: space-between; padding: 0 0.75rem; }
+/* Takes what the app's own rows leave, down to a few rows; then the whole sidebar scrolls. */
+.sidebar .sidebar-page { flex: 1 1 0; min-height: 0; }
+.sidebar .sidebar-page:not(:empty) { min-height: 16rem; border-top: 1px solid var(--surface-active); padding-top: 0.75rem; }
+.sidebar-section { display: flex; flex-direction: column; height: 100%; box-sizing: border-box; overflow-y: auto; }
+.sidebar-section > * { flex-shrink: 0; }
+.sidebar-section > :where(h1, h2, p) { margin: 0 0.75rem 0.5rem; }
+.sidebar-section h1 { font-size: 1.05rem; margin-bottom: 0.25rem; overflow-wrap: anywhere; }
+.sidebar-section > button { margin: 0.5rem 0.25rem; }
+.sidebar-section .session-list { flex-shrink: 1; min-height: 5rem; overflow-y: auto; }
+.sidebar-section .new-session { margin: 0.75rem; }
+.sidebar-section .plans-heading { font-size: 0.9rem; color: var(--text-muted); margin-top: 0.75rem; }
+.sidebar-section .campaign-nav { margin-top: 0.25rem; padding-top: 0.5rem; border-top: 1px solid var(--surface-active); }
+.sidebar-foot { border-top: 1px solid var(--surface-active); padding-top: 0.5rem; }
+
+/* A list of places: slim rows, the open one marked. `inside` marks the place around the open one, more quietly. */
+.rows { list-style: none; padding: 0; margin: 0; }
+.row {
+  display: block; box-sizing: border-box; width: 100%; min-height: 2.25rem; padding: 0.35rem 0.75rem; text-align: left;
+  color: var(--text-dim); background: transparent; border-left: 3px solid transparent; overflow-wrap: anywhere; text-decoration: none; border-radius: 4px;
+}
+.row:hover, .row:focus-visible { background: var(--surface-active); color: var(--text); }
+/* Inside the row: these lists scroll, and would cut an outline drawn around it. */
+.row:focus-visible { outline: 2px solid var(--text); outline-offset: -2px; }
+.row[aria-current] { color: var(--text); background: var(--surface-active); border-left-color: var(--accent); }
+.row.inside { background: transparent; border-left-color: var(--accent-dark); }
+.row.inside:hover, .row.inside:focus-visible { background: var(--surface-active); color: var(--text); }
+.session-activity { margin-left: 0.5rem; color: var(--text-muted); font-size: 0.85rem; white-space: nowrap; }
+
+.account { position: relative; }
+.account-button { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; color: var(--text-muted); }
+.account-button.inside { color: var(--text); }
+.account-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.account-menu {
+  position: absolute; bottom: 100%; left: 0; right: 0; margin-bottom: 0.25rem; padding: 0.25rem;
+  background: var(--surface-raised); border: 1px solid var(--surface-active); border-radius: 4px;
+}
+.shell svg { flex: none; width: 1.25rem; height: 1.25rem; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+
+.icon { display: inline-flex; align-items: center; justify-content: center; width: 2.5rem; padding: 0; background: transparent; }
+.icon:hover, .icon:focus-visible { background: var(--surface-active); }
+.topbar, .backdrop, .icon.close { display: none; }
+
+@media (max-width: 47.99rem) {
+  .shell { flex-direction: column; align-items: stretch; min-height: 100dvh; }
+  /* Its auto side margins turn off stretching: without a width, a wide code block would widen the whole page. */
+  .shell > main { width: 100%; }
+  .topbar {
+    position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 0.5rem; padding: 0.25rem 0.5rem;
+    background: var(--surface); border-bottom: 1px solid var(--surface-active);
+  }
+  .topbar-status { margin-left: auto; padding-right: 0.5rem; }
+  /* Hidden, not only moved away: nothing in a closed drawer can take focus. */
+  .sidebar { position: fixed; left: 0; z-index: 3; width: min(20rem, 85vw); visibility: hidden; }
+  .drawer-open .sidebar { visibility: visible; }
+  .drawer-open .backdrop { display: block; position: fixed; inset: 0; z-index: 2; background: var(--scrim); }
+  .icon.close { display: inline-flex; }
+  .row { min-height: 2.75rem; padding-block: 0.6rem; }
+  .account-button { padding-block: 0.35rem; }
+  html:has(.drawer-open) { overflow: hidden; }
+}
+
+/*
+ * A page with a chat (a campaign, the Drafting Table) fits the window: the page itself never scrolls, only the
+ * transcript, or a view shown in the chat's place. The chat takes whatever height is left, never a guessed one.
+ */
+.shell:has(.workspace) { height: 100dvh; min-height: 0; }
+.shell > main:has(.workspace) { max-width: none; min-height: 0; padding: 0; }
+@media (min-width: 48rem) { .shell > main:has(.workspace) { height: 100%; } }
+.workspace { display: flex; flex-direction: column; box-sizing: border-box; height: 100%; overflow-y: auto; padding: 0.75rem 1rem; }
+.workspace > * { flex-shrink: 0; box-sizing: border-box; width: 100%; max-width: 60rem; margin-inline: auto; }
+.workspace > .chat-pane { flex: 1; min-height: 0; }
 
 /* Chat */
-.chat { display: flex; flex-direction: column; height: calc(100dvh - 8rem); min-height: 24rem; }
+.chat { display: flex; flex-direction: column; height: 100%; min-height: 18rem; }
 .chat-header { display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; justify-content: space-between; padding-bottom: 0.5rem; }
 .chat-title { color: var(--accent); font-weight: 600; overflow-wrap: anywhere; }
 .chat-model { color: var(--text-muted); font-size: 0.9rem; overflow-wrap: anywhere; }
@@ -137,15 +207,6 @@ details.advanced summary { color: var(--text); font-weight: 600; cursor: pointer
 details.advanced form { margin-top: 0.5rem; }
 
 /* Campaign workspace views */
-.sessions { display: flex; flex-direction: column; max-height: calc(100dvh - 8rem); }
-.sessions > * { flex-shrink: 0; }
-.sessions .session-list { flex-shrink: 1; min-height: 3rem; overflow-y: auto; }
-.session-list button.open { border-left: 3px solid var(--accent-dark); }
-.session-activity { margin-left: 0.5rem; color: var(--text-muted); font-size: 0.85rem; white-space: nowrap; }
-.campaign-nav { margin-top: 1rem; padding-top: 1rem; border-top: 1px solid var(--surface-active); }
-.campaign-nav ul { list-style: none; padding: 0; margin: 0; }
-.campaign-nav li { margin-bottom: 0.25rem; }
-.campaign-nav button { width: 100%; text-align: left; }
 .campaign-pane h2 { margin-top: 0; overflow-wrap: anywhere; }
 .campaign-pane form { margin-bottom: 1rem; }
 .campaign-pane .buttons { margin-bottom: 1rem; }
@@ -158,7 +219,6 @@ ul.characters .buttons { margin-bottom: 0; }
 .story-editor { min-height: 20rem; }
 
 /* Drafting Table */
-.plans-heading { font-size: 1rem; margin: 1rem 0 0.5rem; padding-top: 1rem; border-top: 1px solid var(--surface-active); }
 .plan-reader h1 { overflow-wrap: anywhere; }
 /* A drawn map is a fixed 100-column page: keep every column, scroll sideways on a narrow screen. */
 .plan-map { background: var(--surface); color: var(--text); padding: 0.75rem; overflow-x: auto; border-radius: 4px; font-family: ui-monospace, monospace; font-size: 0.8rem; line-height: 1.2; }
@@ -183,21 +243,3 @@ ul.source-docs li {
 .source-doc { display: flex; flex-direction: column; gap: 0.125rem; min-width: 0; flex: 1 1 16rem; }
 .source-doc .name { color: var(--text); overflow-wrap: anywhere; }
 .source-doc .details { color: var(--text-muted); font-size: 0.9rem; overflow-wrap: anywhere; }
-
-/*
- * The two-pane pages (a campaign, the Drafting Table) fit the window: the page itself never scrolls, only
- * the transcript, the session list, or a view inside its pane. The chat takes the height the header and
- * footer leave, however tall those are. Narrower than this the panes stack, and the page scrolls.
- */
-@media (min-width: 46rem) {
-  #root:has(.campaign) { display: flex; flex-direction: column; height: 100dvh; }
-  #root:has(.campaign) > * { flex-shrink: 0; }
-  main:has(.campaign) { flex: 1; min-height: 0; box-sizing: border-box; width: 100%; padding: 1rem 1rem 0.5rem; }
-  #root:has(.campaign) > footer { padding-bottom: 0.5rem; }
-  .campaign { flex-wrap: nowrap; align-items: stretch; height: 100%; }
-  /* The padding keeps focus outlines, drawn outside a control, from being cut off by the scrolling box. */
-  .sessions, .session-pane { box-sizing: border-box; overflow-y: auto; padding: 0.25rem; }
-  .sessions { max-height: none; }
-  .session-pane > .chat-pane:not([hidden]) { height: 100%; }
-  .chat { height: 100%; min-height: 0; }
-}
