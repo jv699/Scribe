@@ -18,6 +18,7 @@ import { ModelSettings } from "./ModelSettings.tsx";
 import { Shell } from "./Shell.tsx";
 import { SignIn } from "./SignIn.tsx";
 import { Sources } from "./Sources.tsx";
+import { Sprite } from "./Sprite.tsx";
 import { YourData } from "./YourData.tsx";
 
 type State =
@@ -218,7 +219,7 @@ export function App() {
   return (
     <>
       <header>
-        <span className="brand">SCRIBE</span>
+        <Sprite name="wordmark" scale={2} label="Scribe" className="large" />
       </header>
       <main>
         {state.kind === "starting" && <p className="muted">Loading…</p>}

@@ -14,8 +14,12 @@ h2 { font-size: 1.15rem; margin-top: 2rem; }
 p { margin: 0 0 1rem; }
 
 /* The pages outside the app: signing in, and Privacy. */
-header { padding: 0.75rem 1rem; background: var(--surface); border-bottom: 2px solid var(--accent); }
-.brand { color: var(--text); font-weight: 700; letter-spacing: 0.05em; }
+header { padding: 1rem; background: var(--surface); border-bottom: 2px solid var(--accent); text-align: center; }
+
+/* Pixel art (ui/Sprite.tsx), always at a whole-number scale. */
+.sprite { display: inline-block; flex: none; vertical-align: top; background-repeat: no-repeat; image-rendering: pixelated; }
+/* Twice its size, on a screen too narrow for that: back to one. */
+@media (width < 19.5rem) { .sprite.large { zoom: 0.5; } }
 
 footer { max-width: 48rem; margin: 0 auto; padding: 0 1rem 2rem; font-size: 0.9rem; }
 a { color: var(--accent-hover); }
@@ -84,7 +88,7 @@ ul.campaigns .system { color: var(--text-muted); }
   background: var(--surface); border-right: 1px solid var(--surface-active);
 }
 .sidebar > * { flex-shrink: 0; }
-.sidebar-head { display: flex; align-items: center; justify-content: space-between; padding: 0 0.75rem; }
+.sidebar-head { display: flex; align-items: center; justify-content: space-between; padding: 0.25rem 0.75rem 0; }
 /* Takes what the app's own rows leave, down to a few rows; then the whole sidebar scrolls. */
 .sidebar .sidebar-page { flex: 1 1 0; min-height: 0; }
 .sidebar .sidebar-page:not(:empty) { min-height: 16rem; border-top: 1px solid var(--surface-active); padding-top: 0.75rem; }
