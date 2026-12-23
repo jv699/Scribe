@@ -308,6 +308,29 @@ export function describeStoreContract(backend: string, make: () => Promise<Store
         );
       });
 
+      test("a cover is kept in the frontmatter, and left alone by an edit that doesn't mention it", async () => {
+        const campaign = await createCampaign(fs, input);
+        const path = `${campaign.dir}/campaign.md`;
+        const { name, system, shortDescription, description, planningPreferences } = campaign;
+        const details = { name, system, shortDescription, description, planningPreferences };
+        expect(campaign.cover).toBe("");
+        expect(await textOf(fs, path)).not.toContain("cover:");
+
+        await updateCampaignDetails(fs, campaign, { ...details, cover: "sea dusk" }, { ...details, cover: "" });
+        expect(campaign.cover).toBe("sea dusk");
+        expect(await textOf(fs, path)).toContain("\ncover: sea dusk\n");
+
+        await updateCampaignDetails(fs, campaign, { ...details, system: "OSE" }, details);
+        expect((await loadCampaign(fs, campaign.dir))!).toMatchObject({ system: "OSE", cover: "sea dusk" });
+
+        const now = { ...details, system: "OSE" };
+        await expect(
+          updateCampaignDetails(fs, campaign, { ...now, cover: "city moss" }, { ...now, cover: "" }),
+        ).rejects.toThrow("Campaign details changed on disk; reload before saving.");
+        await updateCampaignDetails(fs, campaign, { ...now, cover: "" }, { ...now, cover: "sea dusk" });
+        expect(await textOf(fs, path)).not.toContain("cover:");
+      });
+
       test("rejects section-separator headings before changing files or in-memory campaign data", async () => {
         const campaign = await createCampaign(fs, input);
         const path = `${campaign.dir}/campaign.md`;

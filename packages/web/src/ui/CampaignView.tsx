@@ -29,6 +29,7 @@ import { createSession, listSessions, type Session } from "@scribe/core/store/se
 import { showsThinking, type Settings } from "@scribe/core/store/settings.ts";
 import { leaveQuestions, PANE_LABELS, type PaneName } from "../campaign/panes.ts";
 import { ChatController } from "../chat/controller.ts";
+import { campaignCover } from "../scene.ts";
 import type { LeaveCheck } from "../chat/leave.ts";
 import { createWebProvider } from "../model/provider.ts";
 import type { WebSettingsPatch } from "../model/settings.ts";
@@ -36,6 +37,8 @@ import type { OpenedSpace } from "../storage.ts";
 import { CampaignSettingsPane, CharactersPane, StoryPane, type CampaignPaneProps } from "./CampaignPanes.tsx";
 import { Chat } from "./Chat.tsx";
 import { ChatActivity, modelBlocked, modelInfoFor, useLeaveCheck } from "./chat-shell.tsx";
+import { SceneView } from "./SceneView.tsx";
+import { Sprite } from "./Sprite.tsx";
 import { SidebarSection, TopBarStatus, useCloseDrawer } from "./Shell.tsx";
 
 type UpdateSettings = (patch: WebSettingsPatch) => Promise<void>;
@@ -116,6 +119,7 @@ export function CampaignView({
   }, [load]);
 
   // The newest session opens and is last in the list: scroll the list, and only the list, to the open row.
+  // Showing a view can make that row taller, with what its hidden chat is doing.
   const listRef = useRef<HTMLUListElement>(null);
   useEffect(() => {
     const list = listRef.current;
@@ -124,7 +128,7 @@ export function CampaignView({
     const [box, at] = [list.getBoundingClientRect(), row.getBoundingClientRect()];
     if (at.bottom > box.bottom) list.scrollTop += at.bottom - box.bottom;
     else if (at.top < box.top) list.scrollTop -= box.top - at.top;
-  }, [open, sessions]);
+  }, [open, sessions, pane]);
 
   // The views share one scrolling box: each starts at its top.
   const workspaceRef = useRef<HTMLDivElement>(null);
@@ -172,7 +176,10 @@ export function CampaignView({
   return (
     <>
       <SidebarSection label={campaign.name}>
-        <h1>{campaign.name}</h1>
+        <div className="cover-head">
+          <SceneView scene={campaignCover(campaign)} width={120} height={36} className="backdrop-scene" />
+          <h1>{campaign.name}</h1>
+        </div>
         {campaign.system && <p className="muted">{campaign.system}</p>}
         {sessions === null && !error && <p className="muted">Loading…</p>}
         {sessions?.length === 0 && <p className="muted">No sessions yet.</p>}
@@ -189,7 +196,8 @@ export function CampaignView({
                     aria-current={shown ? "true" : undefined}
                     onClick={() => showSession(session)}
                   >
-                    {session.number}. {session.title}
+                    <span className="row-number">{session.number}.</span>
+                    <span>{session.title}</span>
                     {isOpen && !shown && chat && <ChatActivity chat={chat} />}
                   </button>
                 </li>
@@ -208,6 +216,7 @@ export function CampaignView({
                   aria-current={pane === name ? "true" : undefined}
                   onClick={() => showPane(name)}
                 >
+                  <Sprite name={name} className="row-icon" />
                   {PANE_LABELS[name]}
                 </button>
               </li>

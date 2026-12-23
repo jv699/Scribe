@@ -13,6 +13,8 @@ export interface Campaign {
   planningPreferences: string;
   created: string;
   nextSession: number;
+  /** The web app's choice of cover picture (its `scene.ts` reads it), or "" for none. The terminal app shows no covers. */
+  cover: string;
   /** The campaign folder, a logical path in the campaigns store (runtime only, not persisted). */
   dir: string;
 }
@@ -85,6 +87,7 @@ function campaignFromMarkdown(dir: string, content: string): Campaign {
     planningPreferences: extractSection(body, PREFERENCES_HEADING),
     created: data["created"] ?? "",
     nextSession: Math.max(1, Number.parseInt(data["nextSession"] ?? "1", 10) || 1),
+    cover: data["cover"] ?? "",
     dir,
   };
 }
@@ -111,6 +114,7 @@ export async function createCampaign(fs: ScribeFs, input: NewCampaign): Promise<
     planningPreferences: "",
     created,
     nextSession: 1,
+    cover: "",
     dir,
   };
 }
@@ -203,6 +207,8 @@ export interface CampaignDetails {
   shortDescription: string;
   description: string;
   planningPreferences: string;
+  /** Left out, the campaign's cover is neither checked nor changed. */
+  cover?: string;
 }
 
 /** Replace user-editable campaign details while preserving all unrelated sections. */
@@ -225,14 +231,18 @@ export async function updateCampaignDetails(
         current.system !== expected.system ||
         current.shortDescription !== expected.shortDescription ||
         current.description !== expected.description ||
-        current.planningPreferences !== expected.planningPreferences)
+        current.planningPreferences !== expected.planningPreferences ||
+        (expected.cover !== undefined && current.cover !== expected.cover))
     ) {
       throw new Error("Campaign details changed on disk; reload before saving.");
     }
     nextBody = replaceSection(body, DESCRIPTION_HEADING, details.shortDescription, BACKGROUND_HEADING);
     nextBody = replaceSection(nextBody, BACKGROUND_HEADING, details.description);
     nextBody = replaceSection(nextBody, PREFERENCES_HEADING, details.planningPreferences);
-    return { data: { ...data, name: details.name, system: details.system }, body: nextBody };
+    const nextData: Record<string, string> = { ...data, name: details.name, system: details.system };
+    if (details.cover) nextData["cover"] = details.cover;
+    else if (details.cover === "") delete nextData["cover"];
+    return { data: nextData, body: nextBody };
   });
   Object.assign(campaign, details);
 }

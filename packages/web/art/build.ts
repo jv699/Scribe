@@ -9,12 +9,17 @@ import { blank, draw, encodePng, packSheet, parseSprite, type Bitmap } from "./s
 
 const read = async (name: string) => parseSprite(name, await Bun.file(`${import.meta.dir}/sprites/${name}.txt`).text());
 
+/** The sidebar's 16px icons, by the destination or campaign view each marks: `icon-<name>.txt`. */
+const ICONS = ["campaigns", "oneshot", "sources", "model", "characters", "story", "settings"];
+
 /** Every generated file by name: a bitmap for a PNG, or text. */
 export async function buildArt(): Promise<{ images: Record<string, Bitmap>; code: Record<string, string> }> {
   const wordmark = await read("wordmark");
   const tome = await read("tome-32");
   const tomeSmall = await read("tome-16");
-  const { sheet, places } = packSheet({ wordmark, tome });
+  const icons: Record<string, Bitmap> = {};
+  for (const name of ICONS) icons[name] = await read(`icon-${name}`);
+  const { sheet, places } = packSheet({ wordmark, tome, ...icons });
 
   // A phone's home screen: it shows no transparency, and crops the corners.
   const touch = blank(180, 180, theme.background);

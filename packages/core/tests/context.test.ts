@@ -42,6 +42,7 @@ beforeEach(async () => {
     planningPreferences: "Keep the pressure high.",
     created: "2026-01-01",
     nextSession: 4,
+  cover: "",
     dir: "Curse of Strahd",
   };
 

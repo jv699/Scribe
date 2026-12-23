@@ -110,6 +110,7 @@ export function Shell({ account, place, disabled, onGo, onSignOut, children }: S
           disabled={disabled}
           onClick={() => go(to)}
         >
+          {to !== "data" && <Sprite name={to} className="row-icon" />}
           {label}
         </button>
       </li>

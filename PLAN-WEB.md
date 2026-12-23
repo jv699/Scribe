@@ -24,10 +24,11 @@ as before. Do not start a phase before the previous one's exit check passes.
 
 Defaults chosen by the planner (the owner may change them; ask if unsure):
 
-- Web UI: React + Vite, plain CSS using tokens ported from `src/theme.ts`.
-- **The web app is a proof of concept: function over polish** (owner's
-  direction). Build plain, working screens; do not spend effort on visual
-  refinement, animation, or pixel-level fidelity to the TUI. Mobile-friendly
+- Web UI: React + Vite, plain CSS. Its colors were ported from the terminal
+  app's until the visual refresh ("Look: Hearth" below) gave it its own.
+- **The web app began as a proof of concept, function over polish** (owner's
+  direction). On 2026-12-22 the owner asked for a visual refresh and chose its
+  look: see "Look: Hearth" below. Mobile-friendly
   layout is wanted eventually but is not required now: avoid choices that
   would make it hard later (no fixed pixel widths, no hover-only controls),
   and otherwise design for a desktop browser.
@@ -35,6 +36,16 @@ Defaults chosen by the planner (the owner may change them; ask if unsure):
   settings, Drafting Table, sources, maps. **Deferred on web:** ScribeBench,
   PDF export (since built for saved plans: "Web PDF export" below), debug
   logging, print mode.
+
+### Look: Hearth (chosen by the owner, 2026-12-22)
+
+Picked from three clickable directions: the wordmark's world at night. Pixel
+frames, pixel icons and landscapes drawn by code around the app; the chat kept
+quiet; finished writing (the Story So Far, saved plans) on parchment. Each
+campaign has a cover, given by its folder name until one is picked in its
+settings. Titles are in Jacquard 24, a pixel blackletter the owner may still
+swap (one variable, `--title-font`). It is plain CSS, with no UI framework.
+The terminal app keeps its own look.
 
 ## Research the plan rests on (December 2026)
 
