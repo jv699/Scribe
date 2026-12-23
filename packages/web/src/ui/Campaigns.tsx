@@ -1,18 +1,34 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { errorMessage } from "@scribe/core/format.ts";
 import { createCampaign, listCampaigns, type Campaign } from "@scribe/core/store/campaigns.ts";
+import { campaignBlurb, latestLine } from "../campaign/summary.ts";
+import type { Scene } from "../scene.ts";
 import type { OpenedSpace } from "../storage.ts";
+import { CoverView, SceneView } from "./SceneView.tsx";
+
+/** The landscape over the list: the app's own, the same for everyone. */
+const HERO: Scene = { seed: "hearth", place: "camp", sky: "ember" };
 
 export function Campaigns({ space, onOpen }: { space: OpenedSpace; onOpen: (campaign: Campaign) => void }) {
   const fs = space.workspace.campaigns;
-  const [campaigns, setCampaigns] = useState<Campaign[] | null>(null);
+  const [campaigns, setCampaigns] = useState<{ campaign: Campaign; blurb: string }[] | null>(null);
+  /** Each campaign's newest session, by folder: filled in once the cards are up. */
+  const [latest, setLatest] = useState<Record<string, string>>({});
+  const loads = useRef(0);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
 
   const load = useCallback(async () => {
+    const load = ++loads.current;
     try {
-      setCampaigns(await listCampaigns(fs));
+      const listed = await listCampaigns(fs);
+      if (load !== loads.current) return;
+      setCampaigns(listed.map((campaign) => ({ campaign, blurb: campaignBlurb(campaign) })));
       setLoadError(null);
+      for (const campaign of listed)
+        void latestLine(fs, campaign).then((line) => {
+          if (load === loads.current) setLatest((lines) => ({ ...lines, [campaign.dir]: line }));
+        });
     } catch (error) {
       setLoadError(`Couldn't list your campaigns: ${errorMessage(error)}`);
     }
@@ -44,18 +60,24 @@ export function Campaigns({ space, onOpen }: { space: OpenedSpace; onOpen: (camp
   }
 
   return (
-    <section>
-      <h1>Campaigns</h1>
+    <section className="campaigns-page">
+      <div className="cover-head hero">
+        <SceneView scene={HERO} width={320} height={84} className="backdrop-scene" />
+        <h1>Campaigns</h1>
+      </div>
       {loadError && <p className="error">{loadError}</p>}
       {campaigns === null && !loadError && <p className="muted">Loading…</p>}
       {campaigns?.length === 0 && <p className="muted">No campaigns yet.</p>}
       {campaigns && campaigns.length > 0 && (
         <ul className="campaigns">
-          {campaigns.map((campaign) => (
+          {campaigns.map(({ campaign, blurb }) => (
             <li key={campaign.dir}>
               <button type="button" className="campaign-open" onClick={() => onOpen(campaign)}>
+                <CoverView campaign={campaign} className="cover" />
                 <span className="name">{campaign.name}</span>
-                <span className="system">{campaign.system}</span>
+                {campaign.system && <span className="system">{campaign.system}</span>}
+                {blurb && <span className="blurb">{blurb}</span>}
+                <span className="latest">{latest[campaign.dir] || "\u00a0"}</span>
               </button>
             </li>
           ))}

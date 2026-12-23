@@ -1,4 +1,4 @@
-/** All UI colors belong here, for every front end: the terminal app imports `theme`, and the web app turns it into CSS custom properties (`packages/web/src/theme.ts`). */
+/** The terminal app's palette: all its UI colors belong here. The web app has its own (`packages/web/src/theme.ts`) and shares the fire: its pixel art is drawn in these. */
 export const theme = {
   background: "#1d1d1d",
 

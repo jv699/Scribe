@@ -9,12 +9,19 @@
 import sheet from "../assets/sprites.png";
 import { SHEET, SPRITES } from "../assets/sprites.ts";
 
-export function Sprite({ name, scale = 1, label, className }: { name: keyof typeof SPRITES; scale?: number; label: string; className?: string }) {
+export interface SpriteProps {
+  name: keyof typeof SPRITES;
+  scale?: number;
+  /** What it says to someone who can't see it; leave it out for an icon beside its own words. */
+  label?: string;
+  className?: string;
+}
+
+export function Sprite({ name, scale = 1, label, className }: SpriteProps) {
   const { x, y, width, height } = SPRITES[name];
   return (
     <span
-      role="img"
-      aria-label={label}
+      {...(label ? { role: "img", "aria-label": label } : { "aria-hidden": true })}
       className={className ? `sprite ${className}` : "sprite"}
       style={{
         width: width * scale,

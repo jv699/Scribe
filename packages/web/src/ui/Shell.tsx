@@ -110,6 +110,7 @@ export function Shell({ account, place, disabled, onGo, onSignOut, children }: S
           disabled={disabled}
           onClick={() => go(to)}
         >
+          {to !== "data" && <Sprite name={to} className="row-icon" />}
           {label}
         </button>
       </li>
@@ -125,13 +126,13 @@ export function Shell({ account, place, disabled, onGo, onSignOut, children }: S
               <path d="M4 6h16M4 12h16M4 18h16" />
             </svg>
           </button>
-          <Sprite name="tome" label="Scribe" />
+          <Sprite name="candle" label="Scribe" />
           <span className="topbar-status" ref={setStatus} />
         </div>
         <div className="backdrop" onClick={() => setOpen(false)} />
         <aside id="sidebar" className="sidebar" ref={sidebar} aria-label="Scribe">
           <div className="sidebar-head">
-            <Sprite name="wordmark" label="Scribe" />
+            <Sprite name="wordmark" scale={2} label="Scribe" />
             <button ref={closeButton} type="button" className="icon close" aria-label="Close menu" onClick={() => setOpen(false)}>
               <svg viewBox="0 0 24 24" aria-hidden="true">
                 <path d="M6 6l12 12M18 6L6 18" />
