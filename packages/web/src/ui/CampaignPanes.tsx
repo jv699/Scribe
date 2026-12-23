@@ -41,7 +41,7 @@ import {
 import { campaignCover, coverText, PLACES, SKY_NAMES } from "../scene.ts";
 import type { OpenedSpace } from "../storage.ts";
 import { MARKDOWN_COMPONENTS } from "./Chat.tsx";
-import { SceneView } from "./SceneView.tsx";
+import { CoverView } from "./SceneView.tsx";
 
 export interface CampaignPaneProps {
   space: OpenedSpace;
@@ -590,7 +590,7 @@ function CoverField({ dir, value, onChange }: { dir: string; value: string; onCh
         checked={coverText(next) === coverText(cover)}
         onChange={() => onChange(coverText(next))}
       />
-      <SceneView scene={next} width={64} height={36} className="cover" />
+      <CoverView campaign={{ dir, cover: coverText(next) }} className="cover" />
       <span>{name}</span>
     </label>
   );

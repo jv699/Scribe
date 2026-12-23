@@ -334,6 +334,16 @@ ul.characters .buttons { margin: auto 0 0; }
 .cover-choice:has(:checked) .cover { box-shadow: 0 -4px var(--flame-core), 0 4px var(--flame-core), -4px 0 var(--flame-core), 4px 0 var(--flame-core); }
 .cover-choice:has(:focus-visible) .cover { outline: 2px solid var(--text); outline-offset: 5px; }
 
+/* Forced colors (Windows' contrast themes) drop shadows and backgrounds, which draw every frame and mark what is chosen. */
+@media (forced-colors: active) {
+  button:not(.row, .icon, .campaign-open), input, textarea, .panel, .gate > main, ul.campaigns li, ul.models, .msg.user, .msg.assistant pre,
+  .msg.story, .msg.plan-body, .plan-map, .account-menu, .completions, ul.uploads li, ul.source-docs li { border: 1px solid; }
+  .row[aria-current]:not(.inside), .completions li.selected, ul.models button[aria-pressed="true"] { outline: 2px solid Highlight; outline-offset: -2px; }
+  .cover-choice:has(:checked) .cover { outline: 4px solid Highlight; }
+  .cover-choice:has(:focus-visible) .cover { outline: 4px double CanvasText; outline-offset: 5px; }
+  :is(input, textarea, button):focus-visible { outline: 2px solid Highlight; }
+}
+
 /* Finished writing is on parchment: the Story So Far, a saved plan, its map. */
 .msg.story, .msg.plan-body, .plan-map {
   color-scheme: light;

@@ -60,7 +60,7 @@ function randomFrom(seed: number): () => number {
 const DITHER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map((n) => (n + 0.5) / 16);
 const dither = (x: number, y: number) => DITHER[(y % 4) * 4 + (x % 4)]!;
 
-/** The scene as RGBA pixels, row by row. */
+/** The scene as RGBA pixels, row by row. The size is part of the picture: another size moves the moon. */
 export function drawScene({ seed, place, sky }: Scene, width: number, height: number): Uint8ClampedArray<ArrayBuffer> {
   const random = randomFrom(hash(seed));
   // Each pixel is a shade: 0 the darkest, 6 the brightest.

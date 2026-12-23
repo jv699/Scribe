@@ -1,37 +1,46 @@
 /** What the campaign list says about each campaign, beyond its name and system. */
 import type { ScribeFs } from "@scribe/core/platform/fs.ts";
 import type { Campaign } from "@scribe/core/store/campaigns.ts";
-import { listSessions } from "@scribe/core/store/sessions.ts";
+import { latestSession } from "@scribe/core/store/sessions.ts";
+import { webMarkdown } from "../platform/markdown.ts";
 
-export interface CampaignSummary {
-  campaign: Campaign;
-  /** Its short description, or how its background begins. */
-  blurb: string;
-  /** Its newest session. */
-  latest: string;
+/**
+ * The campaign's newest session, in a line. Long notes have to be downloaded,
+ * so the list shows without waiting for this; "" when they couldn't be read.
+ */
+export async function latestLine(fs: ScribeFs, campaign: Campaign): Promise<string> {
+  try {
+    const session = await latestSession(fs, campaign);
+    return session ? `Session ${session.number}: ${session.title}` : "No sessions yet";
+  } catch {
+    return "";
+  }
 }
 
-export async function campaignSummaries(fs: ScribeFs, campaigns: Campaign[]): Promise<CampaignSummary[]> {
-  return Promise.all(
-    campaigns.map(async (campaign) => {
-      const newest = (await listSessions(fs, campaign)).at(-1);
-      const latest = newest ? `Session ${newest.number}: ${newest.title}` : "No sessions yet";
-      return { campaign, blurb: campaignBlurb(campaign), latest };
-    }),
-  );
-}
-
-/** One line of plain text: the first paragraph that isn't a heading, without its markdown marks. The card cuts it to fit. */
+/** Its short description, or how its background begins: the first paragraph with words in it, as plain text. The card cuts it to fit. */
 export function campaignBlurb(campaign: Pick<Campaign, "shortDescription" | "description">): string {
-  const text = campaign.shortDescription.trim() || campaign.description;
-  const paragraph = text
-    .split(/\n\s*\n/)
-    .map((part) => part.split("\n").filter((line) => !/^\s*#{1,6}\s/.test(line)).join(" ").trim())
-    .find((part) => part !== "");
-  return (paragraph ?? "")
-    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
-    .replace(/[*`~]+|(?<![\p{L}\p{N}])_+|_+(?![\p{L}\p{N}])/gu, "")
-    .replace(/^\s*(?:[-+>]|\d+[.)])\s+/, "")
-    .replace(/\s+/g, " ")
-    .trim();
+  const nothing = () => "";
+  const same = (text: string) => text;
+  const paragraphs = webMarkdown(campaign.shortDescription.trim() || campaign.description, {
+    paragraph: (text) => `${text}\0`,
+    // Keeps a sentence that opens with a number ("1923. A cold winter."), which markdown reads as a list.
+    list: (text, { ordered, start }) => (ordered ? `${start ?? 1}. ${text}` : text),
+    listItem: same,
+    blockquote: same,
+    strong: same,
+    emphasis: same,
+    strikethrough: same,
+    codespan: same,
+    link: same,
+    heading: nothing,
+    code: nothing,
+    html: nothing,
+    hr: nothing,
+    table: nothing,
+    tr: nothing,
+    th: nothing,
+    td: nothing,
+    image: nothing,
+  }).split("\0");
+  return (paragraphs.find((text) => /\p{L}/u.test(text)) ?? "").replace(/\s+/g, " ").trim();
 }

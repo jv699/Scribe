@@ -80,6 +80,25 @@ export async function listSessions(fs: ScribeFs, campaign: Campaign): Promise<Se
   return sessions.sort((a, b) => a.number - b.number);
 }
 
+/**
+ * The newest session, or null when there is none. It reads that one file, where
+ * `listSessions` reads them all, so it goes by the number the file name starts
+ * with; a file that can't be read is an error, not a missing session.
+ */
+export async function latestSession(fs: ScribeFs, campaign: Campaign): Promise<Session | null> {
+  const sessionsDir = joinPath(campaign.dir, SESSIONS_DIR);
+  const numberOf = (name: string) => Number.parseInt(name, 10) || 0;
+  const [newest] = (await fs.list(sessionsDir))
+    .filter((entry) => entry.kind === "file" && entry.name.endsWith(".md"))
+    .map((entry) => entry.name)
+    .sort((a, b) => numberOf(b) - numberOf(a) || (a < b ? 1 : -1));
+  if (newest === undefined) return null;
+  const path = joinPath(sessionsDir, newest);
+  const read = await fs.readText(path);
+  if (!read) throw new Error(`${fs.describe(path)} is no longer there.`);
+  return sessionFromMarkdown(path, read.text);
+}
+
 export async function setSessionStatus(fs: ScribeFs, session: Session, status: SessionStatus): Promise<void> {
   await updateFrontmatterFile(fs, session.path, (data, body) => {
     const patch: Record<string, string> = { status };

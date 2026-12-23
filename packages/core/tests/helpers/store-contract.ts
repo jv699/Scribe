@@ -19,7 +19,7 @@ import {
 } from "../../src/store/campaigns.ts";
 import { loadInstructions, loadOneshotInstructions, loadPromptOverride } from "../../src/store/instructions.ts";
 import { createCharacter, listCharacters, trashCharacter, updateCharacter } from "../../src/store/characters.ts";
-import { createSession, listSessions, readSessionNotes, setSessionStatus, trashSession } from "../../src/store/sessions.ts";
+import { createSession, latestSession, listSessions, readSessionNotes, setSessionStatus, trashSession } from "../../src/store/sessions.ts";
 import { chatLogPath, clearChatLog, loadChatLog, saveChatLog } from "../../src/store/chat-log.ts";
 import {
   findOneshot,
@@ -476,6 +476,17 @@ export function describeStoreContract(backend: string, make: () => Promise<Store
         expect(raw).toContain("## Outcome");
 
         expect((await loadCampaign(fs, campaign.dir))?.nextSession).toBe(2);
+      });
+
+      test("latestSession is the last session by number, or null", async () => {
+        const campaign = await createCampaign(fs, { name: "Curse of Strahd", system: "5e", description: "" });
+        expect(await latestSession(fs, campaign)).toBeNull();
+        await fs.writeText(`${campaign.dir}/sessions/notes.md`, "Loose notes.");
+        await fs.writeText(`${campaign.dir}/sessions/1000-finale.md`, "---\nnumber: 1000\ntitle: Finale\n---\n");
+        await createSession(fs, campaign, "Arrival");
+        await fs.writeText(`${campaign.dir}/sessions/999-eve.md`, "---\nnumber: 999\ntitle: Eve\n---\n");
+        expect(await latestSession(fs, campaign)).toEqual((await listSessions(fs, campaign)).at(-1)!);
+        expect((await latestSession(fs, campaign))!.title).toBe("Finale");
       });
 
       test("listSessions sorts by number and skips what isn't a session file", async () => {
