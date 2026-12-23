@@ -174,6 +174,14 @@ bun run web        # development server on http://127.0.0.1:8101
 bun run build:web  # production build into packages/web/dist
 ```
 
+The development server logs what the page does (sign-in, storage, chat turns
+and saves, model requests, uploads, errors) to its terminal, the browser's
+console, and `packages/web/logs/web.log`; the run before is kept as
+`web.previous.log`. The log leaves out keys and your campaign's text, so it can
+go in a bug report. `bun run web --debug=verbose` adds file paths, tool
+arguments and full error messages, which do hold campaign text. The live site
+logs nothing.
+
 ### Deploying the web app
 
 The build is static files. [Cloudflare Workers](https://developers.cloudflare.com/workers/static-assets/)

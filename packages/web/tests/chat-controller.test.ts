@@ -154,6 +154,37 @@ describe("a turn", () => {
     expect(rows(plain)).toEqual(["user: Hi", "Thought", "assistant: The plan."]);
   });
 
+  test("says Scribe is writing while a tool call streams in, and the row makes way for what follows", async () => {
+    let finish = () => {};
+    const held = new Promise<void>((resolve) => (finish = resolve));
+    const activity = (chat: ChatController) =>
+      chat.rows().flatMap((r) => (r.kind === "activity" ? [r.activity.endedAt === undefined ? `${r.activity.present}…` : r.activity.past] : []));
+    const writes = (last: ChatEvent | Error): Reply[] => [
+      async function* () {
+        yield text("Saving it now.");
+        yield callTool("a", "read_session_notes", '{"notes":');
+        await held;
+        if (last instanceof Error) throw last;
+        yield last;
+      },
+      [text("Saved.")],
+    ];
+
+    const chat = await makeChat({ provider: scriptedProvider(writes(callTool("a", "read_session_notes", '"x"}'))) });
+    type(chat, "Save it");
+    await settle(chat, () => activity(chat).length === 2);
+    expect(activity(chat)).toEqual(["Thought", "Scribe is writing…"]);
+    finish();
+    await settle(chat);
+    expect(activity(chat)).toEqual(["Thought", "Read the session notes", "Thought"]);
+
+    // A reply that breaks off mid-call leaves no row behind either.
+    const broken = await makeChat({ provider: scriptedProvider(writes(new Error("cut off"))) });
+    type(broken, "Save it");
+    await settle(broken);
+    expect(activity(broken)).toEqual(["Thought"]);
+  });
+
   test("resumes the saved conversation", async () => {
     const { store } = memoryLog([
       { role: "user", content: "hi" },

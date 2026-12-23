@@ -21,8 +21,10 @@ import { ASK_USER_TOOL_NAME, type AskAnswer, type AskChannel, type AskQuestion }
 import type { ChatCommand, ChatCommandContext } from "@scribe/core/commands.ts";
 import type { CompletionSource } from "@scribe/core/completions.ts";
 import { errorMessage } from "@scribe/core/format.ts";
+import { log, since } from "@scribe/core/platform/logger.ts";
 import { tokenPrices, usageCost } from "@scribe/core/provider/pricing.ts";
 import type { ChatMessage, ChatProvider, ModelInfo, ReasoningEffort, UsageInfo } from "@scribe/core/provider/types.ts";
+import { errorFields } from "../log.ts";
 
 export type ChatState = "idle" | "working" | "awaiting-answer";
 
@@ -78,6 +80,8 @@ export interface Activity {
   endedAt?: number;
   /** The reasoning streamed under a "thinking" row. */
   reasoning: string;
+  /** Shown only while it goes on: the row that follows it says what came of it. */
+  transient?: boolean;
 }
 
 /** A dialog the view must show; the controller waits for the matching call. */
@@ -335,10 +339,15 @@ export class ChatController {
   private async save(): Promise<void> {
     if (!this.options.chatLog) return;
     this.unsaved = false;
+    const about = { messages: this.messages.length, leaving: this.disposed };
+    const started = performance.now();
     try {
       await this.options.chatLog.save(this.messages);
+      log("chat.saved", { ...about, ms: since(started) });
     } catch (error) {
       this.unsaved = true;
+      // The only trace of a save that fails on the way out: there is no transcript left to say so in.
+      log("chat.save-failed", { ...about, ms: since(started), ...errorFields(error) });
       throw error;
     }
   }
@@ -382,18 +391,20 @@ export class ChatController {
     this.notice(`Couldn't save this conversation: ${errorMessage(error)}`, "danger");
   }
 
-  private beginActivity(present: string, past: string): void {
+  private beginActivity(present: string, past: string, transient = false): void {
     if (this.disposed) return;
     this.endActivity();
-    this.live = { present, past, startedAt: this.now(), reasoning: "" };
+    this.live = { present, past, startedAt: this.now(), reasoning: "", ...(transient && { transient }) };
     this.items.push({ kind: "activity", activity: this.live });
     this.thinking = false;
     this.changed();
   }
 
   private endActivity(): void {
-    if (this.live) {
-      this.live.endedAt = this.now();
+    const live = this.live;
+    if (live) {
+      live.endedAt = this.now();
+      if (live.transient) this.items = this.items.filter((item) => item.kind !== "activity" || item.activity !== live);
       this.live = null;
       this.changed();
     }
@@ -403,6 +414,11 @@ export class ChatController {
   private beginThinking(): void {
     this.beginActivity("Scribe is thinking", "Thought");
     this.thinking = true;
+  }
+
+  /** The model is writing a tool call, such as a whole plan to save: nothing else shows until it is done. */
+  private beginWriting(): void {
+    if (!this.live?.transient) this.beginActivity("Scribe is writing", "Wrote", true);
   }
 
   private appendReasoning(delta: string): void {
@@ -469,10 +485,14 @@ export class ChatController {
     this.busy = true;
     this.preparingPrompt = origin === "prompt";
     this.setState("working");
+    const started = performance.now();
+    // Both ends are logged: a turn that hangs has only the first.
+    log("chat.turn-start", { origin, messages: this.messages.length });
     let turnContext: ChatTurnContext = {};
     try {
       turnContext = (await this.options.loadTurnContext?.()) ?? {};
     } catch (error) {
+      log("chat.turn-end", { outcome: "not-prepared", ms: since(started), ...errorFields(error) });
       this.busy = false;
       this.preparingPrompt = false;
       if (this.disposed) return;
@@ -518,6 +538,7 @@ export class ChatController {
               this.changed();
               if (message.role === "assistant") this.beginThinking();
             },
+            onToolCallDelta: () => this.beginWriting(),
             onTool: (name) => {
               // The question and its answer row already stand for ask_user.
               if (name === ASK_USER_TOOL_NAME) this.endActivity();
@@ -546,8 +567,11 @@ export class ChatController {
           } else if (event.type === "usage") this.recordUsage(event.usage);
         }
       }
+      log("chat.turn-end", { outcome: "done", ms: since(started), messages: this.messages.length });
     } catch (error) {
       failed = true;
+      if (abort.signal.aborted) log("chat.turn-end", { outcome: "stopped", ms: since(started) });
+      else log("chat.turn-end", { outcome: "failed", ms: since(started), ...errorFields(error) });
       dropUnfinishedAssistant(this.messages);
       answerUnfinishedCalls(this.messages);
       this.unsaved = true;

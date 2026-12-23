@@ -265,6 +265,12 @@ ul.campaigns .latest::before { content: ""; display: block; height: 0.75rem; }
 .activity.live > :first-child { color: var(--flame-core); }
 .activity details { margin-top: 0.25rem; }
 .activity summary { cursor: pointer; }
+/*
+ * A folded thought leaves the layout. Otherwise Chrome keeps its scroll box (.reasoning) hidden but alive, and
+ * often then stops the whole transcript scrolling short of its end. Styling .reasoning itself doesn't help:
+ * Chrome doesn't restyle what is inside a closed <details>.
+ */
+.activity details:not([open])::details-content { display: none; }
 .activity .reasoning { white-space: pre-wrap; font-style: italic; max-height: 12rem; overflow-y: auto; margin-top: 0.25rem; padding-left: 1rem; border-left: 4px solid var(--surface-active); }
 .notice { font-size: 0.9rem; margin: 0 0 0.75rem; }
 .queued { margin: 0.5rem 0 0; font-size: 0.9rem; overflow-wrap: anywhere; }

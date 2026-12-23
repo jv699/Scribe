@@ -26,6 +26,11 @@ export interface AgentOptions {
   onText?: (delta: string) => void;
   /** The model's reasoning as it streams, before (or between) its text. */
   onReasoning?: (delta: string) => void;
+  /**
+   * Each piece of a tool call as the model writes it, which for a whole plan
+   * takes a while and streams nothing else. `onTool` follows once it runs.
+   */
+  onToolCallDelta?: () => void;
   onTool?: (name: string) => void;
   /**
    * Paired with every `onTool`, including unknown or failed tools. Tools run
@@ -197,6 +202,7 @@ async function streamTurn(
     if (delta.name) call.name = delta.name;
     if (delta.arguments) call.args += delta.arguments;
     acc.set(delta.index, call);
+    options.onToolCallDelta?.();
   }
 
   const toolCalls: ToolCall[] = [...acc.values()]

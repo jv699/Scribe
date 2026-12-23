@@ -29,6 +29,7 @@ import {
   type Workspace,
   type WriteOptions,
 } from "@scribe/core/platform/fs.ts";
+import { log } from "@scribe/core/platform/logger.ts";
 import { memoryBlobCache, type BlobCache } from "./blob-cache.ts";
 import { INLINE_TEXT_LIMIT } from "./nsid.ts";
 import { RecordExistsError, RecordMissingError, type FileRecord, type RecordWrite, type SpaceRecords, type StoredRecord } from "./records.ts";
@@ -232,7 +233,10 @@ export async function openSpaceWorkspace(records: SpaceRecords, options: SpaceWo
       const current = fileAt(path);
 
       if (typeof opts.expected === "string") {
-        if (current?.cid !== opts.expected) throw new ConflictError(`${path} changed since it was read`);
+        if (current?.cid !== opts.expected) {
+          log("space.conflict", { rkey: current?.rkey, seen: "index" });
+          throw new ConflictError(`${path} changed since it was read`);
+        }
         // Upload first, so the gap between the re-read and the write is as short as it can be.
         const { record, bytes } = await contentRecord(name, content);
         // Spaces have no compare-and-swap (a stale `swapRecord` is accepted and
@@ -242,6 +246,7 @@ export async function openSpaceWorkspace(records: SpaceRecords, options: SpaceWo
         const stored = await records.get(current.rkey);
         if (stored?.cid !== opts.expected) {
           adopt(name, stored);
+          log("space.conflict", { rkey: current.rkey, seen: "server" });
           throw new ConflictError(`${path} changed since it was read`);
         }
         const cid = await records.put(current.rkey, record);

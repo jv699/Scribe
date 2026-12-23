@@ -257,12 +257,17 @@ export function hostOf(baseUrl: string): string {
   }
 }
 
+/** Keep what a request sends out of the log: a provider's error can repeat the key it was given. */
+function registerRequestSecrets(baseUrl: string, apiKey: string): void {
+  if (apiKey) registerSecret(apiKey);
+  // A base URL can carry credentials of its own, and errors quote it.
+  for (const part of [/\/\/([^/]+)@/, /\?(.+)$/]) registerSecret(part.exec(baseUrl)?.[1] ?? "");
+}
+
 export function createOpenAIProvider(options: OpenAIProviderOptions): ChatProvider {
   const baseUrl = options.baseUrl.replace(/\/+$/, "");
   const advice = options.advice ?? SETTINGS_ADVICE;
-  if (options.apiKey) registerSecret(options.apiKey);
-  // A base URL can carry credentials of its own, and errors quote it.
-  for (const part of [/\/\/([^/]+)@/, /\?(.+)$/]) registerSecret(part.exec(baseUrl)?.[1] ?? "");
+  registerRequestSecrets(baseUrl, options.apiKey);
 
   return {
     async *streamChat(messages: ChatMessage[], chatOptions?: ChatOptions): AsyncGenerator<ChatEvent> {
@@ -401,6 +406,7 @@ function listedPrice(raw: string | number | undefined): number | undefined {
  */
 export async function listModelInfos(options: { baseUrl: string; apiKey: string }): Promise<ModelInfo[]> {
   const baseUrl = options.baseUrl.replace(/\/+$/, "");
+  registerRequestSecrets(baseUrl, options.apiKey);
   const response = await fetch(`${baseUrl}/models`, {
     headers: options.apiKey ? { Authorization: `Bearer ${options.apiKey}` } : {},
   });
