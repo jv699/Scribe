@@ -7,7 +7,9 @@
 import { useEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
 import { listModelInfos, resolveProvider } from "@scribe/core/provider/openai.ts";
 import type { ModelInfo } from "@scribe/core/provider/types.ts";
+import { log } from "@scribe/core/platform/logger.ts";
 import type { Settings } from "@scribe/core/store/settings.ts";
+import { errorFields } from "../log.ts";
 import type { ChatController } from "../chat/controller.ts";
 import type { LeaveCheck } from "../chat/leave.ts";
 
@@ -17,7 +19,9 @@ export function modelInfoFor(settings: Settings): Promise<ModelInfo | undefined>
   const { baseUrl, apiKey, model } = resolveProvider(settings);
   let listing = listings.get(baseUrl);
   if (!listing) {
-    listing = listModelInfos({ baseUrl, apiKey }).catch(() => {
+    listing = listModelInfos({ baseUrl, apiKey }).catch((error: unknown) => {
+      // The header just goes without the name and prices, so only the log says why.
+      log("models.listing-failed", errorFields(error));
       listings.delete(baseUrl);
       return [];
     });

@@ -24,22 +24,23 @@
  */
 import { appendFileSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { makeLogFormatter } from "@scribe/core/platform/log-format.ts";
 import { setLogger, type Logger } from "@scribe/core/platform/logger.ts";
 
+export { shorten } from "@scribe/core/platform/log-format.ts";
 export { since } from "@scribe/core/platform/logger.ts";
 
 export type LogLevel = "off" | "debug" | "verbose";
 
 /** How many days of log files to keep. */
 export const LOG_RETENTION_DAYS = 7;
-const MAX_STRING = 500;
 const LOG_NAME = /^(\d{4}-\d{2}-\d{2})\.log$/;
 
 let level: LogLevel = "off";
 let file: string | null = null;
 const appendLine = (path: string, line: string): void => appendFileSync(path, line);
 let write = appendLine;
-const secrets = new Set<string>();
+const format = makeLogFormatter();
 
 /** The level asked for on the command line, or else by SCRIBE_DEBUG. */
 export function logLevelFrom(args: readonly string[], env: Record<string, string | undefined>): LogLevel {
@@ -106,53 +107,14 @@ export function logContent(): boolean {
 
 /** Mask this value wherever it would appear in the log. Short values aren't keys and would mask too much. */
 export function registerSecret(value: string): void {
-  if (value.length >= 8) secrets.add(value);
-}
-
-function mask(text: string): string {
-  let out = text;
-  for (const secret of secrets) {
-    if (out.includes(secret)) out = out.split(secret).join("[redacted]");
-  }
-  return out;
-}
-
-/** Cut long text for the log, saying how long it was. */
-export function shorten(text: string, max = MAX_STRING): string {
-  return text.length <= max ? text : `${text.slice(0, max)}… (${text.length} chars)`;
-}
-
-/**
- * Make a value safe to write: strings masked and shortened at every depth,
- * arrays capped, nothing JSON can't hold, and nothing deeper than a few
- * levels (which also stops a circular value).
- */
-function clean(value: unknown, depth = 0): unknown {
-  if (typeof value === "string") return shorten(mask(value));
-  if (value === null || typeof value === "number" || typeof value === "boolean") return value;
-  if (value instanceof Error) return clean({ name: value.name, message: value.message }, depth);
-  if (typeof value !== "object") return shorten(mask(String(value))); // bigint, symbol, function
-  if (depth >= 4) return "[nested]";
-  if (Array.isArray(value)) return value.slice(0, 50).map((item) => clean(item, depth + 1));
-  const out: Record<string, unknown> = {};
-  for (const [key, item] of Object.entries(value)) {
-    if (item !== undefined) out[key] = clean(item, depth + 1);
-  }
-  return out;
+  format.registerSecret(value);
 }
 
 /** Append one event. A no-op unless logging is on. */
 export function log(event: string, fields: Record<string, unknown> = {}): void {
   if (level === "off" || file === null) return;
-  let line: string;
   try {
-    line = JSON.stringify({ time: new Date().toISOString(), event, ...(clean(fields) as object) });
-  } catch {
-    // One unwritable value costs its own event, not the rest of the log.
-    line = JSON.stringify({ time: new Date().toISOString(), event, unloggable: true });
-  }
-  try {
-    write(file, line + "\n");
+    write(file, format.line(event, fields) + "\n");
   } catch {
     // A full disk or a vanished folder must not take the app down with it.
     level = "off";

@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Scribe</title>
+    <link rel="icon" type="image/png" sizes="16x16" href="../src/assets/icon-16.png" />
+    <link rel="icon" type="image/png" sizes="32x32" href="../src/assets/icon-32.png" />
+    <link rel="apple-touch-icon" href="../src/assets/touch-icon.png" />
+    <link rel="stylesheet" href="../src/styles.css" />
+  </head>
+  <body>
+    <div id="root"></div>
+    <!-- src/index.html, plus this: it installs the logger, so it comes before the app. -->
+    <script type="module" src="./log.ts"></script>
+    <script type="module" src="../src/main.tsx"></script>
+  </body>
+</html>

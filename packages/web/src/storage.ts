@@ -6,6 +6,7 @@ import type { OAuthSession } from "@atproto/oauth-client-browser";
 import type { Workspace } from "@scribe/core/platform/fs.ts";
 import { openSpaceWorkspace } from "./platform/atproto-fs.ts";
 import { closableCache, openBlobCache, type ClosableCache } from "./platform/blob-cache.ts";
+import { loggedRecords } from "./platform/logged-records.ts";
 import { openSpaceRecords } from "./platform/space-records.ts";
 
 export interface OpenedSpace {
@@ -28,7 +29,7 @@ export async function openWorkspace(session: OAuthSession): Promise<OpenedSpace>
   const cache = closableCache(openBlobCache(blobCacheName(session.did)));
   openCaches.set(session.did, [...(openCaches.get(session.did) ?? []), cache]);
   const records = await openSpaceRecords(session);
-  return openSpaceWorkspace(records, { blobCache: cache });
+  return openSpaceWorkspace(loggedRecords(records), { blobCache: cache });
 }
 
 /**

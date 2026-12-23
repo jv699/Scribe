@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { BrowserOAuthClient, OAuthSession } from "@atproto/oauth-client-browser";
 import { errorMessage } from "@scribe/core/format.ts";
+import { log, logContent, since } from "@scribe/core/platform/logger.ts";
 import type { Campaign } from "@scribe/core/store/campaigns.ts";
 import type { Settings } from "@scribe/core/store/settings.ts";
 import { accountHandle, isSessionError, makeOAuthClient, resumeSession } from "../auth.ts";
 import type { ChatController } from "../chat/controller.ts";
 import type { LeaveCheck } from "../chat/leave.ts";
+import { errorFields } from "../log.ts";
 import { forgetAllKeys, hasKey, OPENROUTER_KEY_REF, useKeys } from "../model/keys.ts";
 import { completeOpenRouterConnect, type OpenRouterConnectResult } from "../model/openrouter.ts";
 import { loadWebSettings, providerProblem, updateWebSettings, type WebSettingsPatch } from "../model/settings.ts";
@@ -57,6 +59,7 @@ export function App() {
   /** Go somewhere; leaving the Model screen retires the connect result it showed. */
   const setView = useCallback((next: View) => {
     if (next.kind !== "model") setConnect({ kind: "none" });
+    log("app.view", { view: next.kind });
     setViewState(next);
   }, []);
   // The sidebar is in reach however far down a page is scrolled: the next one still starts at its top.
@@ -75,12 +78,15 @@ export function App() {
     current.current = session;
     setState({ kind: "opening", session });
     const handle = accountHandle(session);
+    const started = performance.now();
     try {
       const space = await openWorkspace(session);
       const { settings } = await loadWebSettings(space.workspace);
       if (current.current !== session) return;
       setState({ kind: "ready", session, handle: await handle, space, settings });
+      log("space.opened", { ms: since(started) });
     } catch (error) {
+      log("space.open-failed", { ms: since(started), sessionGone: isSessionError(error), ...errorFields(error) });
       if (current.current !== session) return;
       if (isSessionError(error)) {
         current.current = null;
@@ -98,6 +104,7 @@ export function App() {
       // First: an OpenRouter callback's code is single-use and leaves the address bar here.
       const connected = await completeOpenRouterConnect();
       if (connected.kind !== "none") {
+        log("openrouter.connect", { outcome: connected.kind, ...(logContent() && connected.kind === "failed" && { error: connected.message }) });
         setConnect(connected);
         setView({ kind: "model" });
       }
@@ -105,6 +112,7 @@ export function App() {
       try {
         oauth = await makeOAuthClient((did) => {
           void forgetAccount(did);
+          log("auth.session-ended", { current: current.current?.did === did, signingOut: leaving.current });
           if (current.current?.did !== did) return;
           // The keys were this account's to spend: whoever signs in next starts without them.
           forgetAllKeys();
@@ -114,15 +122,18 @@ export function App() {
           setState(leaving.current ? { kind: "signed-out" } : { kind: "signed-out", notice });
         });
       } catch (error) {
+        log("auth.unavailable", errorFields(error));
         setState({ kind: "unavailable", message: `Sign-in isn't available right now: ${errorMessage(error)}` });
         return;
       }
       setClient(oauth);
       try {
         const session = await resumeSession(oauth);
+        log("auth.resumed", { signedIn: session !== null });
         if (session) await open(session);
         else setState({ kind: "signed-out" });
       } catch (error) {
+        log("auth.resume-failed", errorFields(error));
         setState({ kind: "signed-out", notice: `Sign-in didn't finish: ${errorMessage(error)}` });
       }
     })();
@@ -157,7 +168,9 @@ export function App() {
     try {
       // Deletes the local session even when revoking it on the server fails.
       await session.signOut();
-    } catch {
+      log("auth.signed-out", { revoked: true });
+    } catch (error) {
+      log("auth.signed-out", { revoked: false, ...errorFields(error) });
       // Nothing to add: the session is gone from this browser either way.
     } finally {
       await forgetAccount(session.did);

@@ -417,6 +417,25 @@ describe("agent loop", () => {
   });
 });
 
+test("onToolCallDelta reports a tool call as it is written, before it runs", async () => {
+  const provider: ChatProvider = {
+    async *streamChat(messages) {
+      if (messages.some((m) => m.role === "tool")) {
+        yield text("done");
+        return;
+      }
+      yield toolCallDelta(0, "c1", "echo", '{"word":');
+      yield toolCallDelta(0, "c1", "echo", '"x"}');
+    },
+  };
+  const seen: string[] = [];
+  await runAgent(
+    { provider, tools: [echoTool], onToolCallDelta: () => seen.push("delta"), onTool: (name) => seen.push(name) },
+    [{ role: "user", content: "hi" }],
+  );
+  expect(seen).toEqual(["delta", "delta", "echo"]);
+});
+
 describe("campaign tools", () => {
   test("update_session_notes writes the session file body", async () => {
     const update = grantedTool("planning", "update_session_notes");
