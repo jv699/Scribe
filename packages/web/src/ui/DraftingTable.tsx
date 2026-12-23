@@ -1,9 +1,10 @@
 /**
  * The Drafting Table: the campaign-free one-shot planner, with `/save` and
  * `/map`, with the saved plans in the app's sidebar. On disk a plan and its map
- * are files the user opens; here the plan reader is how they see them. There is no `/pdf`
- * or `export_pdf` on the web yet (no markdown parser to print with), so the
- * setup gets no `renderMarkdown` and both drop out.
+ * are files the user opens; here the plan reader is how they see them, and its
+ * PDF button downloads one to print. `/pdf` and `export_pdf` put a PDF beside
+ * the plan's file, which nobody could open here, so the setup gets no
+ * `renderMarkdown` and both drop out.
  *
  * Like the terminal app's, the conversation lives only as long as the page:
  * what lasts is the saved plan. So leaving one that has begun asks first.
@@ -28,6 +29,7 @@ import type { OpenedSpace } from "../storage.ts";
 import { Chat, MARKDOWN_COMPONENTS } from "./Chat.tsx";
 import { ChatActivity, modelBlocked, modelInfoFor, useLeaveCheck } from "./chat-shell.tsx";
 import { CopyButton } from "./CopyButton.tsx";
+import { PdfButton } from "./PdfButton.tsx";
 import { SidebarSection, TopBarStatus, useCloseDrawer } from "./Shell.tsx";
 
 const TITLE = "Drafting Table";
@@ -293,8 +295,13 @@ function PlanReader({ space, slug, onClose }: { space: OpenedSpace; slug: string
         <button type="button" className="ghost" onClick={() => void load()}>
           Reload
         </button>
-        {/* Up here because a plan is long. The plan as its file holds it, without the frontmatter. */}
-        {state.kind === "ready" && <CopyButton text={state.plan.body} label="Copy plan as markdown" />}
+        {/* Up here because a plan is long. Copying takes the plan as its file holds it, without the frontmatter. */}
+        {state.kind === "ready" && (
+          <>
+            <CopyButton text={state.plan.body} label="Copy plan as markdown" />
+            <PdfButton plan={state.plan} map={state.map} />
+          </>
+        )}
       </div>
       {state.kind === "loading" && <p className="muted">Loading…</p>}
       {state.kind === "missing" && <p className="error">This plan isn't in your account any more.</p>}

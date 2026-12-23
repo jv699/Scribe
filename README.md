@@ -164,8 +164,10 @@ as a zip, or deletes all of it. To carry on in the terminal app, put the zip's
 `Scribe` folder in your home folder; if you already have one, move what is
 inside it across instead of replacing it.
 
-Not in the web app: PDF export, ScribeBench, and real-world names from Behind
-the Name.
+A saved plan's page at the Drafting Table has a button that downloads it as a
+printable PDF, drawn map included.
+
+Not in the web app: ScribeBench and real-world names from Behind the Name.
 
 ```bash
 bun run web        # development server on http://127.0.0.1:8101

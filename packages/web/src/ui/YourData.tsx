@@ -10,17 +10,7 @@ import { DELETE_WORD, deleteConfirmed } from "../data/delete.ts";
 import { exportFileName, exportWorkspace } from "../data/export.ts";
 import { zipParts } from "../data/zip.ts";
 import type { OpenedSpace } from "../storage.ts";
-
-/** Hand the browser a file to save. */
-function saveFile(name: string, parts: Uint8Array[]): void {
-  const url = URL.createObjectURL(new Blob(parts as Uint8Array<ArrayBuffer>[], { type: "application/zip" }));
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = name;
-  link.click();
-  // The browser has to have started reading it first.
-  setTimeout(() => URL.revokeObjectURL(url), 60_000);
-}
+import { saveFile } from "./save-file.ts";
 
 export function YourData({ space, account, onDelete }: { space: OpenedSpace; account: string; onDelete: () => Promise<void> }) {
   const mounted = useRef(true);
@@ -63,7 +53,7 @@ export function YourData({ space, account, onDelete }: { space: OpenedSpace; acc
         return;
       }
       const name = exportFileName(new Date());
-      saveFile(name, zipParts(result.entries));
+      saveFile(name, zipParts(result.entries), "application/zip");
       setExported(`${name} has ${plural(result.files, "file")}.`);
     } catch (error) {
       if (mounted.current) setExportError(`Couldn't make the download: ${errorMessage(error)}`);

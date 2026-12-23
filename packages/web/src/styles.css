@@ -46,6 +46,9 @@ button.quiet svg { width: 1.1rem; height: 1.1rem; }
 button.quiet:hover, button.quiet:focus-visible { color: var(--text); }
 /* Inside the button: the transcript scrolls, and would cut an outline drawn around it. */
 button.quiet:focus-visible { outline-offset: -2px; }
+/* An icon button and what it says once pressed. */
+.icon-action { display: inline-flex; align-items: center; }
+.icon-action [role="status"]:not(:empty) { margin-left: 0.5rem; }
 button:disabled { opacity: 0.6; cursor: default; }
 .buttons { display: flex; gap: 0.75rem; flex-wrap: wrap; }
 

@@ -128,7 +128,7 @@ describe("prompt assembly", () => {
     expect(prompt).not.toContain("# Campaign");
   });
 
-  test("without a markdown parser the Drafting Table neither offers nor promises a PDF", async () => {
+  test("without a markdown parser the agent has no PDF export and points at the download button", async () => {
     const deps = { ask: makeAskChannel(), names: makeNames(settings) };
     const withPdf = await oneshotSetup(workspace, settings, { current: null }, { ...deps, renderMarkdown: bunMarkdown });
     const without = await oneshotSetup(workspace, settings, { current: null }, deps);
@@ -137,7 +137,7 @@ describe("prompt assembly", () => {
     expect(withPdf.tools.map((tool) => tool.definition.function.name)).toContain("export_pdf");
     expect(without.systemPrompt).not.toContain("export_pdf");
     expect(without.systemPrompt).not.toContain("/pdf");
-    expect(without.systemPrompt).toContain("Printable PDFs aren't");
+    expect(without.systemPrompt).toContain("use the PDF button");
     expect(without.tools.map((tool) => tool.definition.function.name)).not.toContain("export_pdf");
     // Everything else about saving and maps is unchanged.
     expect(without.systemPrompt).toContain("save_session");
