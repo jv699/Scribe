@@ -10,7 +10,7 @@ export function Privacy() {
   return (
     <>
       <header>
-        <Sprite name="wordmark" label="Scribe" />
+        <Sprite name="wordmark" scale={2} label="Scribe" />
       </header>
       <main>
         <h1>Privacy</h1>

@@ -73,37 +73,42 @@ export function storyDirty(draft: string, baseline: string): boolean {
 
 // Campaign settings
 
-export const DETAIL_KEYS = ["name", "system", "shortDescription", "description", "planningPreferences"] as const satisfies ReadonlyArray<
+export const DETAIL_KEYS = ["name", "system", "shortDescription", "description", "planningPreferences", "cover"] as const satisfies ReadonlyArray<
   keyof CampaignDetails
 >;
 
-export function campaignDetails(campaign: Campaign): CampaignDetails {
+/** The settings view edits every detail, the cover included. */
+export type EditedDetails = Required<CampaignDetails>;
+
+export function campaignDetails(campaign: Campaign): EditedDetails {
   return {
     name: campaign.name,
     system: campaign.system,
     shortDescription: campaign.shortDescription,
     description: campaign.description,
     planningPreferences: campaign.planningPreferences,
+    cover: campaign.cover,
   };
 }
 
-export function cleanDetails(draft: CampaignDetails): CampaignDetails {
+export function cleanDetails(draft: EditedDetails): EditedDetails {
   return {
     name: draft.name.trim(),
     system: draft.system.trim(),
     shortDescription: draft.shortDescription.trim(),
     description: draft.description.trim(),
     planningPreferences: draft.planningPreferences.trim(),
+    cover: draft.cover,
   };
 }
 
-export function detailsDirty(draft: CampaignDetails, baseline: CampaignDetails): boolean {
+export function detailsDirty(draft: EditedDetails, baseline: EditedDetails): boolean {
   const a = cleanDetails(draft);
   const b = cleanDetails(baseline);
   return DETAIL_KEYS.some((key) => a[key] !== b[key]);
 }
 
-export function detailsProblem(draft: CampaignDetails): string | null {
+export function detailsProblem(draft: EditedDetails): string | null {
   return draft.name.trim() === "" ? "Give the campaign a name." : null;
 }
 

@@ -35,10 +35,13 @@ import {
   rereadCampaign,
   saveFailure,
   storyDirty,
+  type EditedDetails,
   type SaveFailure,
 } from "../campaign/panes.ts";
+import { campaignCover, coverText, PLACES, SKY_NAMES } from "../scene.ts";
 import type { OpenedSpace } from "../storage.ts";
 import { MARKDOWN_COMPONENTS } from "./Chat.tsx";
+import { CoverView } from "./SceneView.tsx";
 
 export interface CampaignPaneProps {
   space: OpenedSpace;
@@ -448,8 +451,8 @@ export function CampaignSettingsPane(props: CampaignPaneProps) {
 function SettingsView({ space, campaign, dirtyRef, onCampaignChange }: CampaignPaneProps) {
   const fs = space.workspace.campaigns;
   /** The details as last read or saved: what a save expects to find. */
-  const [baseline, setBaseline] = useState<CampaignDetails>(() => campaignDetails(campaign));
-  const [draft, setDraft] = useState<CampaignDetails>(baseline);
+  const [baseline, setBaseline] = useState<EditedDetails>(() => campaignDetails(campaign));
+  const [draft, setDraft] = useState<EditedDetails>(baseline);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<SaveFailure | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -553,6 +556,14 @@ function SettingsView({ space, campaign, dirtyRef, onCampaignChange }: CampaignP
           />
           <p className="hint">Markdown. Use ### or smaller for headings: ## separates the sections of the campaign file.</p>
         </div>
+        <CoverField
+          dir={campaign.dir}
+          value={draft.cover}
+          onChange={(cover) => {
+            setDraft((current) => ({ ...current, cover }));
+            setNotice(null);
+          }}
+        />
         {notice && <p className="ok">{notice}</p>}
         {failure && <FailureNote failure={failure} busy={busy} onReload={() => void reload()} />}
         <div className="buttons">
@@ -565,5 +576,34 @@ function SettingsView({ space, campaign, dirtyRef, onCampaignChange }: CampaignP
         </div>
       </form>
     </section>
+  );
+}
+
+/** The campaign's cover: a place and a sky, each shown as the picture picking it would give. */
+function CoverField({ dir, value, onChange }: { dir: string; value: string; onChange: (cover: string) => void }) {
+  const cover = campaignCover({ dir, cover: value });
+  const choice = (group: string, name: string, next: typeof cover) => (
+    <label key={name} className="cover-choice">
+      <input
+        type="radio"
+        name={group}
+        checked={coverText(next) === coverText(cover)}
+        onChange={() => onChange(coverText(next))}
+      />
+      <CoverView campaign={{ dir, cover: coverText(next) }} className="cover" />
+      <span>{name}</span>
+    </label>
+  );
+  return (
+    <div className="field cover-field">
+      <fieldset>
+        <legend>Cover</legend>
+        {PLACES.map((place) => choice("cover-place", place, { ...cover, place }))}
+      </fieldset>
+      <fieldset>
+        <legend>Cover colors</legend>
+        {SKY_NAMES.map((sky) => choice("cover-sky", sky, { ...cover, sky }))}
+      </fieldset>
+    </div>
   );
 }

@@ -10,11 +10,13 @@ import { forgetAllKeys, hasKey, OPENROUTER_KEY_REF, useKeys } from "../model/key
 import { completeOpenRouterConnect, type OpenRouterConnectResult } from "../model/openrouter.ts";
 import { loadWebSettings, providerProblem, updateWebSettings, type WebSettingsPatch } from "../model/settings.ts";
 import { DELETED, DELETE_UNKNOWN } from "../data/delete.ts";
+import type { Scene } from "../scene.ts";
 import { forgetAccount, openWorkspace, type OpenedSpace } from "../storage.ts";
 import { CampaignView } from "./CampaignView.tsx";
 import { DraftingTable } from "./DraftingTable.tsx";
 import { Campaigns } from "./Campaigns.tsx";
 import { ModelSettings } from "./ModelSettings.tsx";
+import { SceneView } from "./SceneView.tsx";
 import { Shell } from "./Shell.tsx";
 import { SignIn } from "./SignIn.tsx";
 import { Sources } from "./Sources.tsx";
@@ -29,6 +31,9 @@ type State =
   | { kind: "opening"; session: OAuthSession }
   | { kind: "ready"; session: OAuthSession; handle: string | null; space: OpenedSpace; settings: Settings }
   | { kind: "failed"; session: OAuthSession; handle: string | null; message: string };
+
+/** The landscape behind signing in: a seed whose moon stays clear of the wordmark. */
+const GATE: Scene = { seed: "gate-6", place: "camp", sky: "ember" };
 
 const SESSION_LOST = "Your sign-in expired or was revoked. Sign in again to continue.";
 
@@ -217,14 +222,16 @@ export function App() {
   }
 
   return (
-    <>
+    <div className="gate">
+      {/* Not while starting: someone already signed in would see it flash past. */}
+      {state.kind !== "starting" && <SceneView scene={GATE} width={240} height={150} className="backdrop-scene" />}
       <header>
-        <Sprite name="wordmark" scale={2} label="Scribe" className="large" />
+        <Sprite name="wordmark" scale={3} label="Scribe" className="large" />
       </header>
       <main>
         {state.kind === "starting" && <p className="muted">Loading…</p>}
         {state.kind === "unavailable" && (
-          <div className="panel">
+          <div>
             <p className="error">{state.message}</p>
             <div className="buttons">
               <button type="button" onClick={() => location.reload()}>
@@ -240,7 +247,7 @@ export function App() {
           Privacy
         </a>
       </footer>
-    </>
+    </div>
   );
 }
 
