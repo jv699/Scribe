@@ -5,7 +5,7 @@
  */
 import { log, setLogger } from "@scribe/core/platform/logger.ts";
 import { errorFields } from "../src/log.ts";
-import { makeBrowserLogger } from "./browser-log.ts";
+import { makeBrowserLogger, stackFrames } from "./browser-log.ts";
 import { DEV_LOG_PATH } from "./log-path.ts";
 
 const logger = makeBrowserLogger({
@@ -25,14 +25,9 @@ window.addEventListener("pagehide", () => {
   if (lines !== "") navigator.sendBeacon(DEV_LOG_PATH, lines);
 });
 
-/** Where an error was thrown: its stack without the first lines, which repeat the message. */
-function frames(error: unknown): string[] {
-  if (!(error instanceof Error)) return [];
-  return (error.stack ?? "").split("\n").map((line) => line.trim()).filter((line) => /^at |@.*:\d+/.test(line)).slice(0, 8);
-}
 // Recorded only: the browser still reports them as it always does.
-window.addEventListener("error", (event) => log("app.uncaught-error", { ...errorFields(event.error), at: frames(event.error) }));
-window.addEventListener("unhandledrejection", (event) => log("app.unhandled-rejection", { ...errorFields(event.reason), at: frames(event.reason) }));
+window.addEventListener("error", (event) => log("app.uncaught-error", { ...errorFields(event.error), at: stackFrames(event.error) }));
+window.addEventListener("unhandledrejection", (event) => log("app.unhandled-rejection", { ...errorFields(event.reason), at: stackFrames(event.reason) }));
 
 // The path only: a sign-in on its way back has its one-time code in the rest of the address.
 log("app.start", { path: location.pathname, browser: navigator.userAgent, window: `${innerWidth}x${innerHeight}` });

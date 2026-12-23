@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { listModelInfos } from "@scribe/core/provider/openai.ts";
 import { log, NO_LOGGER, registerSecret, setLogger } from "@scribe/core/platform/logger.ts";
-import { makeBrowserLogger, type BrowserLogger } from "../dev/browser-log.ts";
+import { makeBrowserLogger, stackFrames, type BrowserLogger } from "../dev/browser-log.ts";
 import { openDevLog, wantsContent } from "../dev/log-file.ts";
 import { ChatController } from "../src/chat/controller.ts";
 import { openSpaceWorkspace } from "../src/platform/atproto-fs.ts";
@@ -51,6 +52,42 @@ describe("the page's logger", () => {
     registerSecret("or-key-0123456789");
     log("x", { error: "Bearer or-key-0123456789 refused" });
     expect(lines[0]).toContain("Bearer [redacted] refused");
+  });
+
+  test("masks a whole key even when part of it was registered first, as it was typed", () => {
+    const { lines } = capture(true);
+    registerSecret("or-key-01234");
+    registerSecret("or-key-0123456789");
+    log("x", { error: "or-key-0123456789" });
+    expect(lines[0]).toContain('"[redacted]"');
+  });
+
+  test("masks a key that has only listed models, when the provider's refusal repeats it", async () => {
+    const server = Bun.serve({
+      port: 0,
+      fetch: (request) => Response.json({ error: { message: `Bad key: ${request.headers.get("authorization")}` } }, { status: 401 }),
+    });
+    try {
+      const { lines, events } = capture(true);
+      await expect(listModelInfos({ baseUrl: `http://127.0.0.1:${server.port}/v1`, apiKey: "pasted-key-abcdef42" })).rejects.toThrow("Bad key");
+      expect(events()[0]).toMatchObject({ event: "models.failed", detail: expect.stringContaining("Bearer [redacted]") });
+      expect(lines.join("")).not.toContain("pasted-key");
+    } finally {
+      server.stop(true);
+    }
+  });
+
+  test("an error's frames never carry its message or an address's query", () => {
+    const message = "Flagged:\nat the gate, the vampire waits\nhttp://me@host:80:80\nat gate (vampire:1:2)";
+    const chrome = Object.assign(new Error(message), {
+      stack: `Error: ${message}\n    at save (http://127.0.0.1:8101/app.js?code=ONETIME:3:14)\n    at async http://127.0.0.1:8101/app.js:9:1`,
+    });
+    expect(stackFrames(chrome)).toEqual(["at save (http://127.0.0.1:8101/app.js:3:14)", "at async http://127.0.0.1:8101/app.js:9:1"]);
+    // The message changed since: what the stack opens with can't be told from its frames.
+    expect(stackFrames(Object.assign(new Error("new"), { stack: chrome.stack }))).toEqual([]);
+    const firefox = Object.assign(new Error(message), { stack: "save@http://127.0.0.1:8101/app.js:3:14\n@http://127.0.0.1:8101/app.js:9:1\n" });
+    expect(stackFrames(firefox)).toEqual(["save@http://127.0.0.1:8101/app.js:3:14", "@http://127.0.0.1:8101/app.js:9:1"]);
+    expect(stackFrames("not an error")).toEqual([]);
   });
 });
 
@@ -121,8 +158,12 @@ describe("the dev server's log file", () => {
       expect((await first.handle(rebound)).status).toBe(403);
       expect(readFileSync(first.file, "utf8")).toBe("one\ntwo\n");
 
+      // A second start leaves the log alone until its own page logs: it may have failed, the port being taken.
       const second = openDevLog(join(dir, "logs"), false);
-      expect(readFileSync(second.file, "utf8")).toBe("");
+      expect(readFileSync(first.file, "utf8")).toBe("one\ntwo\n");
+      expect(existsSync(join(dir, "logs", "web.previous.log"))).toBe(false);
+      await post(second, "http://127.0.0.1:8101", "three\n");
+      expect(readFileSync(second.file, "utf8")).toBe("three\n");
       expect(readFileSync(join(dir, "logs", "web.previous.log"), "utf8")).toBe("one\ntwo\n");
     } finally {
       rmSync(dir, { recursive: true, force: true });

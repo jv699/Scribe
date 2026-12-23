@@ -18,7 +18,8 @@ export interface LogFormatter {
 }
 
 export function makeLogFormatter(): LogFormatter {
-  const secrets = new Set<string>();
+  /** Longest first: a key registered half-typed must not leave the rest of the whole one readable. */
+  let secrets: string[] = [];
 
   function mask(text: string): string {
     let out = text;
@@ -49,7 +50,8 @@ export function makeLogFormatter(): LogFormatter {
 
   return {
     registerSecret(value) {
-      if (value.length >= 8) secrets.add(value);
+      if (value.length < 8 || secrets.includes(value)) return;
+      secrets = [...secrets, value].sort((a, b) => b.length - a.length);
     },
     line(event, fields) {
       const time = new Date().toISOString();
