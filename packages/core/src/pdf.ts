@@ -183,7 +183,12 @@ const CODE_ON = "\x05";
 const CODE_OFF = "\x06";
 const STRIKE_ON = "\x16";
 const STRIKE_OFF = "\x17";
-/** Hard line breaks, marked before parsing: Bun reports them as soft ones. */
+/**
+ * Hard line breaks, marked before parsing: Bun reports them as soft ones.
+ * Each is written after a space, which counts as part of it: without one,
+ * "**AC:**" before a break isn't bold, since a closing ** after punctuation
+ * must be followed by whitespace or more punctuation.
+ */
 const BREAK_SPACES = "\x07";
 const BREAK_BACKSLASH = "\x08";
 const BLOCK_OPEN = "\x0e";
@@ -222,8 +227,8 @@ function toSpans(marked: string): Span[] {
     if (text !== "") spans.push({ text, ...style() });
     text = "";
   };
-  // The newline after a hard break is the break itself.
-  for (const char of marked.replace(BLOCK_REF, "").replace(/([\x07\x08])\n/g, "$1")) {
+  // The space before a hard break and the newline after it are the break itself.
+  for (const char of marked.replace(BLOCK_REF, "").replace(/ ?([\x07\x08])\n?/g, "$1")) {
     if (char === BREAK_SPACES || char === BREAK_BACKSLASH) {
       flush();
       spans.push({ text: "\n", ...style() });
@@ -243,7 +248,7 @@ function toSpans(marked: string): Span[] {
 
 /** Puts back hard-break markers where they turn out to be literal text (code). */
 function unmarkBreaks(text: string): string {
-  return text.replaceAll(BREAK_SPACES, "  ").replaceAll(BREAK_BACKSLASH, "\\");
+  return text.replace(/ ?\x07/g, "  ").replace(/ ?\x08/g, "\\");
 }
 
 /**
@@ -276,8 +281,8 @@ function markHardBreaks(source: string): string {
         return line;
       }
       const backslashes = /\\+$/.exec(line)?.[0].length ?? 0;
-      if (backslashes % 2 === 1) return line.slice(0, -1) + BREAK_BACKSLASH;
-      if (/\S {2,}$/.test(line)) return line.trimEnd() + BREAK_SPACES;
+      if (backslashes % 2 === 1) return `${line.slice(0, -1)} ${BREAK_BACKSLASH}`;
+      if (/\S {2,}$/.test(line)) return `${line.trimEnd()} ${BREAK_SPACES}`;
       return line;
     })
     .join("\n");
@@ -313,7 +318,8 @@ export interface MarkdownCallbacks {
  * A GFM markdown parser driven by callbacks, with Bun's `markdown.render`'s
  * contract: each callback's return value replaces its element, and the root's
  * rendered text is returned. Core has no parser of its own, so the host
- * supplies one (the terminal app: Bun's `markdown.render`).
+ * supplies one (the terminal app: Bun's `markdown.render`; the web app: the
+ * parser its page already uses).
  */
 export type MarkdownRenderer = (source: string, callbacks: MarkdownCallbacks) => string;
 

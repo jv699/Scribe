@@ -19,6 +19,21 @@ export interface OpenAIProviderOptions {
   apiKey: string;
   /** Name of the env var the key came from, used only to explain failures. */
   apiKeyEnv?: string;
+  /** How to explain failures the user can fix; the terminal app's words when omitted. */
+  advice?: ProviderAdvice;
+}
+
+/** What to tell the user to change when a request fails, in the host app's terms. */
+export interface ProviderAdvice {
+  /**
+   * Goes before the provider's own words when it answers 401 or 403: `ref` is
+   * the key's reference (undefined: none chosen), `set` whether it held a key.
+   * A 403 needn't be about the key: OpenRouter also answers it to a message
+   * its moderation flagged.
+   */
+  keyRefused(refusal: { ref: string | undefined; set: boolean; status: number }): string;
+  /** Follows "Couldn't reach <base URL>." */
+  unreachable: string;
 }
 
 /** A provider answered with a non-2xx status; `status` lets callers spot rate limits. */
@@ -200,16 +215,15 @@ async function errorDetail(response: Response): Promise<string> {
   return text.slice(0, 200);
 }
 
-/** Explain an auth rejection in terms of what the user can change in Settings. */
-function authHint(options: OpenAIProviderOptions): string {
-  if (!options.apiKeyEnv) {
-    return "No API key is configured. Open Settings and set the API key environment variable.";
-  }
-  if (options.apiKey === "") {
-    return `The environment variable ${options.apiKeyEnv} is not set. Export it before starting Scribe, or change it in Settings.`;
-  }
-  return `The provider rejected the API key from ${options.apiKeyEnv}. Check the key, or change it in Settings.`;
-}
+/** The terminal app's advice: its Settings screen, and keys in environment variables. */
+const SETTINGS_ADVICE: ProviderAdvice = {
+  keyRefused: ({ ref, set }) => {
+    if (!ref) return "No API key is configured. Open Settings and set the API key environment variable.";
+    if (!set) return `The environment variable ${ref} is not set. Export it before starting Scribe, or change it in Settings.`;
+    return `The provider rejected the API key from ${ref}. Check the key, or change it in Settings.`;
+  },
+  unreachable: "Check the base URL in Settings and that the provider is running.",
+};
 
 /**
  * The request fields that carry reasoning effort. OpenAI's `reasoning_effort`
@@ -245,6 +259,7 @@ export function hostOf(baseUrl: string): string {
 
 export function createOpenAIProvider(options: OpenAIProviderOptions): ChatProvider {
   const baseUrl = options.baseUrl.replace(/\/+$/, "");
+  const advice = options.advice ?? SETTINGS_ADVICE;
   if (options.apiKey) registerSecret(options.apiKey);
   // A base URL can carry credentials of its own, and errors quote it.
   for (const part of [/\/\/([^/]+)@/, /\?(.+)$/]) registerSecret(part.exec(baseUrl)?.[1] ?? "");
@@ -289,9 +304,7 @@ export function createOpenAIProvider(options: OpenAIProviderOptions): ChatProvid
           throw err;
         }
         logError("chat.unreachable", err, { ...where, ms: since(started) });
-        throw new Error(
-          `Couldn't reach ${baseUrl}. Check the base URL in Settings and that the provider is running.`,
-        );
+        throw new Error(`Couldn't reach ${baseUrl}. ${advice.unreachable}`);
       }
 
       if (!response.ok) {
@@ -299,7 +312,8 @@ export function createOpenAIProvider(options: OpenAIProviderOptions): ChatProvid
         // The provider's message can quote the prompt back (a moderation error), so it is content.
         log("chat.failed", { ...where, status: response.status, ms: since(started), ...(logContent() ? { detail: failure } : {}) });
         if (response.status === 401 || response.status === 403) {
-          throw new ProviderHttpError(`${authHint(options)} ${failure}`, response.status);
+          const hint = advice.keyRefused({ ref: options.apiKeyEnv, set: options.apiKey !== "", status: response.status });
+          throw new ProviderHttpError(`${hint} ${failure}`, response.status);
         }
         throw new ProviderHttpError(failure + effortHint(response.status, effort, failure), response.status);
       }

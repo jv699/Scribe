@@ -23,13 +23,14 @@ import { makeNames, sessionChatLog, sessionSetup } from "@scribe/core/chat-setup
 import { thinkingCommand } from "@scribe/core/commands.ts";
 import { campaignCompletions } from "@scribe/core/completions.ts";
 import { errorMessage } from "@scribe/core/format.ts";
-import { createProviderFromSettings, modelOrDefault } from "@scribe/core/provider/openai.ts";
+import { modelOrDefault } from "@scribe/core/provider/openai.ts";
 import type { Campaign } from "@scribe/core/store/campaigns.ts";
 import { createSession, listSessions, type Session } from "@scribe/core/store/sessions.ts";
 import { showsThinking, type Settings } from "@scribe/core/store/settings.ts";
 import { leaveQuestions, PANE_LABELS, type PaneName } from "../campaign/panes.ts";
 import { ChatController } from "../chat/controller.ts";
 import type { LeaveCheck } from "../chat/leave.ts";
+import { createWebProvider } from "../model/provider.ts";
 import type { WebSettingsPatch } from "../model/settings.ts";
 import type { OpenedSpace } from "../storage.ts";
 import { CampaignSettingsPane, CharactersPane, StoryPane, type CampaignPaneProps } from "./CampaignPanes.tsx";
@@ -293,7 +294,7 @@ function SessionChat({
     const names = makeNames(start);
     const ask = makeAskChannel();
     const controller = new ChatController({
-      provider: createProviderFromSettings(start),
+      provider: createWebProvider(start),
       ask,
       loadTurnContext: () => sessionSetup(workspace, current.current, campaign, session, { names, ask }),
       chatLog: sessionChatLog(workspace, campaign, session, names),

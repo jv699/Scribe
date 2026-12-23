@@ -4,11 +4,13 @@
  * screen as the app's policy (`policy_uri`). Keep it true: change it with what the
  * app stores or sends.
  */
+import { Sprite } from "./Sprite.tsx";
+
 export function Privacy() {
   return (
     <>
       <header>
-        <span className="brand">SCRIBE</span>
+        <Sprite name="wordmark" label="Scribe" />
       </header>
       <main>
         <h1>Privacy</h1>

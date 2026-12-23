@@ -33,7 +33,8 @@ Defaults chosen by the planner (the owner may change them; ask if unsure):
   and otherwise design for a desktop browser.
 - Web v1 scope: campaigns, session chat, Characters, Story So Far, campaign
   settings, Drafting Table, sources, maps. **Deferred on web:** ScribeBench,
-  PDF export, debug logging, print mode.
+  PDF export (since built for saved plans: "Web PDF export" below), debug
+  logging, print mode.
 
 ## Research the plan rests on (December 2026)
 
@@ -133,7 +134,7 @@ injected dependency defined in `packages/core/src/platform/`:
 | `process.env[name]` | `provider/openai.ts` (`apiKeyFrom`), `provider/check.ts` | `KeySource`: `get(ref: string): string \| undefined`. TUI: env var lookup. Web: browser storage lookup |
 | `SCRIBE_CONFIG_DIR`, `homedir()` | `store/settings.ts` | stay in the TUI; core gets a `SettingsStore` interface and the `Settings` type |
 | `appendFileSync` etc. | `log.ts` | `log.ts` moves to the TUI; core calls a `Logger` (`log`, `logContent`, `registerSecret`) defaulting to no-op |
-| `Bun.markdown.render` | `pdf.ts` | `pdf.ts` takes the renderer as a parameter; the TUI passes Bun's. Web PDF export is deferred, so no browser parser yet |
+| `Bun.markdown.render` | `pdf.ts` | `pdf.ts` takes the renderer as a parameter; the TUI passes Bun's. the web passes remark, which its page already uses (`packages/web/src/platform/markdown.ts`) |
 | `Bun.sleep` | `names/behind-the-name.ts` | `setTimeout` promise |
 | `unpdf` import | `store/sources.ts` | stays in core (it runs in browsers), still imported by that one file only. Split "bytes → page text" from "where the cache lives" |
 | type imports from UI | `commands.ts` → `screens/chat.ts`; `completions.ts` → `components/autocomplete.ts` | move `ChatCommand`, `ChatCommandContext`, `CompletionItem`, `CompletionSource` type definitions into core; the UI imports them from there |
@@ -355,9 +356,7 @@ Do it in this order, one PR each, tests green after each:
 
 ## Later (not in this plan)
 
-TUI sync to atproto; folder import on the web; web PDF export (needs a
-browser markdown parser behind `pdf.ts`'s renderer parameter); ScribeBench on
-the web; shared campaigns (multi-member spaces); client-side encryption.
+TUI sync to atproto; folder import on the web; ScribeBench on the web; shared campaigns (multi-member spaces); client-side encryption.
 
 ## Risks
 
@@ -482,6 +481,16 @@ reference. Differences from the plan:
 
 Not yet checked: Safari and Firefox, phones, a provider other than OpenRouter
 from the advanced form, and OpenRouter's redirect when the user declines.
+
+### Web PDF export, 2026-12-22
+
+Deferred from v1 only because `pdf.ts` needed a browser markdown parser. The
+plan reader now has a PDF button beside Copy: remark, already in the page for
+`react-markdown`, drives the same writer the terminal app uses, and the file
+goes straight to the user's downloads. Nothing is stored in the Space, so
+`/pdf` and `export_pdf` (which save a file beside the plan) stay out of the web
+app, and the agent points at the button instead. Campaign session notes have no
+PDF in either app (`PLAN.md`, deferred).
 
 ### Phase 5 status, 2026-12-16
 

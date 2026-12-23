@@ -5,7 +5,7 @@
  * copy, so a plan must be saved (or opened) first. `/pdf` in the Drafting
  * Table runs the same export directly, without a model turn.
  */
-import { renderPlanPdf, type MarkdownRenderer } from "../../pdf.ts";
+import { renderPlanPdf, type MarkdownRenderer, type PlanPdf } from "../../pdf.ts";
 import type { ScribeFs } from "../../platform/fs.ts";
 import { errorMessage, plural } from "../../format.ts";
 import { readOneshotMap, writeOneshotPdf, type SavedOneshot } from "../../store/oneshots.ts";
@@ -16,6 +16,17 @@ export type PdfExport =
   /** `where` is the PDF's location for people (the store's `describe`). */
   | { ok: true; plan: SavedOneshot; where: string; pages: number; withMap: boolean }
   | Extract<ActivePlan, { ok: false }>;
+
+/** A saved plan's printout, with its drawn map if it has one: the same whoever asks for it. */
+export function printPlan(plan: SavedOneshot, map: string | null, renderMarkdown: MarkdownRenderer): PlanPdf {
+  return renderPlanPdf({
+    title: planTitle(plan),
+    body: plan.body,
+    slug: plan.slug,
+    ...(map ? { map } : {}),
+    ...(plan.data["system"] ? { subtitle: plan.data["system"] } : {}),
+  }, renderMarkdown);
+}
 
 /**
  * Renders the active plan as it is on disk (re-read, so edits made outside
@@ -31,13 +42,7 @@ export async function exportActivePdf(
   if (!found.ok) return found;
   const { plan } = found;
   const map = await readOneshotMap(oneshots, plan);
-  const pdf = renderPlanPdf({
-    title: planTitle(plan),
-    body: plan.body,
-    slug: plan.slug,
-    ...(map ? { map } : {}),
-    ...(plan.data["system"] ? { subtitle: plan.data["system"] } : {}),
-  }, renderMarkdown);
+  const pdf = printPlan(plan, map, renderMarkdown);
   const path = await writeOneshotPdf(oneshots, plan, pdf.bytes);
   return { ok: true, plan, where: oneshots.describe(path), pages: pdf.pages, withMap: map !== null };
 }

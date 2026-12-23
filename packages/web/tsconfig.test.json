@@ -4,5 +4,5 @@
     "lib": ["ESNext", "DOM", "DOM.Iterable"],
     "types": ["bun"]
   },
-  "include": ["tests", "dev", "*.ts"]
+  "include": ["tests", "dev", "art", "src/images.d.ts", "*.ts"]
 }

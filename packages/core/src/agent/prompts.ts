@@ -173,18 +173,22 @@ const ONESHOT_PDF_RULES = `Saving to a file: markdown or PDF:
 `;
 
 /**
- * Where there is no PDF export (the web app has no markdown parser for it yet),
- * so a request for a PDF gets a plain answer rather than a promise.
+ * Where the agent can't export PDFs (the web app: there is no folder to put one
+ * in), so a request for one is pointed at the page's own download button.
  */
 const ONESHOT_NO_PDF_RULES = `Saving to a file:
-- Plans are saved as markdown, which stays editable. Printable PDFs aren't
-  available here: if the user asks for one, say so and offer to save the plan
-  as markdown instead.
+- Plans are saved as markdown, which stays editable. You can't make a PDF
+  yourself here, but the user can download any saved plan as a printable PDF:
+  they open it under "Saved plans" and use the PDF button. If they ask for a
+  PDF, tell them that, and offer to save the plan first if it isn't saved.
+- The PDF holds only what is saved. If a saved plan has changes agreed in chat
+  that aren't in it yet, save them with update_oneshot before pointing the
+  user at the button; asking for a PDF counts as asking to save them.
 `;
 
 /**
  * The Drafting Table's core. `unattended` (print mode) delivers rather than
- * explores; `pdf: false` (no markdown parser to print with) leaves export_pdf
+ * explores; `pdf: false` (a host that gives the agent no PDF export) leaves export_pdf
  * out of the saving rules.
  */
 export function oneshotCorePrompt({ unattended = false, pdf = true }: { unattended?: boolean; pdf?: boolean } = {}): string {

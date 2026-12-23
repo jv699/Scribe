@@ -24,6 +24,7 @@
     "test": "bun test",
     "build": "bun build --compile packages/tui/src/index.ts --outfile dist/scribe",
     "web": "bun packages/web/dev-server.ts",
-    "build:web": "bun packages/web/build.ts"
+    "build:web": "bun packages/web/build.ts",
+    "sprites": "bun packages/web/art/build.ts"
   }
 }
