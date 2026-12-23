@@ -12,6 +12,7 @@
  */
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type FocusEvent, type KeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { Sprite } from "./Sprite.tsx";
 
 /** Where the sidebar can go. */
 export type Destination = "campaigns" | "oneshot" | "sources" | "model" | "data";
@@ -124,13 +125,13 @@ export function Shell({ account, place, disabled, onGo, onSignOut, children }: S
               <path d="M4 6h16M4 12h16M4 18h16" />
             </svg>
           </button>
-          <span className="brand">SCRIBE</span>
+          <Sprite name="tome" label="Scribe" />
           <span className="topbar-status" ref={setStatus} />
         </div>
         <div className="backdrop" onClick={() => setOpen(false)} />
         <aside id="sidebar" className="sidebar" ref={sidebar} aria-label="Scribe">
           <div className="sidebar-head">
-            <span className="brand">SCRIBE</span>
+            <Sprite name="wordmark" label="Scribe" />
             <button ref={closeButton} type="button" className="icon close" aria-label="Close menu" onClick={() => setOpen(false)}>
               <svg viewBox="0 0 24 24" aria-hidden="true">
                 <path d="M6 6l12 12M18 6L6 18" />
