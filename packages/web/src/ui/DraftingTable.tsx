@@ -18,11 +18,12 @@ import { makeNames, oneshotSetup } from "@scribe/core/chat-setup.ts";
 import { oneshotCommands, thinkingCommand } from "@scribe/core/commands.ts";
 import { oneshotCompletions } from "@scribe/core/completions.ts";
 import { errorMessage } from "@scribe/core/format.ts";
-import { createProviderFromSettings, modelOrDefault } from "@scribe/core/provider/openai.ts";
+import { modelOrDefault } from "@scribe/core/provider/openai.ts";
 import { findOneshot, listOneshots, readOneshotMap, type SavedOneshot } from "@scribe/core/store/oneshots.ts";
 import { showsThinking, type Settings } from "@scribe/core/store/settings.ts";
 import { ChatController } from "../chat/controller.ts";
 import { oneshotLeaveQuestions, type LeaveCheck } from "../chat/leave.ts";
+import { createWebProvider } from "../model/provider.ts";
 import type { WebSettingsPatch } from "../model/settings.ts";
 import type { OpenedSpace } from "../storage.ts";
 import { Chat, MARKDOWN_COMPONENTS } from "./Chat.tsx";
@@ -206,7 +207,7 @@ function OneshotChat({
     const ask = makeAskChannel();
     const activeOneshot: ActiveOneshot = { current: null, onRead: (plan) => callbacks.current.onActive(plan) };
     const controller = new ChatController({
-      provider: createProviderFromSettings(start),
+      provider: createWebProvider(start),
       ask,
       // No renderMarkdown: export_pdf, /pdf, and the prompt's PDF rules drop out.
       loadTurnContext: () => oneshotSetup(workspace, current.current, activeOneshot, { ask, names }),

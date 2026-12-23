@@ -4,7 +4,7 @@
  * fields with the same words and both enforce "never store keys".
  */
 import { keyFor } from "../platform/keys.ts";
-import { resolveProvider, testConnection, type ProviderFields } from "./openai.ts";
+import { resolveProvider, testConnection, type ProviderAdvice, type ProviderFields } from "./openai.ts";
 import type { ReasoningEffort } from "./types.ts";
 
 export type { ProviderFields };
@@ -57,6 +57,8 @@ export interface CheckOptions {
   timeoutMs?: number;
   /** Sent like a chat sends it, so a model that rejects it fails the check too. */
   reasoningEffort?: ReasoningEffort | undefined;
+  /** The host's words for a failure, as its chats give them. */
+  advice?: ProviderAdvice;
 }
 
 /**
@@ -66,7 +68,7 @@ export interface CheckOptions {
  */
 export async function checkProvider(
   fields: ProviderFields,
-  { timeoutMs = CHECK_TIMEOUT_MS, reasoningEffort }: CheckOptions = {},
+  { timeoutMs = CHECK_TIMEOUT_MS, reasoningEffort, advice }: CheckOptions = {},
 ): Promise<string | null> {
   const baseUrl = fields.baseUrl ?? "";
   const apiKeyEnv = fields.apiKeyEnv ?? "";
@@ -76,7 +78,7 @@ export async function checkProvider(
   // Aborting on timeout ends the request too, rather than leaving it open (and billed) behind the verdict.
   const signal = AbortSignal.timeout(timeoutMs);
   try {
-    await testConnection(resolveProvider(fields), { signal, ...(reasoningEffort ? { reasoningEffort } : {}) });
+    await testConnection({ ...resolveProvider(fields), ...(advice ? { advice } : {}) }, { signal, ...(reasoningEffort ? { reasoningEffort } : {}) });
     return null;
   } catch (error) {
     if (signal.aborted) return `No reply after ${timeoutMs / 1000} seconds. Check the base URL.`;
