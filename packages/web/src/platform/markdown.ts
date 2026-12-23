@@ -34,7 +34,9 @@ export const webMarkdown: MarkdownRenderer = (source, callbacks) => {
       node.children
         .map((row, index) =>
           callbacks.tr(
+            // Remark keeps cells past the header's last column; the page drops them.
             row.children
+              .slice(0, node.align?.length)
               .map((cell, column) => {
                 const meta = { align: node.align?.[column] ?? undefined };
                 return index === 0 ? callbacks.th(inside(cell), meta) : callbacks.td(inside(cell), meta);

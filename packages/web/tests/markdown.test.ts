@@ -35,6 +35,7 @@ Nobody knows ~~who~~ why. See [the wiki](https://example.com/x) or [notes][n].
 |:--|--:|:-:|
 | Ghoul | 22 | **bites** \\| claws |
 | Monk | 9 | <br>x |
+| Abbot | 30 | prays | extra |
 
 ---
 

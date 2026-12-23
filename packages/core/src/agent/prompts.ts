@@ -181,6 +181,9 @@ const ONESHOT_NO_PDF_RULES = `Saving to a file:
   yourself here, but the user can download any saved plan as a printable PDF:
   they open it under "Saved plans" and use the PDF button. If they ask for a
   PDF, tell them that, and offer to save the plan first if it isn't saved.
+- The PDF holds only what is saved. If a saved plan has changes agreed in chat
+  that aren't in it yet, save them with update_oneshot before pointing the
+  user at the button; asking for a PDF counts as asking to save them.
 `;
 
 /**
