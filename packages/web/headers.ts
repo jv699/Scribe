@@ -13,6 +13,7 @@ export const CSP: Record<string, string> = {
   "worker-src": "'self'",
   "style-src": "'self'",
   "img-src": "'self'",
+  "font-src": "'self'",
   // Any https address: the account's own host and the model provider are both
   // the user's choice. Loopback http is a model on their own machine (Ollama,
   // LM Studio). This does not limit where a script could send data; keeping
