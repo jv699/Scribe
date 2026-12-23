@@ -45,6 +45,8 @@ quiet; finished writing (the Story So Far, saved plans) on parchment. Each
 campaign has a cover, given by its folder name until one is picked in its
 settings. Titles are in Jacquard 24, a pixel blackletter the owner may still
 swap (one variable, `--title-font`). It is plain CSS, with no UI framework.
+The logo is the name in the same lettering with a flame for the i's dot, and a
+candle is the icon (the owner's pick of six, 2026-12-23).
 The terminal app keeps its own look.
 
 ## Research the plan rests on (December 2026)

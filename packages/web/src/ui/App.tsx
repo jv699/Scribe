@@ -226,7 +226,7 @@ export function App() {
       {/* Not while starting: someone already signed in would see it flash past. */}
       {state.kind !== "starting" && <SceneView scene={GATE} width={240} height={150} className="backdrop-scene" />}
       <header>
-        <Sprite name="wordmark" scale={2} label="Scribe" className="large" />
+        <Sprite name="wordmark" scale={3} label="Scribe" className="large" />
       </header>
       <main>
         {state.kind === "starting" && <p className="muted">Loading…</p>}

@@ -1,7 +1,7 @@
 /**
  * The web app's typefaces. Paper Mono (paper.design/mono) for everything that
  * is read: a variable font, weights 100 to 800, with no italic of its own (the
- * browser slants it). Jacquard 24, a pixel blackletter like the wordmark's, for
+ * browser slants it). Jacquard 24, the pixel blackletter the wordmark is drawn from, for
  * titles; the stylesheet's `--title-font` is the one place that asks for it.
  *
  * They are loaded here rather than by an `@font-face` in the stylesheet: Bun

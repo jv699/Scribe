@@ -38,8 +38,8 @@ strong { color: var(--text); }
 /* Pixel art, always at a whole-number scale (ui/Sprite.tsx), and landscapes, scaled to their box (ui/SceneView.tsx). */
 .sprite { display: inline-block; flex: none; vertical-align: top; background-repeat: no-repeat; image-rendering: pixelated; }
 .scene { display: block; image-rendering: pixelated; object-fit: cover; }
-/* Twice its size, on a screen too narrow for that: back to one. */
-@media (width < 19.5rem) { .sprite.large { zoom: 0.5; } }
+/* Three times its size, on a screen too narrow for that: back to twice. */
+@media (width < 20rem) { .sprite.large { zoom: calc(2 / 3); } }
 
 /* A title over a landscape. The box grows with a long title. */
 .cover-head { position: relative; display: flex; align-items: flex-end; background: var(--ink); }
@@ -142,7 +142,7 @@ ul.campaigns .latest::before { content: ""; display: block; height: 0.75rem; }
   background: var(--surface); border-right: 2px solid var(--line); scrollbar-width: thin;
 }
 .sidebar > * { flex-shrink: 0; }
-.sidebar-head { display: flex; align-items: center; justify-content: space-between; padding: 0.25rem 0.75rem 0; }
+.sidebar-head { display: flex; align-items: center; justify-content: space-between; padding: 0.25rem 0.75rem; }
 /* Takes what the app's own rows leave, down to a few rows; then the whole sidebar scrolls. */
 .sidebar .sidebar-page { flex: 1 1 0; min-height: 0; }
 .sidebar .sidebar-page:not(:empty) { min-height: 20rem; border-top: 2px dotted var(--line); padding-top: 0.75rem; }

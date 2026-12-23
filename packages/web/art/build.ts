@@ -4,7 +4,7 @@
  * the dev server nor the site's build has to run it; `tests/sprites.test.ts`
  * fails when it is out of date.
  */
-import { theme } from "@scribe/core/theme.ts";
+import { theme } from "../src/theme.ts";
 import { blank, draw, encodePng, packSheet, parseSprite, type Bitmap } from "./sprites.ts";
 
 const read = async (name: string) => parseSprite(name, await Bun.file(`${import.meta.dir}/sprites/${name}.txt`).text());
@@ -15,20 +15,20 @@ const ICONS = ["campaigns", "oneshot", "sources", "model", "characters", "story"
 /** Every generated file by name: a bitmap for a PNG, or text. */
 export async function buildArt(): Promise<{ images: Record<string, Bitmap>; code: Record<string, string> }> {
   const wordmark = await read("wordmark");
-  const tome = await read("tome-32");
-  const tomeSmall = await read("tome-16");
+  const candle = await read("candle-32");
+  const candleSmall = await read("candle-16");
   const icons: Record<string, Bitmap> = {};
   for (const name of ICONS) icons[name] = await read(`icon-${name}`);
-  const { sheet, places } = packSheet({ wordmark, tome, ...icons });
+  const { sheet, places } = packSheet({ wordmark, candle, ...icons });
 
   // A phone's home screen: it shows no transparency, and crops the corners.
   const touch = blank(180, 180, theme.background);
-  draw(touch, tome, 26, 26, 4);
+  draw(touch, candle, 10, 14, 5);
 
   const lines = Object.entries(places).map(([name, p]) => `  ${name}: { x: ${p.x}, y: ${p.y}, width: ${p.width}, height: ${p.height} },`);
   return {
     // The tab icon has a size of its own rather than being shrunk: 16px is drawn by hand.
-    images: { "sprites.png": sheet, "icon-16.png": tomeSmall, "icon-32.png": tome, "touch-icon.png": touch },
+    images: { "sprites.png": sheet, "icon-16.png": candleSmall, "icon-32.png": candle, "touch-icon.png": touch },
     code: {
       "sprites.ts": `// Written by \`bun run sprites\` from art/sprites/: don't edit it by hand.
 export const SHEET = { width: ${sheet.width}, height: ${sheet.height} };
