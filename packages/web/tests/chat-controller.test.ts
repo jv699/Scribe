@@ -126,6 +126,34 @@ describe("a turn", () => {
     expect(log.saved).toEqual(chat.messages);
   });
 
+  test("each thought sits above the reply or tool call it led to", async () => {
+    const reasoning = (delta: string): ChatEvent => ({ type: "reasoning", delta });
+    const rows = (chat: ChatController) =>
+      chat.rows().flatMap((r) => (r.kind === "activity" ? [r.activity.past] : r.kind === "message" && r.message.content ? [`${r.message.role}: ${r.message.content}`] : []));
+    const replies = (): Reply[] => [
+      [reasoning("Check first."), text("\n"), text("Let me look."), callTool("a", "read_session_notes")],
+      [reasoning("Now answer."), text("The "), text("plan.")],
+    ];
+
+    const chat = await makeChat({ provider: scriptedProvider(replies()) });
+    type(chat, "Plan it");
+    await settle(chat);
+    expect(rows(chat)).toEqual([
+      "user: Plan it",
+      "Thought",
+      "assistant: \nLet me look.",
+      "Read the session notes",
+      "tool: read_session_notes done",
+      "Thought",
+      "assistant: The plan.",
+    ]);
+
+    const plain = await makeChat({ provider: scriptedProvider(replies().slice(1)), tools: [] });
+    type(plain, "Hi");
+    await settle(plain);
+    expect(rows(plain)).toEqual(["user: Hi", "Thought", "assistant: The plan."]);
+  });
+
   test("resumes the saved conversation", async () => {
     const { store } = memoryLog([
       { role: "user", content: "hi" },

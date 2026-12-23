@@ -8,6 +8,7 @@ import type { ModelInfo } from "@scribe/core/provider/types.ts";
 import type { Settings } from "@scribe/core/store/settings.ts";
 import { forgetKey, hasKey, OPENROUTER_KEY_REF, PASTED_KEY_REF, setKey, useKeys, webKeySource } from "../model/keys.ts";
 import { disconnectOpenRouter, OPENROUTER_BASE_URL, startOpenRouterConnect } from "../model/openrouter.ts";
+import { WEB_ADVICE } from "../model/provider.ts";
 import { providerProblem, updateWebSettings, usesOpenRouter, type WebSettingsPatch } from "../model/settings.ts";
 
 /** How many matching OpenRouter models the picker lists at once; the filter narrows the rest. */
@@ -59,7 +60,7 @@ export function ModelSettings({ workspace, settings, onSaved, notice }: ModelSet
     setTest({ kind: "testing" });
     const failure = await checkProvider(
       { baseUrl: settings.baseUrl, model: settings.model, apiKeyEnv: settings.apiKeyEnv },
-      { reasoningEffort: settings.reasoningEffort },
+      { reasoningEffort: settings.reasoningEffort, advice: WEB_ADVICE },
     );
     if (run !== testRun.current) return;
     setTest(failure ? { kind: "failed", message: failure } : { kind: "ok" });

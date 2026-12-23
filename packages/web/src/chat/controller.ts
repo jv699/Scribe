@@ -416,8 +416,10 @@ export class ChatController {
   private appendStreamed(delta: string): void {
     this.endActivity();
     const last = this.messages[this.messages.length - 1];
-    if (last?.role === "assistant" && !last.tool_calls) last.content += delta;
-    else this.pushMessage({ role: "assistant", content: delta });
+    if (last?.role === "assistant" && !last.tool_calls) {
+      if (last.content.trim() === "") this.showLast(last);
+      last.content += delta;
+    } else this.pushMessage({ role: "assistant", content: delta });
     this.changed();
   }
 
@@ -425,6 +427,15 @@ export class ChatController {
     this.unsaved = true;
     this.messages.push(message);
     this.items.push({ kind: "message", message });
+  }
+
+  /**
+   * A reply is announced empty, before the thinking that leads to it. Its row
+   * goes last once it has text, so the thought reads above its reply.
+   */
+  private showLast(message: ChatMessage): void {
+    const at = this.items.findLastIndex((item) => item.kind === "message" && item.message === message);
+    if (at >= 0) this.items.push(...this.items.splice(at, 1));
   }
 
   private recordUsage(usage: UsageInfo): void {
