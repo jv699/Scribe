@@ -6,6 +6,8 @@
  */
 import { errorMessage } from "@scribe/core/format.ts";
 import type { ScribeFs } from "@scribe/core/platform/fs.ts";
+import { log, since } from "@scribe/core/platform/logger.ts";
+import { errorFields } from "../log.ts";
 import type { ExtractPdf } from "./extract.ts";
 import { pdfProblem, uploadSource } from "./upload.ts";
 
@@ -92,6 +94,8 @@ export async function runUploads(fs: ScribeFs, files: readonly File[], system: s
     }
     set(index, { kind: "reading", done: 0, total: 0 });
     let reading = true;
+    const started = performance.now();
+    const about = { bytes: file.size };
     try {
       const result = await uploadSource(
         fs,
@@ -109,11 +113,14 @@ export async function runUploads(fs: ScribeFs, files: readonly File[], system: s
       );
       const outcome = result.kind === "unchanged" ? "unchanged" : result.replaced ? "replaced" : "added";
       set(index, { kind: "done", outcome });
+      log("source.upload", { ...about, outcome, ms: since(started) });
       if (outcome !== "unchanged") deps.onSaved?.();
     } catch (error) {
       // Stopped while reading; a file stopped mid-save finishes saving and counts as done.
-      if (deps.signal?.aborted && reading) set(index, { kind: "stopped", started: true });
+      const stopped = deps.signal?.aborted === true && reading;
+      if (stopped) set(index, { kind: "stopped", started: true });
       else set(index, { kind: "failed", message: errorMessage(error) });
+      log("source.upload", { ...about, outcome: stopped ? "stopped" : "failed", reading, ms: since(started), ...(!stopped && errorFields(error)) });
     }
   }
   return items;
