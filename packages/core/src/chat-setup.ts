@@ -13,8 +13,8 @@ import type { ActiveOneshot } from "./agent/tools/types.ts";
 import { DEFAULT_NAMES_KEY_ENV } from "./names/behind-the-name.ts";
 import { makeNameService, type NameService } from "./names/index.ts";
 import type { MarkdownRenderer } from "./pdf.ts";
+import type { ChatLogStore } from "./chat/controller.ts";
 import type { Workspace } from "./platform/fs.ts";
-import type { ChatMessage } from "./provider/types.ts";
 import { loadCampaign, type Campaign } from "./store/campaigns.ts";
 import { loadChatLog, saveChatLog } from "./store/chat-log.ts";
 import type { Session } from "./store/sessions.ts";
@@ -35,11 +35,6 @@ export interface SetupDeps {
   ask?: AskChannel;
   /** The host's markdown parser for PDF export; without one, export_pdf drops out. */
   renderMarkdown?: MarkdownRenderer;
-}
-
-export interface ChatLog {
-  load(): Promise<ChatMessage[]>;
-  save(messages: ChatMessage[]): Promise<void>;
 }
 
 /**
@@ -100,7 +95,7 @@ function unattendedIfNoAsk(prompt: string, deps: SetupDeps): string {
 }
 
 /** A session's planning conversation on disk. Loading it also tells `names` what it already offered. */
-export function sessionChatLog(workspace: Workspace, campaign: Campaign, session: Session, names: NameService): ChatLog {
+export function sessionChatLog(workspace: Workspace, campaign: Campaign, session: Session, names: NameService): ChatLogStore {
   const campaigns = workspace.campaigns;
   return {
     load: async () => {

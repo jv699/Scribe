@@ -5,9 +5,10 @@ import { makeMainMenuScreen, type MainMenuView } from "./screens/main-menu.ts";
 import { makeCampaignWorkspaceScreen, sessionChatTitle, type SessionChatHost } from "./screens/campaign-workspace.ts";
 import { makeSettingsScreen } from "./screens/settings.ts";
 import { makeBenchScreen } from "./screens/bench.ts";
-import { makeChatScreen, type ChatEffort } from "./screens/chat.ts";
+import { makeChatScreen } from "./screens/chat.ts";
+import type { ChatEffort } from "@scribe/core/chat/controller.ts";
 import type { Screen } from "./screens/screen.ts";
-import { showsThinking, withThinking, type Settings, type ThinkingMode } from "@scribe/core/store/settings.ts";
+import { showsThinking, withThinking, type Settings } from "@scribe/core/store/settings.ts";
 import { loadSettingsWithStatus, saveReasoningEffort, saveSettings, saveThinking } from "./platform/settings-file.ts";
 import { createCampaign, listCampaigns, loadCampaign, type Campaign } from "@scribe/core/store/campaigns.ts";
 import { createProviderFromSettings, hostOf, listModelInfos, resolveProvider } from "@scribe/core/provider/openai.ts";
@@ -20,7 +21,7 @@ import type { Session } from "@scribe/core/store/sessions.ts";
 import type { Workspace } from "@scribe/core/platform/fs.ts";
 import { indexSources } from "@scribe/core/store/sources.ts";
 import { campaignCompletions, oneshotCompletions } from "@scribe/core/completions.ts";
-import { oneshotCommands, thinkingCommand, type ThinkingSetting } from "@scribe/core/commands.ts";
+import { oneshotCommands, thinkingCommand, type ChatThinkingMode, type ThinkingSetting } from "@scribe/core/commands.ts";
 import { logsDir, parseCli } from "./cli.ts";
 import { EXIT_FAILED, PIPED_WAIT_MS, readPiped, runPrint } from "./headless.ts";
 import { makeNames, oneshotSetup, sessionChatLog, sessionSetup } from "@scribe/core/chat-setup.ts";
@@ -143,9 +144,16 @@ void indexSources(workspace().sources).catch((error: unknown) => logError("sourc
 
 let currentScreen: Screen | null = null;
 
-function quitApp(): void {
-  currentScreen?.dispose?.();
+/** How long quitting waits for a chat's last save. */
+const QUIT_SAVE_MS = 2000;
+
+async function quitApp(): Promise<void> {
+  // Let the caller finish: a dialog that asked first still has itself to close.
+  await Promise.resolve();
+  const saved = currentScreen?.dispose?.();
   renderer.destroy();
+  // The process takes a save still on its way with it.
+  if (saved) await Promise.race([saved, new Promise((resolve) => setTimeout(resolve, QUIT_SAVE_MS))]);
   log("app.quit");
   // Only if it is still running: a failed write switches logging off.
   if (logFile && loggingEnabled()) console.log(`Debug log: ${logFile}`);
@@ -279,9 +287,9 @@ function makeChatOptions(): {
  * holds for the rest of the run even if the save fails), then only its key is
  * written, like /effort's.
  */
-function thinkingSetting(mode: ThinkingMode, where: string): ThinkingSetting {
+function thinkingSetting(mode: ChatThinkingMode): ThinkingSetting {
   return {
-    where,
+    mode,
     get: () => showsThinking(settings, mode),
     set: async (show) => {
       settings = withThinking(settings, mode, show);
@@ -312,7 +320,7 @@ async function showOneshotPlanner(): Promise<void> {
     completions: oneshotCompletions(work),
     commands: [
       ...oneshotCommands(work, activeOneshot, bunMarkdown),
-      thinkingCommand(thinkingSetting("oneshot", "the Drafting Table")),
+      thinkingCommand(thinkingSetting("oneshot")),
     ],
     onBack: () => navigate(showMainMenu),
   });
@@ -359,7 +367,7 @@ async function makeCampaignSessionChat(
     chatLog: sessionChatLog(work, campaign, session, names),
     ask,
     completions: campaignCompletions(work, campaign),
-    commands: [thinkingCommand(thinkingSetting("campaign", "campaign sessions"))],
+    commands: [thinkingCommand(thinkingSetting("campaign"))],
     isInputActive: host.isInputActive,
     onInputFocus: host.onInputFocus,
     onStateChange: host.onStateChange,

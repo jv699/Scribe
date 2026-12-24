@@ -3,8 +3,7 @@
  * before the app, so it is running before a key or a provider exists. The live
  * site's page (`src/index.html`) has no such line, so it logs nothing.
  */
-import { log, setLogger } from "@scribe/core/platform/logger.ts";
-import { errorFields } from "../src/log.ts";
+import { errorFields, log, setLogger } from "@scribe/core/platform/logger.ts";
 import { makeBrowserLogger, stackFrames } from "./browser-log.ts";
 import { DEV_LOG_PATH } from "./log-path.ts";
 

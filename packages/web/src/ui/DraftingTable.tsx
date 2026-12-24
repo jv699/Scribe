@@ -12,40 +12,29 @@
 import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { makeAskChannel } from "@scribe/core/agent/ask.ts";
 import type { ActiveOneshot } from "@scribe/core/agent/tools/types.ts";
-import { makeNames, oneshotSetup } from "@scribe/core/chat-setup.ts";
-import { oneshotCommands, thinkingCommand } from "@scribe/core/commands.ts";
+import { oneshotSetup } from "@scribe/core/chat-setup.ts";
+import { oneshotCommands } from "@scribe/core/commands.ts";
 import { oneshotCompletions } from "@scribe/core/completions.ts";
 import { errorMessage } from "@scribe/core/format.ts";
-import { modelOrDefault } from "@scribe/core/provider/openai.ts";
-import { findOneshot, listOneshots, readOneshotMap, type SavedOneshot } from "@scribe/core/store/oneshots.ts";
-import { showsThinking, type Settings } from "@scribe/core/store/settings.ts";
-import { ChatController } from "../chat/controller.ts";
+import { findOneshot, listOneshots, readOneshotMap, trashOneshot, type SavedOneshot } from "@scribe/core/store/oneshots.ts";
+import type { ChatController } from "@scribe/core/chat/controller.ts";
 import { oneshotLeaveQuestions, type LeaveCheck } from "../chat/leave.ts";
-import { createWebProvider } from "../model/provider.ts";
-import type { WebSettingsPatch } from "../model/settings.ts";
 import type { OpenedSpace } from "../storage.ts";
-import { Chat, MARKDOWN_COMPONENTS } from "./Chat.tsx";
-import { ChatActivity, modelBlocked, modelInfoFor, useLeaveCheck } from "./chat-shell.tsx";
+import { MARKDOWN_COMPONENTS } from "./Chat.tsx";
+import { ChatActivity, useLeaveCheck } from "./chat-shell.tsx";
 import { CopyButton } from "./CopyButton.tsx";
+import { DeleteButton } from "./DeleteButton.tsx";
 import { PdfButton } from "./PdfButton.tsx";
+import { ScribeChat, type ChatPageProps } from "./ScribeChat.tsx";
 import { SidebarSection, TopBarStatus, useCloseDrawer } from "./Shell.tsx";
 
 const TITLE = "Drafting Table";
 
-export interface DraftingTableProps {
+export interface DraftingTableProps extends ChatPageProps {
   space: OpenedSpace;
-  settings: Settings;
-  updateSettings: (patch: WebSettingsPatch) => Promise<void>;
-  /** Why a chat can't run right now, or null when it can. */
-  modelProblem: string | null;
-  /** The open chat, shared with the app so any way out asks first while it is mid-turn. */
-  chatRef: { current: ChatController | null };
   /** Set while mounted to what leaving would lose, so the app's buttons and the tab ask first. */
   leaveRef: { current: LeaveCheck | null };
-  onOpenModel: () => void;
-  onBack: () => void;
 }
 
 export function DraftingTable({ space, settings, updateSettings, modelProblem, chatRef, leaveRef, onOpenModel, onBack }: DraftingTableProps) {
@@ -107,6 +96,16 @@ export function DraftingTable({ space, settings, updateSettings, modelProblem, c
     [load],
   );
 
+  /**
+   * The conversation stays, and no longer names the plan as open. Its tools
+   * and /save re-read the plan, so they find it gone and save afresh.
+   */
+  const onDeleted = (slug: string) => {
+    setReading((current) => (current === slug ? null : current));
+    setActive((current) => (current?.slug === slug ? null : current));
+    void load();
+  };
+
   return (
     <>
       <SidebarSection label={TITLE}>
@@ -162,7 +161,9 @@ export function DraftingTable({ space, settings, updateSettings, modelProblem, c
             onBack={back}
           />
         </div>
-        {reading !== null && <PlanReader key={reading} space={space} slug={reading} onClose={() => setReading(null)} />}
+        {reading !== null && (
+          <PlanReader key={reading} space={space} slug={reading} onClose={() => setReading(null)} onDeleted={onDeleted} />
+        )}
       </div>
     </>
   );
@@ -170,104 +171,53 @@ export function DraftingTable({ space, settings, updateSettings, modelProblem, c
 
 function OneshotChat({
   space,
-  settings,
-  updateSettings,
-  chatRef,
-  onChat,
-  modelProblem,
-  title,
   onActive,
-  onOpenModel,
-  onBack,
-}: {
+  ...page
+}: ChatPageProps & {
   space: OpenedSpace;
-  settings: Settings;
-  updateSettings: (patch: WebSettingsPatch) => Promise<void>;
-  chatRef: { current: ChatController | null };
-  /** Told which controller is the conversation once it has loaded, and when it goes. */
   onChat: Dispatch<SetStateAction<ChatController | null>>;
-  modelProblem: string | null;
   title: string;
   onActive: (plan: SavedOneshot) => void;
-  onOpenModel: () => void;
-  onBack: () => void;
 }) {
-  const [chat, setChat] = useState<ChatController | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  // Effort and thinking change under an open chat; the chat reads the latest.
-  const current = useRef(settings);
-  current.current = settings;
-  const callbacks = useRef({ onActive, onBack });
-  callbacks.current = { onActive, onBack };
-
-  useEffect(() => {
-    const workspace = space.workspace;
-    const start = current.current;
-    const names = makeNames(start);
-    const ask = makeAskChannel();
-    const activeOneshot: ActiveOneshot = { current: null, onRead: (plan) => callbacks.current.onActive(plan) };
-    const controller = new ChatController({
-      provider: createWebProvider(start),
-      ask,
-      // No renderMarkdown: export_pdf, /pdf, and the prompt's PDF rules drop out.
-      loadTurnContext: () => oneshotSetup(workspace, current.current, activeOneshot, { ask, names }),
-      completions: oneshotCompletions(workspace),
-      commands: [
-        ...oneshotCommands(workspace, activeOneshot),
-        thinkingCommand({
-          where: "the Drafting Table",
-          get: () => showsThinking(current.current, "oneshot"),
-          set: (show) => updateSettings({ showThinkingOneshot: show }),
-        }),
-      ],
-      effort: {
-        get: () => current.current.reasoningEffort,
-        set: (effort) => updateSettings({ reasoningEffort: effort }),
-      },
-      showThinking: showsThinking(start, "oneshot"),
-      modelInfo: modelInfoFor(start),
-      onBack: () => callbacks.current.onBack(),
-    });
-    let live = true;
-    controller.start().then(
-      () => {
-        if (!live) return;
-        chatRef.current = controller;
-        setChat(controller);
-        onChat(controller);
-      },
-      (e) => live && setError(`Couldn't start the Drafting Table: ${errorMessage(e)}`),
-    );
-    return () => {
-      live = false;
-      if (chatRef.current === controller) chatRef.current = null;
-      onChat((current) => (current === controller ? null : current));
-      controller.dispose();
-    };
-    // One chat per visit: settings are read through `current`, not rebuilt on.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [space]);
-
-
-  if (error) return <p className="error">{error}</p>;
-  if (!chat) return <p className="muted">Loading…</p>;
+  const { workspace } = space;
   return (
-    <Chat
-      chat={chat}
-      title={title}
-      model={modelOrDefault(settings.model)}
+    <ScribeChat
+      {...page}
+      mode="oneshot"
+      setup={({ settings, names, ask }) => {
+        const activeOneshot: ActiveOneshot = { current: null, onRead: onActive };
+        return {
+          // No renderMarkdown: export_pdf, /pdf, and the prompt's PDF rules drop out.
+          loadTurnContext: () => oneshotSetup(workspace, settings(), activeOneshot, { ask, names }),
+          completions: oneshotCompletions(workspace),
+          commands: oneshotCommands(workspace, activeOneshot),
+        };
+      }}
       emptyHint="Describe what you have in mind and Scribe will help shape it. Type / for commands (/save keeps the plan in your account, /map draws it) and @ to bring in a saved plan."
-      blocked={modelBlocked(modelProblem, onOpenModel)}
+      loading="Loading…"
+      failed="Couldn't start the Drafting Table"
     />
   );
 }
 
 /** A saved plan as it is in the account now, with its drawn map if it has one. */
-function PlanReader({ space, slug, onClose }: { space: OpenedSpace; slug: string; onClose: () => void }) {
+function PlanReader({
+  space,
+  slug,
+  onClose,
+  onDeleted,
+}: {
+  space: OpenedSpace;
+  slug: string;
+  onClose: () => void;
+  onDeleted: (slug: string) => void;
+}) {
   const fs = space.workspace.oneshots;
   const [state, setState] = useState<
     { kind: "loading" } | { kind: "missing" } | { kind: "failed"; message: string } | { kind: "ready"; plan: SavedOneshot; map: string | null }
   >({ kind: "loading" });
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -286,6 +236,21 @@ function PlanReader({ space, slug, onClose }: { space: OpenedSpace; slug: string
     void load();
   }, [load]);
 
+  const remove = async (plan: SavedOneshot, hasMap: boolean) => {
+    const [what, it] = hasMap ? ["The plan and its map move", "them"] : ["The plan moves", "it"];
+    const question = `Delete "${plan.displayName}"? ${what} to a trash folder in your account. The only way to get ${it} back is to download everything from Your data.`;
+    if (!window.confirm(question)) return;
+    setDeleting(true);
+    setDeleteError(null);
+    try {
+      await trashOneshot(fs, plan);
+      onDeleted(plan.slug);
+    } catch (e) {
+      setDeleteError(`Couldn't delete this plan: ${errorMessage(e)}`);
+      setDeleting(false);
+    }
+  };
+
   return (
     <section className="plan-reader">
       <div className="buttons">
@@ -300,9 +265,11 @@ function PlanReader({ space, slug, onClose }: { space: OpenedSpace; slug: string
           <>
             <CopyButton text={state.plan.body} label="Copy plan as markdown" />
             <PdfButton plan={state.plan} map={state.map} />
+            <DeleteButton label="Delete plan" disabled={deleting} onClick={() => void remove(state.plan, state.map !== null)} />
           </>
         )}
       </div>
+      {deleteError && <p className="error">{deleteError}</p>}
       {state.kind === "loading" && <p className="muted">Loading…</p>}
       {state.kind === "missing" && <p className="error">This plan isn't in your account any more.</p>}
       {state.kind === "failed" && <p className="error">Couldn't read this plan: {state.message}</p>}

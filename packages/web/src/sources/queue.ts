@@ -6,8 +6,7 @@
  */
 import { errorMessage } from "@scribe/core/format.ts";
 import type { ScribeFs } from "@scribe/core/platform/fs.ts";
-import { log, since } from "@scribe/core/platform/logger.ts";
-import { errorFields } from "../log.ts";
+import { errorFields, log, since } from "@scribe/core/platform/logger.ts";
 import type { ExtractPdf } from "./extract.ts";
 import { pdfProblem, uploadSource } from "./upload.ts";
 

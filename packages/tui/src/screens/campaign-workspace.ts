@@ -16,7 +16,8 @@ import { createSession, listSessions, type Session } from "@scribe/core/store/se
 import type { Campaign } from "@scribe/core/store/campaigns.ts";
 import type { ScribeFs } from "@scribe/core/platform/fs.ts";
 import { theme } from "../theme.ts";
-import type { ChatScreen, ChatState } from "./chat.ts";
+import type { ChatScreen } from "./chat.ts";
+import type { ChatState } from "@scribe/core/chat/controller.ts";
 import {
   makeCampaignSettingsPane,
   makeCharactersPane,
@@ -234,18 +235,19 @@ export async function makeCampaignWorkspaceScreen(
     view.node.destroyRecursively();
   }
 
-  function disposeActiveChat(): void {
+  function disposeActiveChat(): void | Promise<void> {
     chatGeneration++;
     const chat = activeChat;
     activeChat = null;
     activeSessionNumber = null;
     activeChatState = "idle";
+    const saved = chat?.dispose?.();
     if (chat) {
-      chat.dispose?.();
       rightPane.remove(chat.node);
       chat.node.destroyRecursively();
     }
     if (!disposed) refreshSessionOptions();
+    return saved;
   }
 
   function focusSidebar(target: "sessions" | "destinations" = sidebarFocus): void {
@@ -547,8 +549,9 @@ export async function makeCampaignWorkspaceScreen(
       renderer.root.remove(sessionDialog.layer);
       sessionDialog.layer.destroyRecursively();
       disposeActiveView();
-      disposeActiveChat();
+      const saved = disposeActiveChat();
       clearAuxiliary();
+      return saved;
     },
   };
 }

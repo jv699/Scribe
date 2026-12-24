@@ -31,6 +31,8 @@ export interface TranscriptActivity {
    * the transcript doesn't jump. Hidden or shown with the rest by `setShowReasoning`.
    */
   setReasoning(text: string): void;
+  /** Take the row away, and its block with it when nothing else is in it. */
+  remove(): void;
 }
 
 /** A bold line on its own: how OpenAI-family models title each part of their reasoning summary. */
@@ -300,7 +302,8 @@ export function makeTranscript(renderer: CliRenderer, options: TranscriptOptions
     });
     tailBox.add(tailText);
     activityNode.add(tailBox);
-    openGroup.add(activityNode);
+    const group = openGroup;
+    group.add(activityNode);
     liveShimmers.add(shimmer);
 
     let label = `${present}…`;
@@ -336,6 +339,18 @@ export function makeTranscript(renderer: CliRenderer, options: TranscriptOptions
         reasoningText = text;
         title = readHeadline(text);
         paint();
+      },
+      remove(): void {
+        if (activityNode.isDestroyed) return;
+        settled = true;
+        liveShimmers.delete(shimmer);
+        shimmer.stop();
+        reasoningViews.delete(paint);
+        group.remove(activityNode);
+        activityNode.destroyRecursively();
+        if (group.getChildrenCount() > 0) return;
+        if (openGroup === group) openGroup = null;
+        removeEntry(entries.findIndex((entry) => entry.node === group.parent));
       },
     };
   }

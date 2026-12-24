@@ -15,6 +15,17 @@ import {
 } from "@opentui/core";
 import { showConfirmDialog } from "../components/confirm-dialog.ts";
 import { enableSelectMouse, makeButton, makeButtonRow, makeTextField, tabWalk, TEXT_FIELD_KEYS } from "../components/ui.ts";
+import {
+  campaignDetails,
+  characterDirty,
+  characterDraft,
+  characterProblem,
+  cleanCharacter,
+  cleanDetails,
+  detailsDirty,
+  detailsProblem,
+  storyDirty,
+} from "@scribe/core/campaign-edits.ts";
 import { plural } from "@scribe/core/format.ts";
 import { createMarkdownSyntaxStyle } from "../markdown-style.ts";
 import {
@@ -210,21 +221,15 @@ export async function makeCharactersPane(
   }
 
   function draft(): CharacterInput {
-    return {
-      name: nameInput?.value.trim() ?? "",
-      className: classInput?.value.trim() ?? "",
-      description: descriptionInput?.plainText.trim() ?? "",
-    };
+    return cleanCharacter({
+      name: nameInput?.value ?? "",
+      className: classInput?.value ?? "",
+      description: descriptionInput?.plainText ?? "",
+    });
   }
 
   function dirty(): boolean {
-    if (editing === undefined || !baseline) return false;
-    const value = draft();
-    return (
-      value.name !== baseline.name ||
-      value.className !== baseline.className ||
-      value.description !== baseline.description
-    );
+    return editing !== undefined && baseline !== null && characterDirty(draft(), baseline);
   }
 
   function renderList(selectedPath?: string): void {
@@ -299,11 +304,7 @@ export async function makeCharactersPane(
 
   function renderEditor(character: Character | null): void {
     editing = character;
-    baseline = {
-      name: character?.name ?? "",
-      className: character?.className ?? "",
-      description: character?.description ?? "",
-    };
+    baseline = characterDraft(character);
     const box = new BoxRenderable(renderer, { width: "100%", height: "100%", flexDirection: "column" });
     box.add(title(renderer, character ? `Edit ${character.name}` : "Add Character"));
     box.add(label(renderer, "Name"));
@@ -341,8 +342,10 @@ export async function makeCharactersPane(
     if (editing === undefined || !lifecycle.beginSaving()) return;
     try {
       const value = draft();
-      if (value.name === "") {
-        status.content = "Name is required";
+      const problem = characterProblem(value);
+      if (problem) {
+        status.fg = theme.danger;
+        status.content = problem;
         nameInput?.focus();
         return;
       }
@@ -488,7 +491,7 @@ export function makeStoryPane(renderer: CliRenderer, options: PaneOptions): Camp
   }
 
   function dirty(): boolean {
-    return editor !== null && editor.plainText.trim() !== baseline.trim();
+    return editor !== null && storyDirty(editor.plainText, baseline);
   }
 
   async function save(status: TextRenderable): Promise<void> {
@@ -540,19 +543,15 @@ export function makeStoryPane(renderer: CliRenderer, options: PaneOptions): Camp
   };
 }
 
-function campaignDetails(campaign: Campaign): CampaignDetails {
-  return {
-    name: campaign.name,
-    system: campaign.system,
-    shortDescription: campaign.shortDescription,
-    description: campaign.description,
-    planningPreferences: campaign.planningPreferences,
-  };
+/** Without the cover, which only the web app edits: left out, a save neither checks nor changes it. */
+function editedDetails(campaign: Campaign): CampaignDetails {
+  const { cover: _, ...details } = campaignDetails(campaign);
+  return details;
 }
 
 export function makeCampaignSettingsPane(renderer: CliRenderer, options: PaneOptions): CampaignPane {
   const root = paneRoot(renderer);
-  let baseline = campaignDetails(options.campaign);
+  let baseline = editedDetails(options.campaign);
   root.add(title(renderer, "Campaign Settings"));
 
   const scroll = new ScrollBoxRenderable(renderer, { width: "100%", flexGrow: 1, scrollY: true });
@@ -598,33 +597,34 @@ export function makeCampaignSettingsPane(renderer: CliRenderer, options: PaneOpt
   shortInput.on(InputRenderableEvents.ENTER, () => backgroundInput.focus());
 
   function draft(): CampaignDetails {
-    return {
-      name: nameInput.value.trim(),
-      system: systemInput.value.trim(),
-      shortDescription: shortInput.value.trim(),
-      description: backgroundInput.plainText.trim(),
-      planningPreferences: preferencesInput.plainText.trim(),
-    };
+    return cleanDetails({
+      name: nameInput.value,
+      system: systemInput.value,
+      shortDescription: shortInput.value,
+      description: backgroundInput.plainText,
+      planningPreferences: preferencesInput.plainText,
+    });
   }
 
   function dirty(): boolean {
-    const value = draft();
-    return (Object.keys(value) as Array<keyof CampaignDetails>).some((key) => value[key] !== baseline[key]);
+    return detailsDirty(draft(), baseline);
   }
 
   async function save(): Promise<void> {
     if (!lifecycle.beginSaving()) return;
     try {
       const value = draft();
-      if (value.name === "") {
-        status.content = "Name is required";
+      const problem = detailsProblem(value);
+      if (problem) {
+        status.fg = theme.danger;
+        status.content = problem;
         nameInput.focus();
         return;
       }
       status.fg = theme.textMuted;
       status.content = "Saving…";
       await updateCampaignDetails(options.campaigns, options.campaign, value, baseline);
-      baseline = campaignDetails(options.campaign);
+      baseline = editedDetails(options.campaign);
       options.onCampaignChange?.();
       status.fg = theme.textMuted;
       status.content = "Saved";

@@ -7,6 +7,9 @@
 /** The questions to ask, in order, before leaving the open page; empty when nothing would be lost. */
 export type LeaveCheck = () => string[];
 
+/** Asked before any way out of a chat while a turn is in flight. */
+export const LEAVE_MID_TURN = "Scribe is still replying. Leave and stop it? What it has done so far is kept.";
+
 /** Before leaving the Drafting Table mid-turn: its conversation has no log, so stopping loses all of it. */
 export const ONESHOT_LEAVE_MID_TURN =
   "Scribe is still replying. Leave the Drafting Table and stop it? This conversation isn't saved and will be gone; saved plans are kept.";

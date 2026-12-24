@@ -7,7 +7,7 @@
 import { AgentLimitError, dropUnfinishedAssistant, runAgent } from "@scribe/core/agent/loop.ts";
 import { toolLabel } from "@scribe/core/agent/tools/index.ts";
 import type { ActiveOneshot } from "@scribe/core/agent/tools/types.ts";
-import { makeNames, oneshotSetup, sessionChatLog, sessionSetup, type AgentSetup, type ChatLog } from "@scribe/core/chat-setup.ts";
+import { makeNames, oneshotSetup, sessionChatLog, sessionSetup, type AgentSetup } from "@scribe/core/chat-setup.ts";
 import { combinePrompt, type OutputFormat } from "./cli.ts";
 import { errorMessage, plural } from "@scribe/core/format.ts";
 import { log, since } from "./log.ts";
@@ -16,6 +16,7 @@ import { nodeWorkspace } from "./platform/node-workspace.ts";
 import type { ScribeFs, Workspace } from "@scribe/core/platform/fs.ts";
 import { baseUrlProblem, keyVarUnsetProblem } from "@scribe/core/provider/check.ts";
 import { createProviderFromSettings, resolveProvider } from "@scribe/core/provider/openai.ts";
+import type { ChatLogStore } from "@scribe/core/chat/controller.ts";
 import type { ChatMessage, ChatProvider, UsageInfo } from "@scribe/core/provider/types.ts";
 import { listCampaigns, type Campaign } from "@scribe/core/store/campaigns.ts";
 import { listSessions, type Session } from "@scribe/core/store/sessions.ts";
@@ -80,7 +81,7 @@ class InvalidRequest extends Error {}
 interface Target {
   agent: PrintResult["agent"];
   setup: AgentSetup;
-  chatLog?: ChatLog;
+  chatLog?: ChatLogStore;
   campaign?: Campaign;
   session?: Session;
 }

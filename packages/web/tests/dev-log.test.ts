@@ -6,7 +6,7 @@ import { listModelInfos } from "@scribe/core/provider/openai.ts";
 import { log, NO_LOGGER, registerSecret, setLogger } from "@scribe/core/platform/logger.ts";
 import { makeBrowserLogger, stackFrames, type BrowserLogger } from "../dev/browser-log.ts";
 import { openDevLog, wantsContent } from "../dev/log-file.ts";
-import { ChatController } from "../src/chat/controller.ts";
+import { ChatController } from "@scribe/core/chat/controller.ts";
 import { openSpaceWorkspace } from "../src/platform/atproto-fs.ts";
 import { loggedRecords } from "../src/platform/logged-records.ts";
 import { makeFakeSpace } from "./helpers/fake-space.ts";

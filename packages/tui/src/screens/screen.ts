@@ -10,6 +10,9 @@ export interface Screen {
    * A screen that asks first returns "handled" and calls `quit` once confirmed.
    */
   handleInterrupt?: (quit: () => void) => "handled" | "quit";
-  /** Detach listeners / remove dialog layers before the node is destroyed. */
-  dispose?: () => void;
+  /**
+   * Detach listeners / remove dialog layers before the node is destroyed. The
+   * promise, if any, is a save still on its way: only quitting waits for it.
+   */
+  dispose?: () => void | Promise<void>;
 }

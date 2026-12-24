@@ -1,6 +1,9 @@
-import { baseName, joinPath, type ScribeFs } from "../platform/fs.ts";
+import { baseName, dirName, joinPath, type ScribeFs } from "../platform/fs.ts";
+import { log } from "../platform/logger.ts";
+import { chatLogPath, type ChatLogMode } from "./chat-log.ts";
+import { freeName, markdownNames, moveToTrash, readMarkdownFiles } from "./files.ts";
 import { parseFrontmatter, serializeFrontmatter, updateFrontmatterFile } from "./frontmatter.ts";
-import { slugify, today, uniqueName } from "./naming.ts";
+import { slugify, today } from "./naming.ts";
 import { assertCampaignUpdatable, updateCampaignMeta, type Campaign } from "./campaigns.ts";
 
 export type SessionStatus = "planning" | "ready" | "played";
@@ -16,6 +19,7 @@ export interface Session {
 
 const SESSIONS_DIR = "sessions";
 const TRASH_DIR = ".scribe/trash";
+const LOG_MODES: readonly ChatLogMode[] = ["plan", "report"];
 const VALID_STATUSES: readonly SessionStatus[] = ["planning", "ready", "played"];
 
 function sessionFromMarkdown(path: string, content: string): Session {
@@ -38,12 +42,7 @@ export async function createSession(fs: ScribeFs, campaign: Campaign, title: str
   await assertCampaignUpdatable(fs, campaign);
   const number = campaign.nextSession;
   const sessionsDir = joinPath(campaign.dir, SESSIONS_DIR);
-  const existing = (await fs.list(sessionsDir)).map((entry) => entry.name);
-  const fileName = uniqueName(
-    `${String(number).padStart(3, "0")}-${slugify(title)}`,
-    existing,
-    { ext: ".md", separator: "-" },
-  );
+  const fileName = await freeName(fs, sessionsDir, `${String(number).padStart(3, "0")}-${slugify(title)}`, ".md");
   const path = joinPath(sessionsDir, fileName);
 
   const body = `# ${title}\n\n## Plan\n\n\n## Outcome\n`;
@@ -59,24 +58,8 @@ export async function createSession(fs: ScribeFs, campaign: Campaign, title: str
 }
 
 export async function listSessions(fs: ScribeFs, campaign: Campaign): Promise<Session[]> {
-  const sessionsDir = joinPath(campaign.dir, SESSIONS_DIR);
-  let entries;
-  try {
-    entries = await fs.list(sessionsDir);
-  } catch {
-    return [];
-  }
-  const sessions: Session[] = [];
-  for (const entry of entries) {
-    if (entry.kind !== "file" || !entry.name.endsWith(".md")) continue;
-    const path = joinPath(sessionsDir, entry.name);
-    try {
-      const read = await fs.readText(path);
-      if (read) sessions.push(sessionFromMarkdown(path, read.text));
-    } catch {
-      // Keep readable sessions when one entry fails.
-    }
-  }
+  const files = await readMarkdownFiles(fs, joinPath(campaign.dir, SESSIONS_DIR));
+  const sessions = files.map((file) => sessionFromMarkdown(file.path, file.text));
   return sessions.sort((a, b) => a.number - b.number);
 }
 
@@ -88,10 +71,7 @@ export async function listSessions(fs: ScribeFs, campaign: Campaign): Promise<Se
 export async function latestSession(fs: ScribeFs, campaign: Campaign): Promise<Session | null> {
   const sessionsDir = joinPath(campaign.dir, SESSIONS_DIR);
   const numberOf = (name: string) => Number.parseInt(name, 10) || 0;
-  const [newest] = (await fs.list(sessionsDir))
-    .filter((entry) => entry.kind === "file" && entry.name.endsWith(".md"))
-    .map((entry) => entry.name)
-    .sort((a, b) => numberOf(b) - numberOf(a) || (a < b ? 1 : -1));
+  const [newest] = (await markdownNames(fs, sessionsDir)).sort((a, b) => numberOf(b) - numberOf(a) || (a < b ? 1 : -1));
   if (newest === undefined) return null;
   const path = joinPath(sessionsDir, newest);
   const read = await fs.readText(path);
@@ -119,6 +99,29 @@ export async function writeSessionNotes(fs: ScribeFs, session: Session, body: st
   await updateFrontmatterFile(fs, session.path, (data) => ({ data, body }));
 }
 
+/**
+ * Soft-delete a session with its conversations, into the campaign's trash.
+ * The notes go first: they are what makes it a session. A conversation that
+ * can't follow (a linked log, a dropped connection) stays in `.scribe/`,
+ * where nothing shows it, since a session number is never given out twice.
+ * Conversations are stored by number, so one that another session shares (two
+ * files hand-edited to the same number) stays with that session.
+ */
 export async function trashSession(fs: ScribeFs, campaign: Campaign, session: Session): Promise<void> {
-  await fs.move(session.path, joinPath(campaign.dir, TRASH_DIR, baseName(session.path)));
+  // By listing, not reading: a long file can be a download, which could fail half-way through a delete.
+  const isFile = async (path: string) =>
+    (await fs.list(dirName(path))).some((entry) => entry.kind === "file" && entry.name === baseName(path));
+  if (!(await isFile(session.path))) throw new Error(`${baseName(session.path)} doesn't exist`);
+  const trashDir = joinPath(campaign.dir, TRASH_DIR);
+
+  await moveToTrash(fs, session.path, trashDir);
+  if ((await listSessions(fs, campaign)).some((other) => other.number === session.number)) return;
+  for (const mode of LOG_MODES) {
+    try {
+      const path = chatLogPath(campaign.dir, session.number, mode);
+      if (await isFile(path)) await moveToTrash(fs, path, trashDir);
+    } catch (error) {
+      log("session.trash-chat-failed", { session: session.number, mode, errorName: error instanceof Error ? error.name : "unknown" });
+    }
+  }
 }

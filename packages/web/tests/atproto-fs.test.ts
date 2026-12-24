@@ -2,6 +2,9 @@ import { describe, expect, test } from "bun:test";
 import { ConflictError, type Workspace } from "@scribe/core/platform/fs.ts";
 import { describeScribeFsContract } from "@scribe/core/testing/fs-contract.ts";
 import { describeStoreContract } from "@scribe/core/testing/store-contract.ts";
+import { createCampaign } from "@scribe/core/store/campaigns.ts";
+import { saveChatLog } from "@scribe/core/store/chat-log.ts";
+import { createSession, trashSession, writeSessionNotes } from "@scribe/core/store/sessions.ts";
 import { openSpaceWorkspace, recordKeyFor } from "../src/platform/atproto-fs.ts";
 import { memoryBlobCache } from "../src/platform/blob-cache.ts";
 import { INLINE_TEXT_LIMIT } from "../src/platform/nsid.ts";
@@ -66,6 +69,26 @@ describe("atproto backend", () => {
     await expect(workspace.oneshots.writeText("ritual.md", "mine", { expected: null })).rejects.toBeInstanceOf(ConflictError);
     expect(space.snapshot().map(({ path, record }) => [path, record.text])).toEqual([["oneshots/ritual.md", "theirs"]]);
     expect((await workspace.oneshots.readText("ritual.md"))?.text).toBe("theirs");
+  });
+
+  test("deleting a session takes along notes and a conversation too long to be inline, without downloading them", async () => {
+    const space = makeFakeSpace();
+    const long = "x".repeat(INLINE_TEXT_LIMIT + 1);
+    const first = (await openSpaceWorkspace(space)).workspace.campaigns;
+    const campaign = await createCampaign(first, { name: "CoS", system: "5e", description: "" });
+    const session = await createSession(first, campaign, "One");
+    await writeSessionNotes(first, session, long);
+    await saveChatLog(first, campaign.dir, 1, "plan", [{ role: "user", content: long }]);
+
+    // A new page: nothing is cached, and every download would fail.
+    const { workspace } = await openSpaceWorkspace(space);
+    space.getBlob = () => Promise.reject(new Error("network down"));
+    await trashSession(workspace.campaigns, campaign, session);
+    expect((await workspace.campaigns.list("CoS/.scribe")).map((entry) => entry.name)).toEqual(["trash"]);
+    expect((await workspace.campaigns.list("CoS/.scribe/trash")).map((entry) => entry.name).sort()).toEqual([
+      "001-one.md",
+      "plan-session-001.jsonl",
+    ]);
   });
 
   test("large text goes to a blob and round-trips; text at the limit stays inline", async () => {

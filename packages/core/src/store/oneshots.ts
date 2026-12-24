@@ -1,6 +1,7 @@
 import { errorMessage } from "../format.ts";
 import { isScribePlanPdf } from "../pdf.ts";
 import { UnsafePathError, baseName, dirName, joinPath, type ScribeFs } from "../platform/fs.ts";
+import { freeName, readMarkdownFiles } from "./files.ts";
 import { parseFrontmatter, serializeFrontmatter, updateFrontmatterFile } from "./frontmatter.ts";
 import { createUniqueMarkdown, slugify, today } from "./naming.ts";
 
@@ -15,6 +16,8 @@ export const ONESHOT_MAP_SUFFIX = ".map.md";
 function isOneshotMap(fileName: string, data: Record<string, string>): boolean {
   return fileName.endsWith(ONESHOT_MAP_SUFFIX) && data["plan"] === fileName.slice(0, -ONESHOT_MAP_SUFFIX.length);
 }
+
+const TRASH_DIR = ".scribe/trash";
 
 export interface OneshotInput {
   title: string;
@@ -42,34 +45,11 @@ export function unslugOneshot(fileName: string): string {
 }
 
 export async function listOneshots(fs: ScribeFs): Promise<SavedOneshot[]> {
-  let entries;
-  try {
-    entries = await fs.list("");
-  } catch {
-    return [];
-  }
-
   const oneshots: SavedOneshot[] = [];
-  for (const entry of entries) {
-    if (entry.kind !== "file" || !entry.name.endsWith(".md")) continue;
-    const path = entry.name;
-
-    try {
-      // The read checks the entry again: the listing can be stale.
-      const read = await fs.readText(path);
-      if (!read) continue;
-      const { data, body } = parseFrontmatter(read.text);
-      if (isOneshotMap(entry.name, data)) continue;
-      oneshots.push({
-        slug: entry.name.slice(0, -3),
-        displayName: unslugOneshot(entry.name),
-        path,
-        data,
-        body,
-      });
-    } catch {
-      // Keep readable documents when one entry fails.
-    }
+  for (const { name, path, text } of await readMarkdownFiles(fs, "")) {
+    const { data, body } = parseFrontmatter(text);
+    if (isOneshotMap(name, data)) continue;
+    oneshots.push({ slug: name.slice(0, -3), displayName: unslugOneshot(name), path, data, body });
   }
   return oneshots.sort((a, b) => a.displayName.localeCompare(b.displayName) || a.slug.localeCompare(b.slug));
 }
@@ -175,6 +155,29 @@ export async function writeOneshotPdf(fs: ScribeFs, saved: SavedOneshot, bytes: 
   await assertPlanExists(fs, saved);
   await fs.writeBytes(path, bytes);
   return path;
+}
+
+/**
+ * Soft-delete a plan, with the map and PDF Scribe made of it: left behind, a
+ * map would show up on the next plan saved under the same name. Each deletion
+ * gets a folder of its own, `.scribe/trash/<slug>/` (or `-2`, `-3`…), so the
+ * files keep their names and moving them back restores the plan, map included.
+ * Files at those names that aren't Scribe's stay where they are. The plan goes
+ * last, so a failure part-way leaves it listed and the deletion can be retried.
+ */
+export async function trashOneshot(fs: ScribeFs, saved: SavedOneshot): Promise<void> {
+  await assertPlanExists(fs, saved);
+  const moving: string[] = [];
+  const mapPath = besidePlan(saved, ONESHOT_MAP_SUFFIX);
+  const map = await readExisting(fs, mapPath);
+  if (map !== null && isOneshotMap(baseName(mapPath), parseFrontmatter(map).data)) moving.push(mapPath);
+  const pdfPath = besidePlan(saved, ".pdf");
+  const pdf = await readExisting(fs, pdfPath);
+  if (pdf !== null && isScribePlanPdf(pdf, saved.slug)) moving.push(pdfPath);
+  moving.push(saved.path);
+
+  const folder = joinPath(TRASH_DIR, await freeName(fs, TRASH_DIR, saved.slug));
+  for (const path of moving) await fs.move(path, joinPath(folder, baseName(path)));
 }
 
 /** Save a new plan as `<slug>.md` (or `-2`, `-3`…); returns its logical path. */

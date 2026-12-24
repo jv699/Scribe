@@ -1,4 +1,4 @@
-import { LEAVE_MID_TURN } from "../src/chat/controller.ts";
+import { LEAVE_MID_TURN } from "../src/chat/leave.ts";
 import { describe, expect, test } from "bun:test";
 import { ConflictError } from "@scribe/core/platform/fs.ts";
 import {
@@ -8,24 +8,17 @@ import {
   updateCampaignDetails,
   type Campaign,
 } from "@scribe/core/store/campaigns.ts";
+import { campaignDetails } from "@scribe/core/campaign-edits.ts";
 import { createCharacter, updateCharacter } from "@scribe/core/store/characters.ts";
 import {
   CAMPAIGN_GONE,
-  campaignDetails,
-  characterDirty,
-  characterDraft,
-  characterProblem,
-  cleanCharacter,
-  cleanDetails,
-  detailsDirty,
-  detailsProblem,
+  deleteSessionQuestion,
   discardQuestion,
   isConflict,
   leaveQuestions,
   reloadCampaign,
   rereadCampaign,
   saveFailure,
-  storyDirty,
 } from "../src/campaign/panes.ts";
 import { openSpaceWorkspace } from "../src/platform/atproto-fs.ts";
 import { makeFakeSpace } from "./helpers/fake-space.ts";
@@ -44,6 +37,15 @@ async function storyFromElsewhere(fake: ReturnType<typeof makeFakeSpace>, campai
   const changed = current.replace(/## The Story So Far\n\n/, `## The Story So Far\n\n${story}\n`);
   await fake.otherDevice.writeText(`campaigns/${campaign.dir}/campaign.md`, changed);
 }
+
+describe("deleting a session", () => {
+  test("names the session, and says what happens to a turn only when one is running", () => {
+    const idle = deleteSessionQuestion({ number: 3, title: "The Bell Tower" }, false);
+    expect(idle).toStartWith('Delete session 3, "The Bell Tower"? Its notes and conversation move to a trash folder');
+    expect(idle).toContain("Story So Far stays");
+    expect(deleteSessionQuestion({ number: 3, title: "The Bell Tower" }, true)).toContain("Scribe is still working in it");
+  });
+});
 
 describe("leaving a view or the chat", () => {
   test("nothing unsaved and no turn running: nothing to ask", () => {
@@ -65,42 +67,6 @@ describe("leaving a view or the chat", () => {
 
   test("showing a view over a busy chat doesn't ask: the chat keeps running, hidden", () => {
     expect(leaveQuestions({ unsaved: null, stopsChat: false, chatBusy: true })).toEqual([]);
-  });
-});
-
-describe("unsaved edits", () => {
-  test("a character draft is dirty only when a trimmed field differs", () => {
-    const baseline = characterDraft({ name: "Ireena", className: "Noble", description: "Haunted.", path: "x", revision: "1" });
-    expect(characterDirty({ ...baseline, name: " Ireena " }, baseline)).toBe(false);
-    expect(characterDirty({ ...baseline, description: "Haunted.\n\n" }, baseline)).toBe(false);
-    expect(characterDirty({ ...baseline, className: "Cleric" }, baseline)).toBe(true);
-  });
-
-  test("a new character starts empty and is dirty once anything is typed", () => {
-    const baseline = characterDraft(null);
-    expect(baseline).toEqual({ name: "", className: "", description: "" });
-    expect(characterDirty(baseline, baseline)).toBe(false);
-    expect(characterDirty({ ...baseline, description: "x" }, baseline)).toBe(true);
-  });
-
-  test("a character needs a name", () => {
-    expect(characterProblem({ name: "  ", className: "", description: "" })).toBe("Give the character a name.");
-    expect(characterProblem({ name: "Van Richten", className: "", description: "" })).toBeNull();
-    expect(cleanCharacter({ name: " A ", className: " B ", description: "\nC\n" })).toEqual({ name: "A", className: "B", description: "C" });
-  });
-
-  test("the story is dirty when it differs beyond surrounding whitespace", () => {
-    expect(storyDirty("The party arrived.\n", "The party arrived.")).toBe(false);
-    expect(storyDirty("The party left.", "The party arrived.")).toBe(true);
-  });
-
-  test("campaign details are dirty when any trimmed field differs, and need a name", async () => {
-    const { campaign } = await openCampaign();
-    const baseline = campaignDetails(campaign);
-    expect(detailsDirty({ ...baseline, name: `${baseline.name} ` }, baseline)).toBe(false);
-    expect(detailsDirty({ ...baseline, planningPreferences: "Short sessions." }, baseline)).toBe(true);
-    expect(detailsProblem({ ...baseline, name: " " })).toBe("Give the campaign a name.");
-    expect(cleanDetails({ ...baseline, system: " 5e " }).system).toBe("5e");
   });
 });
 
