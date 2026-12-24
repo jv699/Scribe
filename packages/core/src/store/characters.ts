@@ -1,7 +1,8 @@
 import { baseName, dirName, joinPath, type ScribeFs } from "../platform/fs.ts";
 import { assertCampaignFolder, type Campaign } from "./campaigns.ts";
+import { freeName, moveToTrash, readMarkdownFiles } from "./files.ts";
 import { parseFrontmatter, serializeFrontmatter } from "./frontmatter.ts";
-import { slugify, uniqueName } from "./naming.ts";
+import { slugify } from "./naming.ts";
 
 export interface Character {
   name: string;
@@ -47,24 +48,8 @@ async function readUnchanged(fs: ScribeFs, character: Character, action: string)
 }
 
 export async function listCharacters(fs: ScribeFs, campaign: Campaign): Promise<Character[]> {
-  const charactersDir = joinPath(campaign.dir, CHARACTERS_DIR);
-  let entries;
-  try {
-    entries = await fs.list(charactersDir);
-  } catch {
-    return [];
-  }
-  const characters: Character[] = [];
-  for (const entry of entries) {
-    if (entry.kind !== "file" || !entry.name.endsWith(".md")) continue;
-    const path = joinPath(charactersDir, entry.name);
-    try {
-      const read = await fs.readText(path);
-      if (read) characters.push(characterFromMarkdown(path, read.text, read.version));
-    } catch {
-      // Keep readable characters when one entry fails.
-    }
-  }
+  const files = await readMarkdownFiles(fs, joinPath(campaign.dir, CHARACTERS_DIR));
+  const characters = files.map((file) => characterFromMarkdown(file.path, file.text, file.version));
   return characters.sort(
     (a, b) => a.name.localeCompare(b.name) || a.path.length - b.path.length || a.path.localeCompare(b.path),
   );
@@ -74,9 +59,7 @@ export async function createCharacter(fs: ScribeFs, campaign: Campaign, input: C
   await assertCampaignFolder(fs, campaign);
   const charactersDir = joinPath(campaign.dir, CHARACTERS_DIR);
   await fs.makeDir(charactersDir);
-  const existing = (await fs.list(charactersDir)).map((entry) => entry.name);
-  const base = slugify(input.name) || "character";
-  const fileName = uniqueName(base, existing, { ext: ".md", separator: "-" });
+  const fileName = await freeName(fs, charactersDir, slugify(input.name) || "character", ".md");
   const path = joinPath(charactersDir, fileName);
   const content = serializeFrontmatter({ name: input.name, class: input.className }, `${input.description.trim()}\n`);
   const version = await fs.writeText(path, content, { expected: null });
@@ -103,11 +86,5 @@ export async function updateCharacter(
 export async function trashCharacter(fs: ScribeFs, campaign: Campaign, character: Character): Promise<void> {
   await assertCharacterPath(fs, campaign, character.path);
   await readUnchanged(fs, character, "removing");
-  const trashDir = joinPath(campaign.dir, ".scribe", "trash", CHARACTERS_DIR);
-  await fs.makeDir(trashDir);
-  const existing = (await fs.list(trashDir)).map((entry) => entry.name);
-  const original = baseName(character.path);
-  const stem = original.endsWith(".md") ? original.slice(0, -3) : original;
-  const target = uniqueName(stem, existing, { ext: ".md", separator: "-" });
-  await fs.move(character.path, joinPath(trashDir, target));
+  await moveToTrash(fs, character.path, joinPath(campaign.dir, ".scribe", "trash", CHARACTERS_DIR));
 }

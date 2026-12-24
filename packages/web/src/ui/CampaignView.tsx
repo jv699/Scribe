@@ -18,50 +18,33 @@ import {
   type FormEvent,
   type SetStateAction,
 } from "react";
-import { makeAskChannel } from "@scribe/core/agent/ask.ts";
-import { makeNames, sessionChatLog, sessionSetup } from "@scribe/core/chat-setup.ts";
-import { thinkingCommand } from "@scribe/core/commands.ts";
+import { sessionChatLog, sessionSetup } from "@scribe/core/chat-setup.ts";
 import { campaignCompletions } from "@scribe/core/completions.ts";
 import { errorMessage } from "@scribe/core/format.ts";
-import { modelOrDefault } from "@scribe/core/provider/openai.ts";
 import type { Campaign } from "@scribe/core/store/campaigns.ts";
 import { createSession, listSessions, trashSession, type Session } from "@scribe/core/store/sessions.ts";
-import { showsThinking, type Settings } from "@scribe/core/store/settings.ts";
 import { deleteSessionQuestion, leaveQuestions, PANE_LABELS, type PaneName } from "../campaign/panes.ts";
-import { ChatController } from "../chat/controller.ts";
+import type { ChatController } from "../chat/controller.ts";
 import type { LeaveCheck } from "../chat/leave.ts";
-import { createWebProvider } from "../model/provider.ts";
-import type { WebSettingsPatch } from "../model/settings.ts";
 import type { OpenedSpace } from "../storage.ts";
 import { CampaignSettingsPane, CharactersPane, StoryPane, type CampaignPaneProps } from "./CampaignPanes.tsx";
-import { Chat } from "./Chat.tsx";
-import { ChatActivity, modelBlocked, modelInfoFor, useLeaveCheck } from "./chat-shell.tsx";
+import { ChatActivity, useLeaveCheck } from "./chat-shell.tsx";
 import { DeleteButton } from "./DeleteButton.tsx";
 import { CoverView } from "./SceneView.tsx";
 import { Sprite } from "./Sprite.tsx";
+import { ScribeChat, type ChatPageProps } from "./ScribeChat.tsx";
 import { SidebarSection, TopBarStatus, useCloseDrawer } from "./Shell.tsx";
-
-type UpdateSettings = (patch: WebSettingsPatch) => Promise<void>;
 
 /** What the page shows: the open session's chat, or one of the campaign views. */
 type Pane = "chat" | PaneName;
 
 const PANES: PaneName[] = ["characters", "story", "settings"];
 
-export interface CampaignViewProps {
+export interface CampaignViewProps extends ChatPageProps {
   space: OpenedSpace;
   campaign: Campaign;
-  settings: Settings;
-  /** Save some settings; rejects when they couldn't be saved. */
-  updateSettings: UpdateSettings;
-  /** Why a chat can't run right now (no model chosen, key not connected), or null when it can. */
-  modelProblem: string | null;
-  /** The open chat, shared with the app so any way out asks first while it is mid-turn. */
-  chatRef: { current: ChatController | null };
   /** Set while mounted to what leaving the campaign would lose, so the app's buttons and the tab ask first. */
   leaveRef: { current: LeaveCheck | null };
-  onOpenModel: () => void;
-  onBack: () => void;
 }
 
 export function CampaignView({
@@ -299,111 +282,36 @@ function SessionChat({
   space,
   campaign,
   session,
-  settings,
-  updateSettings,
-  chatRef,
-  onChat,
-  modelProblem,
-  onOpenModel,
-  onBack,
   onDelete,
   deleteDisabled,
-}: {
+  ...page
+}: ChatPageProps & {
   space: OpenedSpace;
   campaign: Campaign;
   session: Session;
-  settings: Settings;
-  updateSettings: UpdateSettings;
-  chatRef: { current: ChatController | null };
-  /** Told which controller is this session's once it has loaded, and when it goes. */
   onChat: Dispatch<SetStateAction<ChatController | null>>;
-  modelProblem: string | null;
-  onOpenModel: () => void;
-  onBack: () => void;
   onDelete: () => void;
   deleteDisabled: boolean;
 }) {
-  const [chat, setChat] = useState<ChatController | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  // Effort and thinking change under an open chat; the chat reads the latest.
-  const current = useRef(settings);
-  current.current = settings;
-  const back = useRef(onBack);
-  back.current = onBack;
-
-  useEffect(() => {
-    const workspace = space.workspace;
-    const start = current.current;
-    const names = makeNames(start);
-    const ask = makeAskChannel();
-    const controller = new ChatController({
-      provider: createWebProvider(start),
-      ask,
-      loadTurnContext: () => sessionSetup(workspace, current.current, campaign, session, { names, ask }),
-      chatLog: sessionChatLog(workspace, campaign, session, names),
-      completions: campaignCompletions(workspace, campaign),
-      commands: [
-        thinkingCommand({
-          where: "campaign sessions",
-          get: () => showsThinking(current.current, "campaign"),
-          set: (show) => updateSettings({ showThinkingCampaign: show }),
-        }),
-      ],
-      effort: {
-        get: () => current.current.reasoningEffort,
-        set: (effort) => updateSettings({ reasoningEffort: effort }),
-      },
-      showThinking: showsThinking(start, "campaign"),
-      modelInfo: modelInfoFor(start),
-      onBack: () => back.current(),
-    });
-    const key = `${campaign.dir}#${session.number}`;
-    let live = true;
-    // A turn stopped by leaving this session may still be saving: load after it lands.
-    (settling.get(key) ?? Promise.resolve()).then(() => controller.start()).then(
-      () => {
-        if (!live) return;
-        chatRef.current = controller;
-        setChat(controller);
-        onChat(controller);
-      },
-      (e) => live && setError(`Couldn't load this session's conversation: ${errorMessage(e)}`),
-    );
-    return () => {
-      live = false;
-      if (chatRef.current === controller) chatRef.current = null;
-      onChat((current) => (current === controller ? null : current));
-      const done = controller.stop();
-      settling.set(key, done);
-      void done.then(() => {
-        if (settling.get(key) === done) settling.delete(key);
-      });
-    };
-    // One chat per session: settings are read through `current`, not rebuilt on.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [space, campaign.dir, session.number]);
-
-
-  if (error) return <p className="error">{error}</p>;
-  if (!chat) return <p className="muted">Loading the conversation…</p>;
+  const { workspace } = space;
   return (
-    <Chat
-      chat={chat}
+    <ScribeChat
+      {...page}
+      mode="campaign"
+      savedAs={`${campaign.dir}#${session.number}`}
+      setup={({ settings, names, ask }) => ({
+        loadTurnContext: () => sessionSetup(workspace, settings(), campaign, session, { names, ask }),
+        chatLog: sessionChatLog(workspace, campaign, session, names),
+        completions: campaignCompletions(workspace, campaign),
+      })}
       title={`Session ${session.number}: ${session.title}`}
-      model={modelOrDefault(settings.model)}
       emptyHint="Plan this session with Scribe. Type / for commands, or @ to mention a session or the campaign summary."
-      blocked={modelBlocked(modelProblem, onOpenModel)}
       actions={<DeleteButton label="Delete session" disabled={deleteDisabled} onClick={onDelete} />}
+      loading="Loading the conversation…"
+      failed="Couldn't load this session's conversation"
     />
   );
 }
-
-/**
- * Per session (`<campaign folder>#<number>`): the save a chat that was just
- * left still owes, so the next chat for that session loads what it saved
- * rather than racing it. Resolves once it has landed (or failed).
- */
-const settling = new Map<string, Promise<void>>();
 
 /** The New session button, which becomes its form. In the sidebar, and in the page of a campaign with no sessions. */
 function NewSession({ onCreate, buttonClass }: { onCreate: (title: string) => Promise<void>; buttonClass?: string }) {

@@ -154,7 +154,7 @@ describe("/thinking", () => {
       setShowThinking: (show) => void shown.push(show),
     };
     const command = thinkingCommand({
-      where: "campaign sessions",
+      mode: "campaign",
       get: () => value,
       set: async (show) => {
         value = show;

@@ -1,14 +1,13 @@
 /**
  * The campaign workspace's views (Characters, Story So Far, campaign
- * settings) with no DOM: what counts as an unsaved edit, how a refused save
- * is worded, what to ask before leaving, and re-reading the campaign. The
- * React panes in `ui/CampaignPanes.tsx` render these; the terminal app's
- * `screens/campaign-views.ts` is the behavior they port.
+ * settings) with no DOM: how a refused save is worded, what to ask before
+ * leaving, and re-reading the campaign. The React panes in
+ * `ui/CampaignPanes.tsx` render these. What counts as an edit is core's
+ * (`campaign-edits.ts`), shared with the terminal app.
  */
 import { errorMessage } from "@scribe/core/format.ts";
 import { ConflictError } from "@scribe/core/platform/fs.ts";
-import { loadCampaign, type Campaign, type CampaignDetails } from "@scribe/core/store/campaigns.ts";
-import type { Character, CharacterInput } from "@scribe/core/store/characters.ts";
+import { loadCampaign, type Campaign } from "@scribe/core/store/campaigns.ts";
 import type { Session } from "@scribe/core/store/sessions.ts";
 import { LEAVE_MID_TURN } from "../chat/controller.ts";
 import type { OpenedSpace } from "../storage.ts";
@@ -48,79 +47,6 @@ export function deleteSessionQuestion(session: Pick<Session, "number" | "title">
     "Its notes and conversation move to a trash folder in your account. The only way to get them back is to download everything from Your data.",
     `Anything already added to ${PANE_LABELS.story} stays there.`,
   ].join(" ");
-}
-
-// Characters
-
-export function characterDraft(character: Character | null): CharacterInput {
-  return {
-    name: character?.name ?? "",
-    className: character?.className ?? "",
-    description: character?.description ?? "",
-  };
-}
-
-/** What a save sends: fields trimmed, as the terminal app does. */
-export function cleanCharacter(draft: CharacterInput): CharacterInput {
-  return { name: draft.name.trim(), className: draft.className.trim(), description: draft.description.trim() };
-}
-
-/** Edits that differ only in surrounding whitespace are no edits: that is all a save would change. */
-export function characterDirty(draft: CharacterInput, baseline: CharacterInput): boolean {
-  const a = cleanCharacter(draft);
-  const b = cleanCharacter(baseline);
-  return a.name !== b.name || a.className !== b.className || a.description !== b.description;
-}
-
-export function characterProblem(draft: CharacterInput): string | null {
-  return draft.name.trim() === "" ? "Give the character a name." : null;
-}
-
-// Story So Far
-
-export function storyDirty(draft: string, baseline: string): boolean {
-  return draft.trim() !== baseline.trim();
-}
-
-// Campaign settings
-
-export const DETAIL_KEYS = ["name", "system", "shortDescription", "description", "planningPreferences", "cover"] as const satisfies ReadonlyArray<
-  keyof CampaignDetails
->;
-
-/** The settings view edits every detail, the cover included. */
-export type EditedDetails = Required<CampaignDetails>;
-
-export function campaignDetails(campaign: Campaign): EditedDetails {
-  return {
-    name: campaign.name,
-    system: campaign.system,
-    shortDescription: campaign.shortDescription,
-    description: campaign.description,
-    planningPreferences: campaign.planningPreferences,
-    cover: campaign.cover,
-  };
-}
-
-export function cleanDetails(draft: EditedDetails): EditedDetails {
-  return {
-    name: draft.name.trim(),
-    system: draft.system.trim(),
-    shortDescription: draft.shortDescription.trim(),
-    description: draft.description.trim(),
-    planningPreferences: draft.planningPreferences.trim(),
-    cover: draft.cover,
-  };
-}
-
-export function detailsDirty(draft: EditedDetails, baseline: EditedDetails): boolean {
-  const a = cleanDetails(draft);
-  const b = cleanDetails(baseline);
-  return DETAIL_KEYS.some((key) => a[key] !== b[key]);
-}
-
-export function detailsProblem(draft: EditedDetails): string | null {
-  return draft.name.trim() === "" ? "Give the campaign a name." : null;
 }
 
 // Saving

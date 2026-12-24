@@ -10,6 +10,7 @@ import type { ActiveOneshot } from "./agent/tools/types.ts";
 import { errorMessage } from "./format.ts";
 import type { MarkdownRenderer } from "./pdf.ts";
 import type { Workspace } from "./platform/fs.ts";
+import type { ThinkingMode } from "./store/settings.ts";
 
 /** What a slash command can do to the chat it runs in. */
 export interface ChatCommandContext {
@@ -30,10 +31,17 @@ export interface ChatCommand {
   run(chat: ChatCommandContext): void | Promise<void>;
 }
 
-/** A "show thinking" setting as /thinking sees it: where it applies, and how to read and save it. */
+/** The chats with /thinking, and where each says its setting applies. */
+const THINKING_PLACES = {
+  campaign: "campaign sessions",
+  oneshot: "the Drafting Table",
+} as const satisfies Partial<Record<ThinkingMode, string>>;
+
+export type ChatThinkingMode = keyof typeof THINKING_PLACES;
+
+/** A "show thinking" setting as /thinking sees it: which one, and how to read and save it. */
 export interface ThinkingSetting {
-  /** Where the setting applies, for the confirmation: "campaign sessions". */
-  where: string;
+  mode: ChatThinkingMode;
   get(): boolean;
   /**
    * Takes effect at once for the whole app (later chats too), then saves;
@@ -49,6 +57,7 @@ export interface ThinkingSetting {
  * since a reply's reasoning is exactly what someone may want to hide.
  */
 export function thinkingCommand(setting: ThinkingSetting): ChatCommand {
+  const where = THINKING_PLACES[setting.mode];
   return {
     name: "thinking",
     description: "Show or hide the model's reasoning",
@@ -59,10 +68,10 @@ export function thinkingCommand(setting: ThinkingSetting): ChatCommand {
       const state = show ? "shown" : "hidden";
       try {
         await setting.set(show);
-        chat.notice(`Thinking is now ${state} in ${setting.where}.`);
+        chat.notice(`Thinking is now ${state} in ${where}.`);
       } catch (error) {
         chat.notice(
-          `Thinking is now ${state} in ${setting.where} until Scribe restarts — the setting couldn't be saved: ${errorMessage(error)}`,
+          `Thinking is now ${state} in ${where} until Scribe restarts — the setting couldn't be saved: ${errorMessage(error)}`,
           "danger",
         );
       }
