@@ -9,6 +9,7 @@ import { errorMessage } from "@scribe/core/format.ts";
 import { ConflictError } from "@scribe/core/platform/fs.ts";
 import { loadCampaign, type Campaign, type CampaignDetails } from "@scribe/core/store/campaigns.ts";
 import type { Character, CharacterInput } from "@scribe/core/store/characters.ts";
+import type { Session } from "@scribe/core/store/sessions.ts";
 import { LEAVE_MID_TURN } from "../chat/controller.ts";
 import type { OpenedSpace } from "../storage.ts";
 
@@ -37,6 +38,16 @@ export function leaveQuestions(options: { unsaved: string | null; stopsChat: boo
   if (options.unsaved) questions.push(discardQuestion(options.unsaved));
   if (options.stopsChat && options.chatBusy) questions.push(LEAVE_MID_TURN);
   return questions;
+}
+
+/** What to ask before deleting a session, whose chat a delete stops first. */
+export function deleteSessionQuestion(session: Pick<Session, "number" | "title">, chatBusy: boolean): string {
+  return [
+    `Delete session ${session.number}, "${session.title}"?`,
+    ...(chatBusy ? ["Scribe is still working in it, and will be stopped."] : []),
+    "Its notes and conversation move to a trash folder in your account. The only way to get them back is to download everything from Your data.",
+    `Anything already added to ${PANE_LABELS.story} stays there.`,
+  ].join(" ");
 }
 
 // Characters

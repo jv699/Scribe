@@ -19,6 +19,7 @@ import {
   cleanDetails,
   detailsDirty,
   detailsProblem,
+  deleteSessionQuestion,
   discardQuestion,
   isConflict,
   leaveQuestions,
@@ -44,6 +45,15 @@ async function storyFromElsewhere(fake: ReturnType<typeof makeFakeSpace>, campai
   const changed = current.replace(/## The Story So Far\n\n/, `## The Story So Far\n\n${story}\n`);
   await fake.otherDevice.writeText(`campaigns/${campaign.dir}/campaign.md`, changed);
 }
+
+describe("deleting a session", () => {
+  test("names the session, and says what happens to a turn only when one is running", () => {
+    const idle = deleteSessionQuestion({ number: 3, title: "The Bell Tower" }, false);
+    expect(idle).toStartWith('Delete session 3, "The Bell Tower"? Its notes and conversation move to a trash folder');
+    expect(idle).toContain("Story So Far stays");
+    expect(deleteSessionQuestion({ number: 3, title: "The Bell Tower" }, true)).toContain("Scribe is still working in it");
+  });
+});
 
 describe("leaving a view or the chat", () => {
   test("nothing unsaved and no turn running: nothing to ask", () => {

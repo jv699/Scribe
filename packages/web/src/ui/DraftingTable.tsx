@@ -19,7 +19,7 @@ import { oneshotCommands, thinkingCommand } from "@scribe/core/commands.ts";
 import { oneshotCompletions } from "@scribe/core/completions.ts";
 import { errorMessage } from "@scribe/core/format.ts";
 import { modelOrDefault } from "@scribe/core/provider/openai.ts";
-import { findOneshot, listOneshots, readOneshotMap, type SavedOneshot } from "@scribe/core/store/oneshots.ts";
+import { findOneshot, listOneshots, readOneshotMap, trashOneshot, type SavedOneshot } from "@scribe/core/store/oneshots.ts";
 import { showsThinking, type Settings } from "@scribe/core/store/settings.ts";
 import { ChatController } from "../chat/controller.ts";
 import { oneshotLeaveQuestions, type LeaveCheck } from "../chat/leave.ts";
@@ -29,6 +29,7 @@ import type { OpenedSpace } from "../storage.ts";
 import { Chat, MARKDOWN_COMPONENTS } from "./Chat.tsx";
 import { ChatActivity, modelBlocked, modelInfoFor, useLeaveCheck } from "./chat-shell.tsx";
 import { CopyButton } from "./CopyButton.tsx";
+import { DeleteButton } from "./DeleteButton.tsx";
 import { PdfButton } from "./PdfButton.tsx";
 import { SidebarSection, TopBarStatus, useCloseDrawer } from "./Shell.tsx";
 
@@ -107,6 +108,16 @@ export function DraftingTable({ space, settings, updateSettings, modelProblem, c
     [load],
   );
 
+  /**
+   * The conversation stays, and no longer names the plan as open. Its tools
+   * and /save re-read the plan, so they find it gone and save afresh.
+   */
+  const onDeleted = (slug: string) => {
+    setReading((current) => (current === slug ? null : current));
+    setActive((current) => (current?.slug === slug ? null : current));
+    void load();
+  };
+
   return (
     <>
       <SidebarSection label={TITLE}>
@@ -162,7 +173,9 @@ export function DraftingTable({ space, settings, updateSettings, modelProblem, c
             onBack={back}
           />
         </div>
-        {reading !== null && <PlanReader key={reading} space={space} slug={reading} onClose={() => setReading(null)} />}
+        {reading !== null && (
+          <PlanReader key={reading} space={space} slug={reading} onClose={() => setReading(null)} onDeleted={onDeleted} />
+        )}
       </div>
     </>
   );
@@ -263,11 +276,23 @@ function OneshotChat({
 }
 
 /** A saved plan as it is in the account now, with its drawn map if it has one. */
-function PlanReader({ space, slug, onClose }: { space: OpenedSpace; slug: string; onClose: () => void }) {
+function PlanReader({
+  space,
+  slug,
+  onClose,
+  onDeleted,
+}: {
+  space: OpenedSpace;
+  slug: string;
+  onClose: () => void;
+  onDeleted: (slug: string) => void;
+}) {
   const fs = space.workspace.oneshots;
   const [state, setState] = useState<
     { kind: "loading" } | { kind: "missing" } | { kind: "failed"; message: string } | { kind: "ready"; plan: SavedOneshot; map: string | null }
   >({ kind: "loading" });
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -286,6 +311,21 @@ function PlanReader({ space, slug, onClose }: { space: OpenedSpace; slug: string
     void load();
   }, [load]);
 
+  const remove = async (plan: SavedOneshot, hasMap: boolean) => {
+    const [what, it] = hasMap ? ["The plan and its map move", "them"] : ["The plan moves", "it"];
+    const question = `Delete "${plan.displayName}"? ${what} to a trash folder in your account. The only way to get ${it} back is to download everything from Your data.`;
+    if (!window.confirm(question)) return;
+    setDeleting(true);
+    setDeleteError(null);
+    try {
+      await trashOneshot(fs, plan);
+      onDeleted(plan.slug);
+    } catch (e) {
+      setDeleteError(`Couldn't delete this plan: ${errorMessage(e)}`);
+      setDeleting(false);
+    }
+  };
+
   return (
     <section className="plan-reader">
       <div className="buttons">
@@ -300,9 +340,11 @@ function PlanReader({ space, slug, onClose }: { space: OpenedSpace; slug: string
           <>
             <CopyButton text={state.plan.body} label="Copy plan as markdown" />
             <PdfButton plan={state.plan} map={state.map} />
+            <DeleteButton label="Delete plan" disabled={deleting} onClick={() => void remove(state.plan, state.map !== null)} />
           </>
         )}
       </div>
+      {deleteError && <p className="error">{deleteError}</p>}
       {state.kind === "loading" && <p className="muted">Loading…</p>}
       {state.kind === "missing" && <p className="error">This plan isn't in your account any more.</p>}
       {state.kind === "failed" && <p className="error">Couldn't read this plan: {state.message}</p>}
