@@ -1,4 +1,4 @@
-import { baseName, joinPath, type ScribeFs } from "../platform/fs.ts";
+import { baseName, dirName, joinPath, type ScribeFs } from "../platform/fs.ts";
 import { log } from "../platform/logger.ts";
 import { chatLogPath, type ChatLogMode } from "./chat-log.ts";
 import { parseFrontmatter, serializeFrontmatter, updateFrontmatterFile } from "./frontmatter.ts";
@@ -131,7 +131,10 @@ export async function writeSessionNotes(fs: ScribeFs, session: Session, body: st
  * files hand-edited to the same number) stays with that session.
  */
 export async function trashSession(fs: ScribeFs, campaign: Campaign, session: Session): Promise<void> {
-  if (!(await fs.readText(session.path))) throw new Error(`${baseName(session.path)} doesn't exist`);
+  // By listing, not reading: a long file can be a download, which could fail half-way through a delete.
+  const isFile = async (path: string) =>
+    (await fs.list(dirName(path))).some((entry) => entry.kind === "file" && entry.name === baseName(path));
+  if (!(await isFile(session.path))) throw new Error(`${baseName(session.path)} doesn't exist`);
   const trashDir = joinPath(campaign.dir, TRASH_DIR);
   const trashed = (await fs.list(trashDir)).map((entry) => entry.name);
   const moveToTrash = (path: string, ext: string) =>
@@ -142,7 +145,7 @@ export async function trashSession(fs: ScribeFs, campaign: Campaign, session: Se
   for (const mode of LOG_MODES) {
     try {
       const path = chatLogPath(campaign.dir, session.number, mode);
-      if (await fs.readText(path)) await moveToTrash(path, ".jsonl");
+      if (await isFile(path)) await moveToTrash(path, ".jsonl");
     } catch (error) {
       log("session.trash-chat-failed", { session: session.number, mode, errorName: error instanceof Error ? error.name : "unknown" });
     }
