@@ -5,7 +5,8 @@ import { makeMainMenuScreen, type MainMenuView } from "./screens/main-menu.ts";
 import { makeCampaignWorkspaceScreen, sessionChatTitle, type SessionChatHost } from "./screens/campaign-workspace.ts";
 import { makeSettingsScreen } from "./screens/settings.ts";
 import { makeBenchScreen } from "./screens/bench.ts";
-import { makeChatScreen, type ChatEffort } from "./screens/chat.ts";
+import { makeChatScreen } from "./screens/chat.ts";
+import type { ChatEffort } from "@scribe/core/chat/controller.ts";
 import type { Screen } from "./screens/screen.ts";
 import { showsThinking, withThinking, type Settings } from "@scribe/core/store/settings.ts";
 import { loadSettingsWithStatus, saveReasoningEffort, saveSettings, saveThinking } from "./platform/settings-file.ts";
@@ -143,9 +144,16 @@ void indexSources(workspace().sources).catch((error: unknown) => logError("sourc
 
 let currentScreen: Screen | null = null;
 
-function quitApp(): void {
-  currentScreen?.dispose?.();
+/** How long quitting waits for a chat's last save. */
+const QUIT_SAVE_MS = 2000;
+
+async function quitApp(): Promise<void> {
+  // Let the caller finish: a dialog that asked first still has itself to close.
+  await Promise.resolve();
+  const saved = currentScreen?.dispose?.();
   renderer.destroy();
+  // The process takes a save still on its way with it.
+  if (saved) await Promise.race([saved, new Promise((resolve) => setTimeout(resolve, QUIT_SAVE_MS))]);
   log("app.quit");
   // Only if it is still running: a failed write switches logging off.
   if (logFile && loggingEnabled()) console.log(`Debug log: ${logFile}`);

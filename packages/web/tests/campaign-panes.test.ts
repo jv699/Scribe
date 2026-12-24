@@ -1,4 +1,4 @@
-import { LEAVE_MID_TURN } from "../src/chat/controller.ts";
+import { LEAVE_MID_TURN } from "../src/chat/leave.ts";
 import { describe, expect, test } from "bun:test";
 import { ConflictError } from "@scribe/core/platform/fs.ts";
 import {

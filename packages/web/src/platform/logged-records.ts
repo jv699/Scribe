@@ -3,8 +3,7 @@
  * took, and how it failed. A file is named by its record key, a hash of its
  * path; the path itself holds campaign names, so it is logged only as content.
  */
-import { log, logContent, since } from "@scribe/core/platform/logger.ts";
-import { errorFields } from "../log.ts";
+import { errorFields, log, logContent, since } from "@scribe/core/platform/logger.ts";
 import type { FileRecord, SpaceRecords } from "./records.ts";
 
 async function timed<T>(op: string, about: Record<string, unknown>, run: () => Promise<T>, found?: (result: T) => Record<string, unknown>): Promise<T> {

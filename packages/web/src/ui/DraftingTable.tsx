@@ -18,7 +18,7 @@ import { oneshotCommands } from "@scribe/core/commands.ts";
 import { oneshotCompletions } from "@scribe/core/completions.ts";
 import { errorMessage } from "@scribe/core/format.ts";
 import { findOneshot, listOneshots, readOneshotMap, trashOneshot, type SavedOneshot } from "@scribe/core/store/oneshots.ts";
-import type { ChatController } from "../chat/controller.ts";
+import type { ChatController } from "@scribe/core/chat/controller.ts";
 import { oneshotLeaveQuestions, type LeaveCheck } from "../chat/leave.ts";
 import type { OpenedSpace } from "../storage.ts";
 import { MARKDOWN_COMPONENTS } from "./Chat.tsx";

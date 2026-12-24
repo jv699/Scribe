@@ -24,7 +24,7 @@ import { errorMessage } from "@scribe/core/format.ts";
 import type { Campaign } from "@scribe/core/store/campaigns.ts";
 import { createSession, listSessions, trashSession, type Session } from "@scribe/core/store/sessions.ts";
 import { deleteSessionQuestion, leaveQuestions, PANE_LABELS, type PaneName } from "../campaign/panes.ts";
-import type { ChatController } from "../chat/controller.ts";
+import type { ChatController } from "@scribe/core/chat/controller.ts";
 import type { LeaveCheck } from "../chat/leave.ts";
 import type { OpenedSpace } from "../storage.ts";
 import { CampaignSettingsPane, CharactersPane, StoryPane, type CampaignPaneProps } from "./CampaignPanes.tsx";

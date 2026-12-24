@@ -42,6 +42,25 @@ export function logError(event: string, error: unknown, fields: Record<string, u
   current.log(event, { ...fields, ...detail });
 }
 
+/**
+ * An error's kind, which is always safe to log, and its message only where it
+ * can't quote content: the language's own type errors (a browser's network
+ * errors among them), or any error once content is allowed. A store's message
+ * can name a campaign.
+ */
+export function errorFields(error: unknown): Record<string, unknown> {
+  if (!(error instanceof Error)) return { errorName: typeof error, ...(logContent() && { error: String(error) }) };
+  // An XRPC error's code (`RecordNotFound`) and status, as `LexError` carries them.
+  const { error: code, status } = error as { error?: unknown; status?: unknown };
+  const plain = error instanceof TypeError || error instanceof ReferenceError || error instanceof RangeError;
+  return {
+    errorName: error.name,
+    ...(typeof code === "string" && { code }),
+    ...(typeof status === "number" && { status }),
+    ...((plain || logContent()) && { error: error.message }),
+  };
+}
+
 /** Whether content (tool arguments and results) may be logged. */
 export function logContent(): boolean {
   return current.logContent();

@@ -10,8 +10,8 @@ import { toolCallIds } from "@scribe/core/agent/loop.ts";
 import type { CompletionItem } from "@scribe/core/completions.ts";
 import { formatDollars, formatTokenCount } from "@scribe/core/format.ts";
 import { REASONING_EFFORTS, type ReasoningEffort } from "@scribe/core/provider/types.ts";
-import type { ChatController, ChatItem } from "../chat/controller.ts";
-import { activeCompletion, applyCompletion, type ActiveCompletion } from "../chat/completion.ts";
+import type { ChatController, ChatItem } from "@scribe/core/chat/controller.ts";
+import { activeCompletion, applyCompletion, type ActiveCompletion } from "@scribe/core/chat/completion.ts";
 import { CopyButton } from "./CopyButton.tsx";
 
 export interface ChatProps {

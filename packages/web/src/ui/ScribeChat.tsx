@@ -11,7 +11,7 @@ import { errorMessage } from "@scribe/core/format.ts";
 import type { NameService } from "@scribe/core/names/index.ts";
 import { modelOrDefault } from "@scribe/core/provider/openai.ts";
 import { showsThinking, THINKING_SETTINGS, type Settings } from "@scribe/core/store/settings.ts";
-import { ChatController, type ChatControllerOptions } from "../chat/controller.ts";
+import { ChatController, type ChatControllerOptions } from "@scribe/core/chat/controller.ts";
 import { createWebProvider } from "../model/provider.ts";
 import type { WebSettingsPatch } from "../model/settings.ts";
 import { Chat } from "./Chat.tsx";

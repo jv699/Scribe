@@ -9,7 +9,7 @@ import { errorMessage } from "@scribe/core/format.ts";
 import { ConflictError } from "@scribe/core/platform/fs.ts";
 import { loadCampaign, type Campaign } from "@scribe/core/store/campaigns.ts";
 import type { Session } from "@scribe/core/store/sessions.ts";
-import { LEAVE_MID_TURN } from "../chat/controller.ts";
+import { LEAVE_MID_TURN } from "../chat/leave.ts";
 import type { OpenedSpace } from "../storage.ts";
 
 export type PaneName = "characters" | "story" | "settings";
