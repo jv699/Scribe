@@ -4,11 +4,23 @@
  * explicit saves, a save refused because the file changed elsewhere says so
  * and offers to reload (never saves over it), and unsaved edits are reported
  * through `dirtyRef` so `CampaignView` can ask before anything leaves them.
- * The rules themselves (dirty checks, wording) live in `campaign/panes.ts`.
+ * What counts as an edit is core's `campaign-edits.ts`; the wording of refused
+ * saves and questions is in `campaign/panes.ts`.
  */
 import { useEffect, useLayoutEffect, useState, type ChangeEvent, type FormEvent, type ReactNode } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import {
+  campaignDetails,
+  characterDirty,
+  characterDraft,
+  characterProblem,
+  cleanCharacter,
+  cleanDetails,
+  detailsDirty,
+  detailsProblem,
+  storyDirty,
+} from "@scribe/core/campaign-edits.ts";
 import { errorMessage, plural } from "@scribe/core/format.ts";
 import { replaceStorySoFar, updateCampaignDetails, type Campaign, type CampaignDetails } from "@scribe/core/store/campaigns.ts";
 import {
@@ -22,20 +34,10 @@ import {
 import {
   CAMPAIGN_GONE,
   PANE_LABELS,
-  campaignDetails,
-  characterDirty,
-  characterDraft,
-  characterProblem,
-  cleanCharacter,
-  cleanDetails,
-  detailsDirty,
-  detailsProblem,
   discardQuestion,
   reloadCampaign,
   rereadCampaign,
   saveFailure,
-  storyDirty,
-  type EditedDetails,
   type SaveFailure,
 } from "../campaign/panes.ts";
 import { campaignCover, coverText, PLACES, SKY_NAMES } from "../scene.ts";
@@ -451,8 +453,8 @@ export function CampaignSettingsPane(props: CampaignPaneProps) {
 function SettingsView({ space, campaign, dirtyRef, onCampaignChange }: CampaignPaneProps) {
   const fs = space.workspace.campaigns;
   /** The details as last read or saved: what a save expects to find. */
-  const [baseline, setBaseline] = useState<EditedDetails>(() => campaignDetails(campaign));
-  const [draft, setDraft] = useState<EditedDetails>(baseline);
+  const [baseline, setBaseline] = useState<Required<CampaignDetails>>(() => campaignDetails(campaign));
+  const [draft, setDraft] = useState<Required<CampaignDetails>>(baseline);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<SaveFailure | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
