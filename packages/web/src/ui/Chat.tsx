@@ -26,6 +26,19 @@ export interface ChatProps {
   actions?: ReactNode;
 }
 
+/** The line above a conversation. Also shown without one, when it couldn't be loaded. */
+export function ChatHeader({ title, model, actions }: { title: string; model?: string; actions?: ReactNode }) {
+  return (
+    <div className="chat-header">
+      <span className="chat-title">{title}</span>
+      <span className="chat-side">
+        {model !== undefined && <span className="chat-model">{model}</span>}
+        {actions}
+      </span>
+    </div>
+  );
+}
+
 export function Chat({ chat, title, model, emptyHint, blocked, actions }: ChatProps) {
   useSyncExternalStore(chat.subscribe, chat.getVersion);
   const rows = chat.rows();
@@ -33,13 +46,7 @@ export function Chat({ chat, title, model, emptyHint, blocked, actions }: ChatPr
 
   return (
     <section className="chat">
-      <div className="chat-header">
-        <span className="chat-title">{title}</span>
-        <span className="chat-side">
-          <span className="chat-model">{modelLine(chat, model)}</span>
-          {actions}
-        </span>
-      </div>
+      <ChatHeader title={title} model={modelLine(chat, model)} actions={actions} />
       <Transcript chat={chat} rows={rows} askIds={askIds} emptyHint={emptyHint} />
       {chat.queued.length > 0 && (
         <p className="queued muted">

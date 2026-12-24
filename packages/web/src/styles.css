@@ -240,6 +240,7 @@ ul.campaigns .latest::before { content: ""; display: block; height: 0.75rem; }
 .chat-title { color: var(--text); font-size: 1.75rem; overflow-wrap: anywhere; }
 .chat-side { display: inline-flex; align-items: center; gap: 0.5rem; }
 .chat-model { color: var(--text-muted); font-size: 0.85rem; overflow-wrap: anywhere; }
+.chat-failed { padding-top: 1.25rem; }
 .transcript { flex: 1; min-height: 6rem; overflow-y: auto; padding: 1.25rem 0.75rem 0 0; scrollbar-width: thin; }
 .msg { margin: 0 0 1.5rem; overflow-wrap: anywhere; }
 .msg.user {
