@@ -5,7 +5,8 @@
 import type { OAuthSession } from "@atproto/oauth-client-browser";
 import type { Workspace } from "@scribe/core/platform/fs.ts";
 import { openSpaceWorkspace } from "./platform/atproto-fs.ts";
-import { closableCache, openBlobCache, type ClosableCache } from "./platform/blob-cache.ts";
+import { closableCache, openBlobCache } from "./platform/blob-cache.ts";
+import { closableRecords } from "./platform/closable-records.ts";
 import { loggedRecords } from "./platform/logged-records.ts";
 import { openSpaceRecords } from "./platform/space-records.ts";
 
@@ -22,24 +23,30 @@ export function blobCacheName(did: string): string {
   return `scribe-blobs:${did}`;
 }
 
-/** The caches this page has open, by account, so `forgetAccount` can close them. */
-const openCaches = new Map<string, ClosableCache[]>();
+/** Closes what this page has open of each account, by DID, for `forgetAccount`. */
+const openSpaces = new Map<string, Array<() => void>>();
 
 export async function openWorkspace(session: OAuthSession): Promise<OpenedSpace> {
   const cache = closableCache(openBlobCache(blobCacheName(session.did)));
-  openCaches.set(session.did, [...(openCaches.get(session.did) ?? []), cache]);
+  let closed = false;
+  const close = () => {
+    closed = true;
+    cache.close();
+  };
+  openSpaces.set(session.did, [...(openSpaces.get(session.did) ?? []), close]);
   const records = await openSpaceRecords(session);
-  return openSpaceWorkspace(loggedRecords(records), { blobCache: cache });
+  return openSpaceWorkspace(closableRecords(loggedRecords(records), () => closed), { blobCache: cache });
 }
 
 /**
  * Drop what this browser keeps of an account's Space (cached blobs). Called
  * whenever its session ends, however it ends, so nothing lingers on a shared
- * computer. The open caches close first: a download still running must not
- * store its file after the clearing. Never throws.
+ * computer. What is open of it closes first: a download still running must not
+ * store its file after the clearing, and a page still up must not make requests
+ * with a session that is over (see `closableRecords`). Never throws.
  */
 export async function forgetAccount(did: string): Promise<void> {
-  for (const cache of openCaches.get(did) ?? []) cache.close();
-  openCaches.delete(did);
+  for (const close of openSpaces.get(did) ?? []) close();
+  openSpaces.delete(did);
   await openBlobCache(blobCacheName(did)).clear();
 }

@@ -4,9 +4,9 @@ import { errorMessage } from "@scribe/core/format.ts";
 import { errorFields, log, logContent, since } from "@scribe/core/platform/logger.ts";
 import type { Campaign } from "@scribe/core/store/campaigns.ts";
 import type { Settings } from "@scribe/core/store/settings.ts";
-import { accountHandle, isSessionError, makeOAuthClient, resumeSession } from "../auth.ts";
+import { accountHandle, isSessionError, makeOAuthClient, makeSignOuts, resumeSession, type SignOuts } from "../auth.ts";
 import type { ChatController } from "@scribe/core/chat/controller.ts";
-import type { LeaveCheck } from "../chat/leave.ts";
+import { LEAVE_ENDED, staysAfterSignInEnds, type LeaveCheck } from "../chat/leave.ts";
 import { forgetAllKeys, hasKey, OPENROUTER_KEY_REF, useKeys } from "../model/keys.ts";
 import { completeOpenRouterConnect, type OpenRouterConnectResult } from "../model/openrouter.ts";
 import { loadWebSettings, providerProblem, updateWebSettings, type WebSettingsPatch } from "../model/settings.ts";
@@ -30,7 +30,8 @@ type State =
   | { kind: "unavailable"; message: string }
   | { kind: "signed-out"; notice?: string; done?: string }
   | { kind: "opening"; session: OAuthSession }
-  | { kind: "ready"; session: OAuthSession; handle: string | null; space: OpenedSpace; settings: Settings }
+  /** `ended`: the sign-in is over, and the page stays up only for its unsaved text to be copied. */
+  | { kind: "ready"; session: OAuthSession; handle: string | null; space: OpenedSpace; settings: Settings; ended?: boolean }
   | { kind: "failed"; session: OAuthSession; handle: string | null; message: string };
 
 /** The landscape behind signing in: a seed whose moon stays clear of the wordmark. */
@@ -49,6 +50,7 @@ export function App() {
   const current = useRef<OAuthSession | null>(null);
   /** Set while this tab signs out, so its own sign-out doesn't read as an expired session. */
   const leaving = useRef(false);
+  const signOuts = useRef<SignOuts | null>(null);
   /** Set while everything is being deleted: the page stays put, so how it went is always seen. */
   const deleting = useRef(false);
   const [busyDeleting, setBusyDeleting] = useState(false);
@@ -70,6 +72,23 @@ export function App() {
   const chatRef = useRef<ChatController | null>(null);
   /** Set by the open page: what to ask before leaving it (a turn in flight, unsaved edits, an unsaved conversation). */
   const leaveRef = useRef<LeaveCheck | null>(null);
+  /** An account's session is over: back to signing in, unless the page holds text to copy first. */
+  const sessionEnded = useCallback((did: string, signedOut: boolean) => {
+    void forgetAccount(did);
+    if (current.current?.did !== did) return;
+    // The keys were this account's to spend: whoever signs in next starts without them.
+    forgetAllKeys();
+    const stays = staysAfterSignInEnds(leaveRef.current, signedOut || leaving.current);
+    log("auth.session-ended", { signedOut: signedOut || leaving.current, stays });
+    if (stays) {
+      setState((now) => (now.kind === "ready" ? { ...now, ended: true } : now));
+      return;
+    }
+    chatRef.current?.dispose();
+    current.current = null;
+    const notice = deleting.current ? DELETE_UNKNOWN : SESSION_LOST;
+    setState(signedOut || leaving.current ? { kind: "signed-out" } : { kind: "signed-out", notice });
+  }, []);
   // Whether a chat can run depends on which keys this tab holds.
   useKeys();
 
@@ -109,17 +128,8 @@ export function App() {
       }
       let oauth: BrowserOAuthClient;
       try {
-        oauth = await makeOAuthClient((did) => {
-          void forgetAccount(did);
-          log("auth.session-ended", { current: current.current?.did === did, signingOut: leaving.current });
-          if (current.current?.did !== did) return;
-          // The keys were this account's to spend: whoever signs in next starts without them.
-          forgetAllKeys();
-          chatRef.current?.dispose();
-          current.current = null;
-          const notice = deleting.current ? DELETE_UNKNOWN : SESSION_LOST;
-          setState(leaving.current ? { kind: "signed-out" } : { kind: "signed-out", notice });
-        });
+        signOuts.current = makeSignOuts((did) => sessionEnded(did, true));
+        oauth = await makeOAuthClient((did) => sessionEnded(did, false));
       } catch (error) {
         log("auth.unavailable", errorFields(error));
         setState({ kind: "unavailable", message: `Sign-in isn't available right now: ${errorMessage(error)}` });
@@ -136,11 +146,13 @@ export function App() {
         setState({ kind: "signed-out", notice: `Sign-in didn't finish: ${errorMessage(error)}` });
       }
     })();
-  }, [open]);
+  }, [open, sessionEnded]);
+
+  const ended = state.kind === "ready" && state.ended === true;
 
   /** Run `go` once the user agrees to everything the open page says leaving it would lose. */
   const guard = (go: () => void) => {
-    for (const question of leaveRef.current?.() ?? []) if (!window.confirm(question)) return;
+    for (const question of leaveRef.current?.questions() ?? []) if (!window.confirm(question)) return;
     go();
   };
 
@@ -153,17 +165,27 @@ export function App() {
   // Closing or reloading the tab loses the same things: the browser asks, in its own words.
   useEffect(() => {
     const warn = (event: BeforeUnloadEvent) => {
-      if (deleting.current || (leaveRef.current?.() ?? []).length > 0) event.preventDefault();
+      const page = leaveRef.current;
+      if (deleting.current || (page && (page.questions().length > 0 || (ended && page.unsaved())))) event.preventDefault();
     };
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
-  }, []);
+  }, [ended]);
+
+  /** Off the page that stayed up after the sign-in ended. */
+  const signInAgain = () => {
+    if (leaveRef.current?.unsaved() && !window.confirm(LEAVE_ENDED)) return;
+    current.current = null;
+    setState({ kind: "signed-out" });
+  };
 
   const leave = async (session: OAuthSession, done?: string) => {
     leaving.current = true;
     // Stop the chat while the session can still save what its turn did.
     await chatRef.current?.stop();
     forgetAllKeys();
+    // Before the session goes: the other tabs also hear that it ended, and mustn't take it for an expiry.
+    signOuts.current?.announce(session.did);
     try {
       // Deletes the local session even when revoking it on the server fails.
       await session.signOut();
@@ -201,7 +223,7 @@ export function App() {
       <Shell
         account={handle ? `@${handle}` : session.did}
         place={state.kind === "ready" ? view.kind : null}
-        disabled={busyDeleting}
+        disabled={busyDeleting || ended}
         onGo={(to) => goTo({ kind: to })}
         onSignOut={() => guard(() => void leave(session))}
       >
@@ -212,6 +234,19 @@ export function App() {
             <div className="buttons">
               <button type="button" onClick={() => void open(state.session)}>
                 Try again
+              </button>
+            </div>
+          </div>
+        )}
+        {ended && (
+          <div className="panel sign-in-ended" role="alert">
+            <p>
+              <strong>Your sign-in expired or was revoked.</strong> What isn't saved on this page can't be saved now. Copy
+              what you want to keep, then sign in again.
+            </p>
+            <div className="buttons">
+              <button type="button" onClick={signInAgain}>
+                Sign in again
               </button>
             </div>
           </div>
@@ -314,6 +349,7 @@ function Ready({
         modelProblem={providerProblem(settings)}
         chatRef={chatRef}
         leaveRef={leaveRef}
+        ended={state.ended === true}
         onOpenModel={() => guard(() => setView({ kind: "model" }))}
         onBack={() => setView({ kind: "campaigns" })}
       />
@@ -332,10 +368,11 @@ function Ready({
         modelProblem={providerProblem(settings)}
         chatRef={chatRef}
         leaveRef={leaveRef}
+        ended={state.ended === true}
         onOpenModel={() => guard(() => setView({ kind: "model" }))}
         onBack={() => setView({ kind: "campaigns" })}
       />
     );
   }
-  return <Campaigns space={space} onOpen={(campaign) => setView({ kind: "campaign", campaign })} />;
+  return <Campaigns space={space} leaveRef={leaveRef} onOpen={(campaign) => setView({ kind: "campaign", campaign })} />;
 }

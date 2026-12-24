@@ -2,14 +2,24 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import { errorMessage } from "@scribe/core/format.ts";
 import { createCampaign, listCampaigns, type Campaign } from "@scribe/core/store/campaigns.ts";
 import { campaignBlurb, latestLine } from "../campaign/summary.ts";
+import type { LeaveCheck } from "../chat/leave.ts";
 import type { Scene } from "../scene.ts";
 import type { OpenedSpace } from "../storage.ts";
+import { useLeaveCheck } from "./chat-shell.tsx";
 import { CoverView, SceneView } from "./SceneView.tsx";
 
 /** The landscape over the list: the app's own, the same for everyone. */
 const HERO: Scene = { seed: "hearth", place: "camp", sky: "ember" };
 
-export function Campaigns({ space, onOpen }: { space: OpenedSpace; onOpen: (campaign: Campaign) => void }) {
+export function Campaigns({
+  space,
+  leaveRef,
+  onOpen,
+}: {
+  space: OpenedSpace;
+  leaveRef: { current: LeaveCheck | null };
+  onOpen: (campaign: Campaign) => void;
+}) {
   const fs = space.workspace.campaigns;
   const [campaigns, setCampaigns] = useState<{ campaign: Campaign; blurb: string }[] | null>(null);
   /** Each campaign's newest session, by folder: filled in once the cards are up. */
@@ -51,6 +61,7 @@ export function Campaigns({ space, onOpen }: { space: OpenedSpace; onOpen: (camp
     return (
       <NewCampaignForm
         space={space}
+        leaveRef={leaveRef}
         onDone={async (created) => {
           setCreating(false);
           if (created) await load();
@@ -95,12 +106,22 @@ export function Campaigns({ space, onOpen }: { space: OpenedSpace; onOpen: (camp
   );
 }
 
-function NewCampaignForm({ space, onDone }: { space: OpenedSpace; onDone: (created: boolean) => void | Promise<void> }) {
+function NewCampaignForm({
+  space,
+  leaveRef,
+  onDone,
+}: {
+  space: OpenedSpace;
+  leaveRef: { current: LeaveCheck | null };
+  onDone: (created: boolean) => void | Promise<void>;
+}) {
   const [name, setName] = useState("");
   const [system, setSystem] = useState("");
   const [description, setDescription] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useLeaveCheck(leaveRef, { questions: () => [], unsaved: () => `${name}${system}${description}`.trim() !== "" });
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -128,16 +149,17 @@ function NewCampaignForm({ space, onDone }: { space: OpenedSpace; onDone: (creat
       <h1>New campaign</h1>
       <div className="field">
         <label htmlFor="campaign-name">Name</label>
-        <input id="campaign-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="Curse of Strahd" />
+        <input id="campaign-name" readOnly={busy} value={name} onChange={(e) => setName(e.target.value)} placeholder="Curse of Strahd" />
       </div>
       <div className="field">
         <label htmlFor="campaign-system">System</label>
-        <input id="campaign-system" value={system} onChange={(e) => setSystem(e.target.value)} placeholder="D&D 5e" />
+        <input id="campaign-system" readOnly={busy} value={system} onChange={(e) => setSystem(e.target.value)} placeholder="D&D 5e" />
       </div>
       <div className="field">
         <label htmlFor="campaign-background">Background</label>
         <textarea
           id="campaign-background"
+          readOnly={busy}
           value={description}
           onChange={(e) => setDescription(e.target.value)}
           placeholder="Where the story starts, what the players should know, the tone you want."

@@ -229,6 +229,11 @@ ul.campaigns .latest::before { content: ""; display: block; height: 0.75rem; }
 .shell:has(.workspace) { height: 100dvh; min-height: 0; }
 .shell > main:has(.workspace) { max-width: none; min-height: 0; padding: 0; }
 @media (min-width: 48rem) { .shell > main:has(.workspace) { height: 100%; } }
+/* A line over the page, whichever kind it is: the chat still gets the height that is left. */
+.sign-in-ended { margin: 0.75rem 1rem 1.25rem; }
+.shell > main:has(> .sign-in-ended ~ .workspace) { display: flex; flex-direction: column; }
+.sign-in-ended:has(~ .workspace) { flex: none; margin-bottom: 0.25rem; padding: 0.9rem 1.25rem; }
+.sign-in-ended ~ .workspace { flex: 1; min-height: 0; }
 .workspace { display: flex; flex-direction: column; box-sizing: border-box; height: 100%; overflow-y: auto; padding: 0.75rem 1rem; }
 .workspace > * { flex-shrink: 0; box-sizing: border-box; width: 100%; max-width: 54rem; margin-inline: auto; }
 .workspace > .chat-pane { flex: 1; min-height: 0; max-width: 50rem; }

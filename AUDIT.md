@@ -70,7 +70,7 @@ other findings are discussed once those have merged.
 | 2 | Keys and `/clear` | M1, M2, C1 (with C2) | Fixed |
 | 3 | Save conflicts | S1, S5 | Fixed |
 | 4 | Terminal | X2, C3 | Fixed |
-| 5 | Web | W1, W2 | Next |
+| 5 | Web | W1, W2 | Fixed |
 
 PRs 1 to 3 go in order, since they share core files. 4 and 5 can run side by side.
 A lower finding joins one of these only when a High fix needs it.
@@ -163,9 +163,9 @@ well as plans.
 
 | # | Finding | Impact | Effort | Evidence |
 |---|---|---|---|---|
-| W1 | **When the sign-in ends, unsaved text is destroyed, even the text being saved.** Any session end replaces the page with the sign-in screen (`web/src/ui/App.tsx`). The sign-in library reports the end before the failed save returns, so a long story edit goes with it. `PLAN-WEB.md` says to keep the draft. See decision D8. | High | M | App and library read; not run in a browser |
-| W2 | **Text typed while a campaign view is saving is dropped.** Buttons are disabled during a save, but the fields aren't, and the editor then closes. All three editors. Fix: once, in W4's shared hook. | High by the scale, small in practice | S | Read |
-| W3 | **Leaving is one question but several mechanisms.** Signing out or closing the tab right after leaving a chat can cut off its last save, though the app says the work is kept. The New campaign form is never asked about. Fix: one small registry of what the open page would lose and which saves are still landing, in place of the two shared refs. | Medium | M | Read |
+| W1 | **When the sign-in ends, unsaved text is destroyed, even the text being saved.** Any session end replaces the page with the sign-in screen (`web/src/ui/App.tsx`). The sign-in library reports the end before the failed save returns, so a long story edit goes with it. `PLAN-WEB.md` says to keep the draft. **Fixed (PR 5):** as D8 says. When a sign-in expires or is revoked, a page holding unsaved text stays up under a notice: a campaign view's edits, a new campaign's form, a prompt not sent, a reply cut off, the Drafting Table's conversation. The chat stops, and nothing more is asked of the account. A sign-out in any tab still clears every tab at once. | High | M | Reproduced in the app over a stand-in sign-in and account; its rules are tested, the screens checked by hand |
+| W2 | **Text typed while a campaign view is saving is dropped.** Buttons are disabled during a save, but the fields aren't, and the editor then closes. All three editors. **Fixed (PR 5):** a field takes no text while its form saves, in the editors and in the New campaign and New session forms. It didn't need W4's shared hook, which stays open. | High by the scale, small in practice | S | Reproduced in a browser, and checked there |
+| W3 | **Leaving is one question but several mechanisms.** Signing out or closing the tab right after leaving a chat can cut off its last save, though the app says the work is kept. The New campaign form is never asked about (since PR 5 it does survive an expired sign-in). Fix: one small registry of what the open page would lose and which saves are still landing, in place of the two shared refs. | Medium | M | Read |
 | W4 | **The three campaign editors repeat one save, conflict and reload flow.** Fix: one `useEditor` hook; each view keeps its fields and store calls. | Medium | S-M | Read |
 | W5 | **Links in replies, plans and the story open in the same tab,** which leaves the app and forgets the key. Fix: open web links in a new tab, and show relative ones as text. | Medium | S | Markup reproduced |
 | W6 | **Small ones:** the plan reader's Reload doesn't check the account for changes; signing out at one narrow moment can bring the signed-in screen back; settings are saved through two paths; `isSettled` in `sources/queue.ts` is unused. | Low | S | Read |
