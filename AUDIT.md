@@ -70,7 +70,7 @@ other findings are discussed once those have merged.
 | 2 | Keys and `/clear` | M1, M2, C1 (with C2) | Fixed |
 | 3 | Save conflicts | S1, S5 | Fixed |
 | 4 | Terminal | X2, C3 | Fixed |
-| 5 | Web | W1, W2 | |
+| 5 | Web | W1, W2 | Next |
 
 PRs 1 to 3 go in order, since they share core files. 4 and 5 can run side by side.
 A lower finding joins one of these only when a High fix needs it.

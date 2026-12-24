@@ -177,6 +177,19 @@ describe("a session chat left while Scribe is working", () => {
     expect(await click("002 Second")).toContain("Which road?");
   });
 
+  test("shows again when it was left from behind a campaign view", async () => {
+    await say("plan");
+    expect(await click("Characters")).not.toContain("The road");
+    await click("001 First");
+    expect(await click("002 Second")).toContain("The road");
+
+    await click("Characters");
+    closeScreen();
+    await openWorkspace();
+    expect(await frame()).toContain("The road");
+    expect(made).toEqual(["Second", "First"]);
+  });
+
   test("goes once its turn has ended, and the session opens from what it saved", async () => {
     await say("plan");
     await click("001 First");
@@ -230,7 +243,7 @@ test("opening a chat again before the first open is done keeps it, whoever asked
   const loading = new Promise<void>((resolve) => (finish = resolve));
   const make = async (): Promise<ChatScreen> => {
     await loading;
-    return { node: new BoxRenderable(renderer, {}), setTitle: () => {}, settled: true, dispose: () => void disposed++ };
+    return { node: new BoxRenderable(renderer, {}), setTitle: () => {}, setModel: () => {}, settled: true, dispose: () => void disposed++ };
   };
   const [first, second] = [host(), host()];
   const opening = [chats.open("one", first, make), chats.open("one", second, make)];

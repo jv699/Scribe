@@ -357,13 +357,12 @@ export async function makeCampaignWorkspaceScreen(
         void options.sessionChats.leave(host);
         return;
       }
-      clearAuxiliary();
       activeChat = chat;
       activeHost = host;
       activeSessionNumber = session.number;
       rightPane.add(chat.node);
-      pane = "chat";
-      chat.focus?.();
+      // One left from behind a campaign view comes back hidden.
+      showChat();
     } catch (error) {
       clearPendingChat(session.number, chatRequest);
       if (disposed || request !== activation) return;

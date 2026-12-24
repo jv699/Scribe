@@ -53,7 +53,7 @@ test("a campaign view immediately detaches state from a canceled pending chat", 
       }
       return Promise.resolve({
         node: new BoxRenderable(renderer, { width: "100%", height: "100%" }),
-        setTitle: () => {},
+        setTitle: () => {}, setModel: () => {},
         settled: true,
       });
     },
@@ -99,7 +99,7 @@ test("a mounted chat keeps updating its state while hidden behind a campaign vie
       chatHost = host;
       return Promise.resolve({
         node: new BoxRenderable(renderer, { width: "100%", height: "100%" }),
-        setTitle: () => {},
+        setTitle: () => {}, setModel: () => {},
         settled: true,
       });
     },

@@ -7,14 +7,14 @@ import { makeSessionChats } from "./screens/session-chats.ts";
 import { makeSettingsScreen } from "./screens/settings.ts";
 import { makeBenchScreen } from "./screens/bench.ts";
 import { makeChatScreen } from "./screens/chat.ts";
-import type { ChatEffort } from "@scribe/core/chat/controller.ts";
+import type { ChatEffort, ChatModel } from "@scribe/core/chat/controller.ts";
 import type { Screen } from "./screens/screen.ts";
 import { showsThinking, withThinking, type Settings } from "@scribe/core/store/settings.ts";
 import { loadSettingsWithStatus, saveReasoningEffort, saveSettings, saveThinking } from "./platform/settings-file.ts";
 import { createCampaign, listCampaigns, loadCampaign, type Campaign } from "@scribe/core/store/campaigns.ts";
 import { apiKeyFrom, createProviderFromSettings, hostOf, listModelInfos, resolveProvider } from "@scribe/core/provider/openai.ts";
 import { errorMessage } from "@scribe/core/format.ts";
-import type { ChatProvider, ModelInfo } from "@scribe/core/provider/types.ts";
+import type { ModelInfo } from "@scribe/core/provider/types.ts";
 import { setActivePlan } from "@scribe/core/agent/tools/shared.ts";
 import type { ActiveOneshot } from "@scribe/core/agent/tools/types.ts";
 import { makeAskChannel } from "@scribe/core/agent/ask.ts";
@@ -242,6 +242,7 @@ async function showSettingsScreen(): Promise<void> {
       onSaved: async (next) => {
         await saveSettings(next);
         settings = next;
+        for (const chat of sessionChats.all()) chat.setModel(makeChatModel());
       },
       onBack: () => navigate(showMainMenu),
     }),
@@ -278,19 +279,10 @@ const reasoningEffort: ChatEffort = {
   },
 };
 
-function makeChatOptions(): {
-  provider: ChatProvider;
-  model: string;
-  modelInfo: Promise<ModelInfo | undefined>;
-  effort: ChatEffort;
-} {
+/** The model Settings name now. */
+function makeChatModel(): ChatModel {
   const { model } = resolveProvider(settings);
-  return {
-    provider: createProviderFromSettings(settings),
-    model,
-    modelInfo: fetchModelInfo(model),
-    effort: reasoningEffort,
-  };
+  return { provider: createProviderFromSettings(settings), model, modelInfo: fetchModelInfo(model) };
 }
 
 /**
@@ -322,7 +314,8 @@ async function showOneshotPlanner(): Promise<void> {
   const activeOneshot: ActiveOneshot = { current: null };
   const work = workspace();
   const screen = await makeChatScreen(renderer, {
-    ...makeChatOptions(),
+    ...makeChatModel(),
+    effort: reasoningEffort,
     title: DRAFTING_TABLE,
     showThinking: showsThinking(settings, "oneshot"),
     emptyHint:
@@ -372,7 +365,8 @@ async function makeCampaignSessionChat(
   // Made once per chat, outside loadTurnContext, so it remembers names across turns.
   const names = makeNames(settings);
   return makeChatScreen(renderer, {
-    ...makeChatOptions(),
+    ...makeChatModel(),
+    effort: reasoningEffort,
     title: sessionChatTitle(session),
     showThinking: showsThinking(settings, "campaign"),
     emptyHint:

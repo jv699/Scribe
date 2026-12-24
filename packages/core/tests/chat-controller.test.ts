@@ -576,6 +576,25 @@ describe("leaving mid-turn", () => {
     expect(log.saved.map((m) => m.content)).toEqual(["plan", "", "notes", "Done."]);
   });
 
+  test("a model set mid-turn takes over once the turn has ended, for what was queued too", async () => {
+    let reply!: () => void;
+    const replying = new Promise<void>((resolve) => (reply = resolve));
+    const info = (name: string) => Promise.resolve({ id: name, name });
+    const first = scriptedProvider([() => (async function* () { yield text("old"); await replying; })()]);
+    const second = scriptedProvider([[text("new")]]);
+    const chat = await makeChat({ provider: first, model: "a", modelInfo: info("Model A") });
+    type(chat, "one");
+    await settle(chat, () => first.requests.length === 1);
+    type(chat, "two");
+    chat.setModel({ provider: second, model: "b", modelInfo: info("Model B") });
+    expect([chat.model, chat.modelInfo?.name]).toEqual(["a", "Model A"]);
+    reply();
+    await settle(chat);
+    expect([first.requests.length, second.requests.length]).toEqual([1, 1]);
+    expect(chat.messages.map((m) => m.content)).toEqual(["one", "old", "two", "new"]);
+    expect([chat.model, chat.modelInfo?.name]).toEqual(["b", "Model B"]);
+  });
+
   test("is settled only when its saved conversation holds everything it shows", async () => {
     const { store } = memoryLog();
     let failing = false;

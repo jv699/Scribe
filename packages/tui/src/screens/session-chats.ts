@@ -20,6 +20,8 @@ export interface SessionChats {
    * another host has opened the same chat since.
    */
   leave(host: SessionChatHost): void | Promise<void>;
+  /** Every chat there is, open or left. */
+  all(): ChatScreen[];
   /** What a chat nobody has open is doing. */
   leftState(id: string): ChatState;
   /** Called whenever `leftState` may have changed. */
@@ -116,6 +118,8 @@ export function makeSessionChats(renderer: CliRenderer): SessionChats {
         return;
       }
     },
+
+    all: () => [...entries.values()].flatMap(({ chat }) => chat ?? []),
 
     leftState: (id) => {
       const entry = entries.get(id);
