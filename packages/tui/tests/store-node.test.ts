@@ -184,6 +184,7 @@ describe("campaigns and sessions on disk", () => {
 
     expect(await listSessions(fs, campaign)).toEqual([]);
     await expect(createSession(fs, campaign, "Escape")).rejects.toThrow("sessions is not a safe directory.");
+    expect((await loadCampaign(fs, "CoS"))?.nextSession).toBe(1);
     expect(await readdir(outside)).toEqual([]);
   });
 });
@@ -214,7 +215,7 @@ describe("a campaign.md kept elsewhere and linked in", () => {
     await expect(
       updateCampaignDetails(fs, campaign, { name: "Renamed", system: "5e", shortDescription: "", description: "", planningPreferences: "" }),
     ).rejects.toThrow(message);
-    // A new session would end by bumping nextSession, so it is refused before its file is written.
+    // A new session takes its number from campaign.md first, so its file is never written.
     await expect(createSession(fs, campaign, "One")).rejects.toThrow(message);
     expect(await readdir(join(campaignsDir, "Linked", "sessions"))).toEqual([]);
     expect(await readFile(target, "utf8")).toBe(original);
