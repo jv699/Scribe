@@ -22,9 +22,11 @@ export interface ChatProps {
   emptyHint?: string;
   /** Shown in the prompt's place when no turn can run (no model, no key): the conversation stays readable. */
   blocked?: ReactNode;
+  /** Buttons at the end of the header. */
+  actions?: ReactNode;
 }
 
-export function Chat({ chat, title, model, emptyHint, blocked }: ChatProps) {
+export function Chat({ chat, title, model, emptyHint, blocked, actions }: ChatProps) {
   useSyncExternalStore(chat.subscribe, chat.getVersion);
   const rows = chat.rows();
   const askIds = toolCallIds(chat.messages, ASK_USER_TOOL_NAME);
@@ -33,7 +35,10 @@ export function Chat({ chat, title, model, emptyHint, blocked }: ChatProps) {
     <section className="chat">
       <div className="chat-header">
         <span className="chat-title">{title}</span>
-        <span className="chat-model">{modelLine(chat, model)}</span>
+        <span className="chat-side">
+          <span className="chat-model">{modelLine(chat, model)}</span>
+          {actions}
+        </span>
       </div>
       <Transcript chat={chat} rows={rows} askIds={askIds} emptyHint={emptyHint} />
       {chat.queued.length > 0 && (

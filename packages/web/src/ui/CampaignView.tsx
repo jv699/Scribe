@@ -25,9 +25,9 @@ import { campaignCompletions } from "@scribe/core/completions.ts";
 import { errorMessage } from "@scribe/core/format.ts";
 import { modelOrDefault } from "@scribe/core/provider/openai.ts";
 import type { Campaign } from "@scribe/core/store/campaigns.ts";
-import { createSession, listSessions, type Session } from "@scribe/core/store/sessions.ts";
+import { createSession, listSessions, trashSession, type Session } from "@scribe/core/store/sessions.ts";
 import { showsThinking, type Settings } from "@scribe/core/store/settings.ts";
-import { leaveQuestions, PANE_LABELS, type PaneName } from "../campaign/panes.ts";
+import { deleteSessionQuestion, leaveQuestions, PANE_LABELS, type PaneName } from "../campaign/panes.ts";
 import { ChatController } from "../chat/controller.ts";
 import type { LeaveCheck } from "../chat/leave.ts";
 import { createWebProvider } from "../model/provider.ts";
@@ -36,6 +36,7 @@ import type { OpenedSpace } from "../storage.ts";
 import { CampaignSettingsPane, CharactersPane, StoryPane, type CampaignPaneProps } from "./CampaignPanes.tsx";
 import { Chat } from "./Chat.tsx";
 import { ChatActivity, modelBlocked, modelInfoFor, useLeaveCheck } from "./chat-shell.tsx";
+import { DeleteButton } from "./DeleteButton.tsx";
 import { CoverView } from "./SceneView.tsx";
 import { Sprite } from "./Sprite.tsx";
 import { SidebarSection, TopBarStatus, useCloseDrawer } from "./Shell.tsx";
@@ -79,6 +80,9 @@ export function CampaignView({
   const [sessions, setSessions] = useState<Session[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState<Session | null>(null);
+  /** The session being deleted, by number: its chat is closed until that settles. */
+  const [deleting, setDeleting] = useState<number | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const [pane, setPane] = useState<Pane>("chat");
   /** The open session's chat once it has loaded, for the sidebar's activity mark. */
   const [chat, setChat] = useState<ChatController | null>(null);
@@ -151,6 +155,7 @@ export function CampaignView({
     const same = open?.number === session.number;
     if (same && pane === "chat") return;
     guard(!same, () => {
+      setDeleteError(null);
       setOpen(session);
       setPane("chat");
     });
@@ -160,6 +165,28 @@ export function CampaignView({
     const created = await createSession(fs, campaign, title);
     await load();
     showSession(created);
+  };
+
+  /**
+   * Delete the open session, then open the newest left. Its chat stops first
+   * and finishes saving, or its last save would put the conversation back.
+   * If the delete fails, the chat opens again from what it saved.
+   */
+  const remove = async (session: Session) => {
+    if (deleting !== null || !window.confirm(deleteSessionQuestion(session, chatRef.current?.isBusy ?? false))) return;
+    const stopped = chatRef.current?.stop();
+    setDeleting(session.number);
+    setDeleteError(null);
+    try {
+      await stopped;
+      await trashSession(fs, campaign, session);
+      const left = await load();
+      // Unless another session was opened meanwhile.
+      setOpen((current) => (current?.number === session.number ? (left?.at(-1) ?? null) : current));
+    } catch (e) {
+      setDeleteError(`Couldn't delete session ${session.number}: ${errorMessage(e)}`);
+    }
+    setDeleting(null);
   };
 
   const showPane = (next: PaneName) => {
@@ -231,6 +258,7 @@ export function CampaignView({
       <div className="workspace" ref={workspaceRef}>
         {/* Here rather than beside the list: on a narrow screen the sidebar is closed. */}
         {error && <p className="error">{error}</p>}
+        {deleteError && <p className="error">{deleteError}</p>}
         {/* Hidden, not unmounted, while a view is shown: the chat keeps its turn, question, and draft. */}
         <div className="chat-pane" hidden={pane !== "chat"}>
           {!open && sessions === null && !error && <p className="muted">Loading…</p>}
@@ -240,7 +268,8 @@ export function CampaignView({
               <NewSession onCreate={create} />
             </>
           )}
-          {open && (
+          {open && deleting === open.number && <p className="muted">Deleting…</p>}
+          {open && deleting !== open.number && (
             <SessionChat
               key={`${campaign.dir}#${open.number}`}
               space={space}
@@ -253,6 +282,8 @@ export function CampaignView({
               modelProblem={modelProblem}
               onOpenModel={onOpenModel}
               onBack={back}
+              onDelete={() => void remove(open)}
+              deleteDisabled={deleting !== null}
             />
           )}
         </div>
@@ -275,6 +306,8 @@ function SessionChat({
   modelProblem,
   onOpenModel,
   onBack,
+  onDelete,
+  deleteDisabled,
 }: {
   space: OpenedSpace;
   campaign: Campaign;
@@ -287,6 +320,8 @@ function SessionChat({
   modelProblem: string | null;
   onOpenModel: () => void;
   onBack: () => void;
+  onDelete: () => void;
+  deleteDisabled: boolean;
 }) {
   const [chat, setChat] = useState<ChatController | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -358,6 +393,7 @@ function SessionChat({
       model={modelOrDefault(settings.model)}
       emptyHint="Plan this session with Scribe. Type / for commands, or @ to mention a session or the campaign summary."
       blocked={modelBlocked(modelProblem, onOpenModel)}
+      actions={<DeleteButton label="Delete session" disabled={deleteDisabled} onClick={onDelete} />}
     />
   );
 }

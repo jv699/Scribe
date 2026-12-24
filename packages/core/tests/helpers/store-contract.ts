@@ -24,12 +24,16 @@ import { chatLogPath, clearChatLog, loadChatLog, saveChatLog } from "../../src/s
 import {
   findOneshot,
   listOneshots,
+  readOneshotMap,
   saveOneshot,
+  trashOneshot,
   unslugOneshot,
   writeOneshot,
   writeOneshotMap,
   writeOneshotPdf,
 } from "../../src/store/oneshots.ts";
+import { renderPlanPdf } from "../../src/pdf.ts";
+import { bunMarkdown } from "./platform.ts";
 
 export interface StoreFixture {
   workspace: Workspace;
@@ -531,6 +535,38 @@ export function describeStoreContract(backend: string, make: () => Promise<Store
         await trashSession(fs, campaign, session);
         expect(await listSessions(fs, campaign)).toHaveLength(0);
         expect(await namesIn(fs, "CoS/.scribe/trash")).toEqual(["001-one.md"]);
+        await expect(trashSession(fs, campaign, session)).rejects.toThrow("001-one.md doesn't exist");
+      });
+
+      test("trashSession takes the session's conversations along, and leaves other sessions'", async () => {
+        const campaign = await createCampaign(fs, { name: "CoS", system: "5e", description: "" });
+        const first = await createSession(fs, campaign, "One");
+        await createSession(fs, campaign, "Two");
+        await saveChatLog(fs, campaign.dir, 1, "plan", [{ role: "user", content: "first plan" }]);
+        await saveChatLog(fs, campaign.dir, 1, "report", [{ role: "user", content: "first report" }]);
+        await saveChatLog(fs, campaign.dir, 2, "plan", [{ role: "user", content: "second plan" }]);
+
+        await trashSession(fs, campaign, first);
+        expect((await listSessions(fs, campaign)).map((session) => session.number)).toEqual([2]);
+        expect(await namesIn(fs, "CoS/.scribe")).toEqual(["plan-session-002.jsonl", "trash"]);
+        expect(await namesIn(fs, "CoS/.scribe/trash")).toEqual(["001-one.md", "plan-session-001.jsonl", "report-session-001.jsonl"]);
+        expect(await textOf(fs, "CoS/.scribe/trash/plan-session-001.jsonl")).toContain("first plan");
+        // The number isn't given out again.
+        expect((await createSession(fs, campaign, "Three")).number).toBe(3);
+      });
+
+      test("trashSession never replaces what is in the trash, and a shared conversation stays with the other session", async () => {
+        const campaign = await createCampaign(fs, { name: "CoS", system: "5e", description: "" });
+        const session = await createSession(fs, campaign, "One");
+        await fs.writeText("CoS/.scribe/trash/001-one.md", "older");
+        // Hand-edited to the same number, so both sessions open the same conversation.
+        await fs.writeText("CoS/sessions/001-copy.md", serializeFrontmatter({ number: "1", title: "Copy" }, "x"));
+        await saveChatLog(fs, campaign.dir, 1, "plan", [{ role: "user", content: "shared" }]);
+
+        await trashSession(fs, campaign, session);
+        expect(await namesIn(fs, "CoS/.scribe/trash")).toEqual(["001-one-2.md", "001-one.md"]);
+        expect(await textOf(fs, "CoS/.scribe/trash/001-one.md")).toBe("older");
+        expect(await loadChatLog(fs, campaign.dir, 1, "plan")).toHaveLength(1);
       });
 
       test("createSession writes nothing when the campaign folder has gone", async () => {
@@ -795,6 +831,55 @@ export function describeStoreContract(backend: string, make: () => Promise<Store
         await expect(
           writeOneshotMap(oneshots, (await findOneshot(oneshots, "sunken-abbey"))!, "Sunken Abbey", "map"),
         ).rejects.toThrow("isn't this plan's map");
+      });
+    });
+
+    describe("trashOneshot", () => {
+      test("moves the plan with its map and Scribe's PDF, leaving other plans alone", async () => {
+        await saveOneshot(oneshots, { title: "Ash Vault", content: "other" });
+        await saveOneshot(oneshots, { title: "Sunken Abbey", content: "## Map" });
+        const saved = (await findOneshot(oneshots, "sunken-abbey"))!;
+        await writeOneshotMap(oneshots, saved, "Sunken Abbey", "+--+");
+        await writeOneshotPdf(oneshots, saved, renderPlanPdf({ title: "Sunken Abbey", body: "x", slug: saved.slug }, bunMarkdown).bytes);
+
+        await trashOneshot(oneshots, saved);
+        expect((await listOneshots(oneshots)).map((oneshot) => oneshot.slug)).toEqual(["ash-vault"]);
+        expect(await namesIn(oneshots, "")).toEqual([".scribe", "ash-vault.md"]);
+        expect(await namesIn(oneshots, ".scribe/trash/sunken-abbey")).toEqual([
+          "sunken-abbey.map.md",
+          "sunken-abbey.md",
+          "sunken-abbey.pdf",
+        ]);
+
+        // A new plan under the old name starts without the old one's map.
+        await saveOneshot(oneshots, { title: "Sunken Abbey", content: "again" });
+        expect(await readOneshotMap(oneshots, (await findOneshot(oneshots, "sunken-abbey"))!)).toBeNull();
+      });
+
+      test("a second plan of the same name doesn't replace the first in the trash", async () => {
+        for (const content of ["first", "second"]) {
+          await saveOneshot(oneshots, { title: "Ritual", content });
+          await trashOneshot(oneshots, (await findOneshot(oneshots, "ritual"))!);
+        }
+        expect(await textOf(oneshots, ".scribe/trash/ritual/ritual.md")).toContain("first");
+        expect(await textOf(oneshots, ".scribe/trash/ritual-2/ritual.md")).toContain("second");
+      });
+
+      test("files beside the plan that Scribe didn't make stay", async () => {
+        await saveOneshot(oneshots, { title: "Ritual", content: "x" });
+        await oneshots.writeText("ritual.map.md", "My own map notes.");
+        await oneshots.writeText("ritual.pdf", "%PDF-1.4 mine");
+        await trashOneshot(oneshots, (await findOneshot(oneshots, "ritual"))!);
+        expect(await namesIn(oneshots, "")).toEqual([".scribe", "ritual.map.md", "ritual.pdf"]);
+      });
+
+      test("a plan that has already gone is an error, and its map stays put", async () => {
+        await saveOneshot(oneshots, { title: "Ritual", content: "x" });
+        const saved = (await findOneshot(oneshots, "ritual"))!;
+        await writeOneshotMap(oneshots, saved, "Ritual", "map");
+        await oneshots.remove(saved.path);
+        await expect(trashOneshot(oneshots, saved)).rejects.toThrow("ritual.md is no longer in the one-shots folder");
+        expect(await namesIn(oneshots, "")).toEqual(["ritual.map.md"]);
       });
     });
   });

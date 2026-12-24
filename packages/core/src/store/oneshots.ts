@@ -2,7 +2,7 @@ import { errorMessage } from "../format.ts";
 import { isScribePlanPdf } from "../pdf.ts";
 import { UnsafePathError, baseName, dirName, joinPath, type ScribeFs } from "../platform/fs.ts";
 import { parseFrontmatter, serializeFrontmatter, updateFrontmatterFile } from "./frontmatter.ts";
-import { createUniqueMarkdown, slugify, today } from "./naming.ts";
+import { createUniqueMarkdown, slugify, today, uniqueName } from "./naming.ts";
 
 /**
  * A plan's full-page map lives beside it as `<slug>.map.md`, marked by a
@@ -15,6 +15,8 @@ export const ONESHOT_MAP_SUFFIX = ".map.md";
 function isOneshotMap(fileName: string, data: Record<string, string>): boolean {
   return fileName.endsWith(ONESHOT_MAP_SUFFIX) && data["plan"] === fileName.slice(0, -ONESHOT_MAP_SUFFIX.length);
 }
+
+const TRASH_DIR = ".scribe/trash";
 
 export interface OneshotInput {
   title: string;
@@ -175,6 +177,30 @@ export async function writeOneshotPdf(fs: ScribeFs, saved: SavedOneshot, bytes: 
   await assertPlanExists(fs, saved);
   await fs.writeBytes(path, bytes);
   return path;
+}
+
+/**
+ * Soft-delete a plan, with the map and PDF Scribe made of it: left behind, a
+ * map would show up on the next plan saved under the same name. Each deletion
+ * gets a folder of its own, `.scribe/trash/<slug>/` (or `-2`, `-3`…), so the
+ * files keep their names and moving them back restores the plan, map included.
+ * Files at those names that aren't Scribe's stay where they are. The plan goes
+ * last, so a failure part-way leaves it listed and the deletion can be retried.
+ */
+export async function trashOneshot(fs: ScribeFs, saved: SavedOneshot): Promise<void> {
+  await assertPlanExists(fs, saved);
+  const moving: string[] = [];
+  const mapPath = besidePlan(saved, ONESHOT_MAP_SUFFIX);
+  const map = await readExisting(fs, mapPath);
+  if (map !== null && isOneshotMap(baseName(mapPath), parseFrontmatter(map).data)) moving.push(mapPath);
+  const pdfPath = besidePlan(saved, ".pdf");
+  const pdf = await readExisting(fs, pdfPath);
+  if (pdf !== null && isScribePlanPdf(pdf, saved.slug)) moving.push(pdfPath);
+  moving.push(saved.path);
+
+  const trashed = (await fs.list(TRASH_DIR)).map((entry) => entry.name);
+  const folder = joinPath(TRASH_DIR, uniqueName(saved.slug, trashed, { separator: "-" }));
+  for (const path of moving) await fs.move(path, joinPath(folder, baseName(path)));
 }
 
 /** Save a new plan as `<slug>.md` (or `-2`, `-3`…); returns its logical path. */
