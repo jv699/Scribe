@@ -148,6 +148,8 @@ let currentScreen: Screen | null = null;
 const QUIT_SAVE_MS = 2000;
 
 async function quitApp(): Promise<void> {
+  // Let the caller finish: a dialog that asked first still has itself to close.
+  await Promise.resolve();
   const saved = currentScreen?.dispose?.();
   renderer.destroy();
   // The process takes a save still on its way with it.

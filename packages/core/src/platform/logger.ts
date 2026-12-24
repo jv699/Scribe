@@ -44,8 +44,9 @@ export function logError(event: string, error: unknown, fields: Record<string, u
 
 /**
  * An error's kind, which is always safe to log, and its message only where it
- * can't quote content: the language's own type errors (a browser's network errors among them), or any
- * error once content is allowed. A store's message can name a campaign.
+ * can't quote content: the language's own type errors (a browser's network
+ * errors among them), or any error once content is allowed. A store's message
+ * can name a campaign.
  */
 export function errorFields(error: unknown): Record<string, unknown> {
   if (!(error instanceof Error)) return { errorName: typeof error, ...(logContent() && { error: String(error) }) };

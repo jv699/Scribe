@@ -1,8 +1,8 @@
 /**
  * Which completion the prompt is in, and what picking an item does to the
- * text. Each app draws its own list. A trigger counts at the start of the text or after whitespace
- * (`atStartOnly` sources only at the very start), and the query runs from
- * the trigger to the cursor with no whitespace in it.
+ * text. Each app draws its own list. A trigger counts at the start of the
+ * text or after whitespace (`atStartOnly` sources only at the very start), and
+ * the query runs from the trigger to the cursor with no whitespace in it.
  */
 import type { CompletionItem, CompletionSource } from "../completions.ts";
 
