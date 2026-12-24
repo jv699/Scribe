@@ -14,7 +14,7 @@ import { showConfirmDialog } from "../components/confirm-dialog.ts";
 import { showEffortDialog } from "../components/effort-dialog.ts";
 import { makeAskWidget, type AskWidget } from "../components/ask-widget.ts";
 import { makeAutocomplete } from "../components/autocomplete.ts";
-import { dropUnfinishedAssistant, runAgent, type AgentTool } from "@scribe/core/agent/loop.ts";
+import { answerUnfinishedCalls, CALL_UNFINISHED, dropUnfinishedAssistant, runAgent, type AgentTool } from "@scribe/core/agent/loop.ts";
 import { toolLabel, toolPastLabel } from "@scribe/core/agent/tools/index.ts";
 import {
   ASK_USER_TOOL_NAME,
@@ -244,9 +244,34 @@ export async function makeChatScreen(renderer: CliRenderer, options: ChatScreenO
     transcript.sync(messages);
   }
 
+  /** What the log holds as far as this chat knows, serialized: what it last loaded or saved. */
+  let logged = "[]";
+
   if (options.chatLog) {
     messages.push(...(await options.chatLog.load()));
+    logged = JSON.stringify(messages);
     render();
+  }
+
+  /** Save the conversation, if it has a log that doesn't hold it already. */
+  async function save(conversation: ChatMessage[] = messages): Promise<void> {
+    const serialized = JSON.stringify(conversation);
+    if (!options.chatLog || serialized === logged) return;
+    await options.chatLog.save(conversation);
+    logged = serialized;
+  }
+
+  /** The save made on the way out, which a turn still running waits for before its own. */
+  let leavingSave: Promise<void> = Promise.resolve();
+
+  /**
+   * A turn that outlived the screen saves what it went on to do, unless the
+   * session was opened again and has saved since: that conversation wins.
+   */
+  async function saveAfterLeaving(): Promise<void> {
+    if (!options.chatLog) return;
+    await leavingSave;
+    if (JSON.stringify(await options.chatLog.load()) === logged) await save();
   }
 
   function updateQueueStrip(): void {
@@ -438,7 +463,7 @@ export async function makeChatScreen(renderer: CliRenderer, options: ChatScreenO
     thinking = null;
     transcript.reset();
     render();
-    if (options.chatLog) void options.chatLog.save(messages).catch(saveFailed);
+    void save().catch(saveFailed);
   }
 
   function confirmClear(): void {
@@ -669,6 +694,7 @@ export async function makeChatScreen(renderer: CliRenderer, options: ChatScreenO
     } catch (err) {
       failed = true;
       dropUnfinishedAssistant(messages);
+      answerUnfinishedCalls(messages);
       if (disposed) return;
       endActivity();
       transcript.addNotice(`Error: ${errorMessage(err)}`, "danger");
@@ -678,14 +704,15 @@ export async function makeChatScreen(renderer: CliRenderer, options: ChatScreenO
         render();
         // Stay busy through the save, so anything sent meanwhile queues behind
         // what is already queued instead of jumping ahead of it.
-        if (options.chatLog) {
-          try {
-            await options.chatLog.save(messages);
-          } catch (error) {
-            // Persisting history must not break the turn, but it must not fail unseen.
-            saveFailed(error);
-          }
+        try {
+          await save();
+        } catch (error) {
+          // Persisting history must not break the turn, but it must not fail unseen.
+          saveFailed(error);
         }
+      } else {
+        // Nowhere left to say so.
+        await saveAfterLeaving().catch(() => {});
       }
       busy = false;
       if (!disposed) {
@@ -749,7 +776,6 @@ export async function makeChatScreen(renderer: CliRenderer, options: ChatScreenO
     if (disposeRan) return;
     disposeRan = true;
     disposed = true;
-    dropUnfinishedAssistant(messages);
     disarmShortcut();
     // Detaching declines pending questions so the agent turn can finish.
     detachAsk?.();
@@ -758,10 +784,13 @@ export async function makeChatScreen(renderer: CliRenderer, options: ChatScreenO
     endActivity();
     renderer.keyInput.off("keypress", onKeypress);
     syntaxStyle.destroy();
-    if (options.chatLog && messages.length > 0) {
-      // Nowhere left to say so; every turn's save already did.
-      void options.chatLog.save(messages).catch(() => {});
-    }
+    // A turn still running keeps `messages`, and may never finish if the app
+    // quits: save a copy that can be resumed as it stands.
+    const sofar = structuredClone(messages);
+    dropUnfinishedAssistant(sofar);
+    answerUnfinishedCalls(sofar, CALL_UNFINISHED);
+    // Nowhere left to say so; every turn's save already did.
+    if (sofar.length > 0) leavingSave = save(sofar).catch(() => {});
   }
 
   return {

@@ -246,19 +246,22 @@ export function dropUnfinishedAssistant(messages: ChatMessage[]): void {
 /** The tool result recorded for a call a stopped turn never ran. */
 export const CALL_NOT_RUN = "Not run: the turn was stopped before this call.";
 
+/** The same for a chat that was left while its turn went on, where nobody knows yet. */
+export const CALL_UNFINISHED = "No result: the chat was left before this call finished. It may still have run.";
+
 /**
  * Give every call in the trailing assistant message that has no result one
- * that says it never ran. A run aborted between its tool calls leaves some
+ * that says so (`result`: by default, that it never ran). A run aborted between its tool calls leaves some
  * unanswered, and providers refuse a conversation in which a call has no
  * result, so a resumed chat would fail on its next turn without this.
  */
-export function answerUnfinishedCalls(messages: ChatMessage[]): void {
+export function answerUnfinishedCalls(messages: ChatMessage[], result = CALL_NOT_RUN): void {
   let index = messages.length - 1;
   while (index >= 0 && messages[index]!.role === "tool") index--;
   const calls = messages[index]?.role === "assistant" ? (messages[index]!.tool_calls ?? []) : [];
   const answered = new Set(messages.slice(index + 1).map((message) => message.tool_call_id));
   for (const call of calls) {
-    if (!answered.has(call.id)) messages.push({ role: "tool", tool_call_id: call.id, content: CALL_NOT_RUN });
+    if (!answered.has(call.id)) messages.push({ role: "tool", tool_call_id: call.id, content: result });
   }
 }
 
