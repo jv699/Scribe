@@ -5,7 +5,7 @@ import { BoxRenderable, MarkdownRenderable, TextareaRenderable, type Renderable 
 import { makeChatScreen, type ChatEffort, type ChatLogStore, type ChatScreen } from "../src/screens/chat.ts";
 import type { Screen } from "../src/screens/screen.ts";
 import type { ChatEvent, ChatMessage, ChatProvider, ReasoningEffort } from "@scribe/core/provider/types.ts";
-import type { AgentTool } from "@scribe/core/agent/loop.ts";
+import { CALL_UNFINISHED, type AgentTool } from "@scribe/core/agent/loop.ts";
 import { makeAskChannel } from "@scribe/core/agent/ask.ts";
 import { resolveTools } from "@scribe/core/agent/tools/index.ts";
 import type { CompletionItem, CompletionSource } from "@scribe/core/completions.ts";
@@ -362,6 +362,90 @@ describe("chat screen", () => {
     current.node.destroyRecursively();
     current = null;
     await wait(600); // long enough for the turn to finish after we're gone
+  });
+
+  describe("leaving while a tool runs", () => {
+    /** A log as a session has it: one conversation, whichever chat saves it. */
+    function sharedLog(): ChatLogStore & { messages: ChatMessage[] } {
+      const log = {
+        messages: [] as ChatMessage[],
+        load: async () => structuredClone(log.messages),
+        save: async (messages: ChatMessage[]) => {
+          log.messages = structuredClone(messages);
+        },
+      };
+      return log;
+    }
+
+    /** A chat left while its tool is held; `finish` lets the turn end. */
+    async function leaveMidTool(chatLog: ChatLogStore): Promise<{ finish: () => Promise<void> }> {
+      let release = (): void => {};
+      const held = new Promise<void>((resolve) => (release = resolve));
+      const provider: ChatProvider = {
+        async *streamChat(messages): AsyncGenerator<ChatEvent> {
+          if (messages.some((m) => m.role === "tool")) yield { type: "text", delta: "Notes updated." };
+          else yield { type: "tool_call", toolCall: { index: 0, id: "c1", name: "slow", arguments: "{}" } };
+        },
+      };
+      const slow: AgentTool = {
+        definition: { type: "function", function: { name: "slow", description: "slow", parameters: { type: "object", properties: {} } } },
+        execute: async () => {
+          await held;
+          return "wrote the notes";
+        },
+      };
+      const chat = await makeChatScreen(renderer, { provider, tools: [slow], chatLog, onBack: () => {} });
+      renderer.root.add(chat.node);
+      chat.focus?.();
+      await keys.typeText("plan it");
+      keys.pressEnter();
+      await wait();
+      chat.dispose?.();
+      renderer.root.remove(chat.node);
+      chat.node.destroyRecursively();
+      await wait();
+      return {
+        finish: async () => {
+          release();
+          await wait();
+        },
+      };
+    }
+
+    const contents = (messages: ChatMessage[]): string[] => messages.map((message) => message.content);
+
+    test("the turn's outcome is saved once it finishes", async () => {
+      const log = sharedLog();
+      const { finish } = await leaveMidTool(log);
+      // Resumable even if the app quits now: the call has a result.
+      expect(contents(log.messages)).toEqual(["plan it", "", CALL_UNFINISHED]);
+      await finish();
+      expect(contents(log.messages)).toEqual(["plan it", "", "wrote the notes", "Notes updated."]);
+    });
+
+    test("it never replaces what was said in the session since", async () => {
+      const log = sharedLog();
+      const { finish } = await leaveMidTool(log);
+      current = await makeChatScreen(renderer, { provider: okProvider, chatLog: log, onBack: () => {} });
+      renderer.root.add(current.node);
+      current.focus?.();
+      await keys.typeText("back again");
+      keys.pressEnter();
+      await wait();
+      await finish();
+      expect(contents(log.messages)).toEqual(["plan it", "", CALL_UNFINISHED, "back again", "Hello world"]);
+    });
+
+    test("only looking at the session again doesn't undo it", async () => {
+      const log = sharedLog();
+      const { finish } = await leaveMidTool(log);
+      current = await makeChatScreen(renderer, { provider: okProvider, chatLog: log, onBack: () => {} });
+      await finish();
+      current.dispose?.();
+      current = null;
+      await wait();
+      expect(contents(log.messages)).toEqual(["plan it", "", "wrote the notes", "Notes updated."]);
+    });
   });
 
   test("streaming mode without tools prepends the system prompt", async () => {
