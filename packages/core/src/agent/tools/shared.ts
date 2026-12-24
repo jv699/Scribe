@@ -42,6 +42,16 @@ export async function freshCampaign(campaigns: ScribeFs, campaign: Campaign): Pr
   return (await loadCampaign(campaigns, campaign.dir)) ?? campaign;
 }
 
+/**
+ * Make `plan` the one the tools and commands act on. Null when the
+ * conversation it belonged to is cleared: /save updates the active plan, so
+ * one left behind would be replaced by whatever is planned next.
+ */
+export function setActivePlan(active: ActiveOneshot, plan: SavedOneshot | null): void {
+  active.current = plan;
+  active.onChange?.(plan);
+}
+
 /** The Drafting Table's active plan, or why there isn't one to act on. */
 export type ActivePlan =
   | { ok: true; plan: SavedOneshot }

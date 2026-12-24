@@ -67,8 +67,8 @@ other findings are discussed once those have merged.
 | PR | Work | Findings | Status |
 |---|---|---|---|
 | 1 | Storage | S2, S3, S4 (with part of S8 and S9) | Fixed |
-| 2 | Keys and `/clear` | M1, M2, C1 | Next |
-| 3 | Save conflicts | S1, S5 | |
+| 2 | Keys and `/clear` | M1, M2, C1 (with C2) | Fixed |
+| 3 | Save conflicts | S1, S5 | Next |
 | 4 | Terminal | X2, C3 | |
 | 5 | Web | W1, W2 | |
 
@@ -133,8 +133,8 @@ with a scripted model.
 
 | # | Finding | Impact | Effort | Evidence |
 |---|---|---|---|---|
-| C1 | **After `/clear`, `/save` writes the new plan over the old one.** The active plan lives beside the controller, and nothing resets it on a clear. Plan an abbey, save, clear, plan a heist, save: `abbey.md` holds the heist, with no copy of the abbey. Both apps. Fix: the controller reports a clear, and the Drafting Table drops the active plan and its title. | High | S | Reproduced |
-| C2 | **Web: confirming Clear after sending a message brings the history back.** The prompt stays usable under the Clear question. When the turn ends, the old conversation is saved again and the screen shows nothing. Fix in the controller: no sending while a dialog is open, no clearing while busy. | Medium | S | Controller reproduced; web screen read |
+| C1 | **After `/clear`, `/save` writes the new plan over the old one.** The active plan lives beside the controller, and nothing resets it on a clear. Plan an abbey, save, clear, plan a heist, save: `abbey.md` holds the heist, with no copy of the abbey. Both apps. **Fixed (PR 2):** the controller reports a clear (`onClear`), and both Drafting Tables drop the active plan and its title through `setActivePlan`. | High | S | Reproduced; now tested, and checked in both apps with a scripted model |
+| C2 | **Web: confirming Clear after sending a message brings the history back.** The prompt stays usable under the Clear question. When the turn ends, the old conversation is saved again and the screen shows nothing. **Fixed (PR 2):** the controller refuses to clear while a turn runs. It joined C1 because a turn finishing after a clear could make its plan the active one again. | Medium | S | Controller reproduced, now tested; web screen read |
 | C3 | **Terminal: reopening a session before its turn finishes can lose the result.** The reopened chat never learns the old turn saved, so its next save replaces the reply. See decision D4. | High | M | Reproduced |
 | C4 | **The controller has a second way to run a turn that no app uses.** The plain path (no tools) runs only in tests, so turn changes are made twice. Fixed prompt options have one user, the terminal Drafting Table, which therefore misses edited instructions until reopened. Fix: one way in, `loadTurnContext`. | Medium | M | Read |
 | C5 | **An empty or cut-off reply counts as finished.** Nothing reads `finish_reason`. An empty reply shows nothing, is saved, and is sent with every later request; a cut-off one looks complete, and ScribeBench marks it done. Fix: a typed error for an empty reply, and a mark on a cut-off one. | Medium | M | Reproduced; that some providers refuse empty messages is assumed |
@@ -148,8 +148,8 @@ well as plans.
 
 | # | Finding | Impact | Effort | Evidence |
 |---|---|---|---|---|
-| M1 | **Terminal: a key pasted into `apiKeyEnv` in the config file is logged and printed.** Only the forms check the field. Plain `--debug` logs it whole, in the log documented as safe to attach to a bug report. Fix: check where the config is loaded, and never quote a bad value. | High | S | Reproduced with a fake key |
-| M2 | **Web: the pasted key can be sent to another provider.** The tab doesn't record which address the key was for. If another device changes provider, this tab can send the old key and the chat to the new address. Typing a new address in the form also lists its models with the old key. Fix: hold the key with its address. | High | S-M | Two-device case reproduced; form read |
+| M1 | **Terminal: a key pasted into `apiKeyEnv` in the config file is logged and printed.** Only the forms check the field. Plain `--debug` logs it whole, in the log documented as safe to attach to a bug report. **Fixed (PR 2):** a value that can't be a variable's name is dropped when the config loads and reported without being quoted: on the menu, or as print mode's refusal. The log names only variables that are set, which also covers keys no pattern recognizes. Left: a key of an unrecognized shape can still be shown on the user's own screen, as the name of a variable that isn't set. | High | S | Reproduced with a fake key; now tested through the real entry point |
+| M2 | **Web: the pasted key can be sent to another provider.** The tab doesn't record which address the key was for. If another device changes provider, this tab can send the old key and the chat to the new address. Typing a new address in the form also lists its models with the old key. **Fixed (PR 2):** each key is held with its address, and core asks for a key by address, so no request elsewhere can get it. The form's key field empties when the address changes. | High | S-M | Two-device case reproduced; now tested, and the form checked in a browser over fake storage |
 | M3 | **Terminal: saving Settings overwrites the whole config file,** dropping hand edits made since startup and replacing a broken file. `/effort` and `/thinking` already change only their own key. Fix: use that path for Settings too. | Medium | S | Reproduced |
 | M4 | **`Settings` makes every host carry the terminal's folders,** which core only parses. Fix: core keeps the optional fields; the terminal extends them with its folders. | Medium | M | Read |
 | M5 | **ScribeBench has a second version of the chat's transcript model.** The two have begun to differ. Fix: a small recorder used by both, not the bench on `ChatController`. See decision D6. | Medium | M | Read |

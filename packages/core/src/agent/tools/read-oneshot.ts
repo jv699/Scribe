@@ -1,5 +1,5 @@
 import { findOneshot } from "../../store/oneshots.ts";
-import { stringArg } from "./shared.ts";
+import { setActivePlan, stringArg } from "./shared.ts";
 import type { ToolSpec } from "./types.ts";
 
 export const readOneshotTool: ToolSpec = {
@@ -29,8 +29,7 @@ export const readOneshotTool: ToolSpec = {
       execute: async (args) => {
         const oneshot = await findOneshot(oneshots, stringArg(args, "document"));
         if (!oneshot) return "(one-shot not found or ambiguous)";
-        activeOneshot.current = oneshot;
-        activeOneshot.onRead?.(oneshot);
+        setActivePlan(activeOneshot, oneshot);
         const metadata = Object.entries(oneshot.data)
           .map(([key, value]) => `${key}: ${value}`)
           .join("\n");

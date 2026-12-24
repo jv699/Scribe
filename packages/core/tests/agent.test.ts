@@ -617,7 +617,7 @@ describe("draw_map tool", () => {
 
   test("save_session makes the saved plan the active one", async () => {
     let selected = "";
-    const active: ActiveOneshot = { current: null, onRead: (oneshot) => (selected = oneshot.displayName) };
+    const active: ActiveOneshot = { current: null, onChange: (oneshot) => (selected = oneshot?.displayName ?? "") };
     const pick = oneshotTools(active);
     await pick("save_session").execute({ title: "Abbey", content: schematic });
 
@@ -632,7 +632,7 @@ describe("saved one-shot tools", () => {
     await saveOneshot(oneshots, { title: "Lighthouse Siege", system: "5e", content: "old lighthouse" });
     await saveOneshot(oneshots, { title: "Moon Ritual", content: "old ritual" });
     let readName = "";
-    const active: ActiveOneshot = { current: null, onRead: (oneshot) => (readName = oneshot.displayName) };
+    const active: ActiveOneshot = { current: null, onChange: (oneshot) => (readName = oneshot?.displayName ?? "") };
     const tools = toolsFor("oneshot", { workspace, activeOneshot: active });
     const pick = (name: string) => tools.find((tool) => tool.definition.function.name === name)!;
 

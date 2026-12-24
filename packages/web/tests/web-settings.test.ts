@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { setKeySource } from "@scribe/core/platform/keys.ts";
+import { resolveProvider } from "@scribe/core/provider/openai.ts";
 import { makeMemoryWorkspace } from "@scribe/core/testing/memory-fs.ts";
 import { forgetKey, OPENROUTER_KEY_REF, PASTED_KEY_REF, setKey, webKeySource } from "../src/model/keys.ts";
 import { OPENROUTER_BASE_URL } from "../src/model/openrouter.ts";
@@ -96,8 +97,8 @@ describe("web settings", () => {
   test("the key itself never reaches the saved file", async () => {
     const workspace = makeMemoryWorkspace();
     setKeySource(webKeySource);
-    setKey(OPENROUTER_KEY_REF, "sk-or-v1-secret-openrouter");
-    setKey(PASTED_KEY_REF, "sk-secret-pasted");
+    setKey(OPENROUTER_KEY_REF, "sk-or-v1-secret-openrouter", OPENROUTER_BASE_URL);
+    setKey(PASTED_KEY_REF, "sk-secret-pasted", "https://other/v1");
     await updateWebSettings(workspace, { baseUrl: OPENROUTER_BASE_URL, model: "m", apiKeyEnv: OPENROUTER_KEY_REF });
     await updateWebSettings(workspace, { baseUrl: "https://other/v1", apiKeyEnv: PASTED_KEY_REF });
     const text = (await workspace.config.readText(WEB_SETTINGS_FILE))!.text;
@@ -117,12 +118,26 @@ describe("whether a chat can run", () => {
     setKeySource(webKeySource);
     const openrouter = { ...WEB_DEFAULTS, baseUrl: OPENROUTER_BASE_URL, model: "m", apiKeyEnv: OPENROUTER_KEY_REF };
     expect(providerProblem(openrouter)).toContain("Connect OpenRouter");
-    setKey(OPENROUTER_KEY_REF, "k");
+    setKey(OPENROUTER_KEY_REF, "k", OPENROUTER_BASE_URL);
     expect(providerReady(openrouter)).toBe(true);
 
     const pasted = { ...WEB_DEFAULTS, baseUrl: "https://other/v1", model: "m", apiKeyEnv: PASTED_KEY_REF };
     expect(providerProblem(pasted)).toContain("Enter the API key again");
-    setKey(PASTED_KEY_REF, "k2");
+    setKey(PASTED_KEY_REF, "k2", "https://other/v1");
     expect(providerReady(pasted)).toBe(true);
+  });
+
+  test("a key held for another provider isn't this one's: another device may have changed it", async () => {
+    setKeySource(webKeySource);
+    const workspace = makeMemoryWorkspace();
+    const X = { baseUrl: "https://x.example/v1", model: "x-model", apiKeyEnv: PASTED_KEY_REF };
+    setKey(PASTED_KEY_REF, "x-key", X.baseUrl);
+    expect(providerReady(await updateWebSettings(workspace, X))).toBe(true);
+
+    // The other device's save, then a change made here that merges with it.
+    await updateWebSettings(workspace, { ...X, baseUrl: "https://y.example/v1", model: "y-model" });
+    const merged = await updateWebSettings(workspace, { reasoningEffort: "high" });
+    expect(providerProblem(merged)).toBe("Enter the API key for y.example: the one in this tab is for another provider.");
+    expect(resolveProvider(merged)).toMatchObject({ baseUrl: "https://y.example/v1", apiKey: "" });
   });
 });

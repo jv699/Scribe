@@ -8,8 +8,9 @@
 import { keyFor } from "@scribe/core/platform/keys.ts";
 import { isConflict, type Workspace } from "@scribe/core/platform/fs.ts";
 import { baseUrlProblem } from "@scribe/core/provider/check.ts";
+import { hostOf } from "@scribe/core/provider/openai.ts";
 import { parseConfigObject, settingsFromConfig, type Settings } from "@scribe/core/store/settings.ts";
-import { KEY_REFS, OPENROUTER_KEY_REF } from "./keys.ts";
+import { hasKey, KEY_REFS, OPENROUTER_KEY_REF } from "./keys.ts";
 
 export const WEB_SETTINGS_FILE = "settings.json";
 
@@ -122,14 +123,15 @@ export function usesOpenRouter(settings: Settings): boolean {
 /**
  * Why a chat can't run on these settings right now, in words for the web, or
  * null when it can: a base URL and model must be chosen, and the key they
- * reference (if any) must be in this tab's memory.
+ * reference (if any) must be in this tab's memory, for that address.
  */
 export function providerProblem(settings: Settings): string | null {
   if (!settings.baseUrl?.trim() || !settings.model?.trim()) return "Choose a model first.";
   const urlProblem = baseUrlProblem(settings.baseUrl);
   if (urlProblem) return urlProblem;
   const ref = settings.apiKeyEnv;
-  if (ref && keyFor(ref) === undefined) {
+  if (ref && keyFor(ref, settings.baseUrl) === undefined) {
+    if (hasKey(ref)) return `Enter the API key for ${hostOf(settings.baseUrl)}: the one in this tab is for another provider.`;
     return ref === OPENROUTER_KEY_REF
       ? "Connect OpenRouter first: the key is kept only in this tab, so connect again after a reload."
       : "Enter the API key again: keys aren't kept after a reload.";

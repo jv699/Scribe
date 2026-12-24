@@ -443,15 +443,15 @@ export async function listModels(options: { baseUrl: string; apiKey: string }): 
 }
 
 /**
- * The key a named env var holds (through the host's `KeySource`); no name, or
- * an unset variable, is no key.
+ * The key a named env var holds (through the host's `KeySource`) for a request
+ * to `baseUrl`; no name, or an unset variable, is no key.
  */
-export function apiKeyFrom(apiKeyEnv: string | undefined): string {
+export function apiKeyFrom(apiKeyEnv: string | undefined, baseUrl?: string): string {
   const name = apiKeyEnv?.trim();
   // Not registered with the log here: Settings reads whatever variable is
   // typed (even HOME), and masking its value would blank paths. The provider
   // registers the key it actually sends.
-  return name ? (keyFor(name) ?? "") : "";
+  return name ? (keyFor(name, baseUrl) ?? "") : "";
 }
 
 /** A provider as the user enters it: any field may be blank or missing. */
@@ -479,10 +479,11 @@ export function modelOrDefault(model: string | undefined): string {
  */
 export function resolveProvider(fields: ProviderFields): OpenAIProviderOptions {
   const apiKeyEnv = fields.apiKeyEnv?.trim() ?? "";
+  const baseUrl = baseUrlOrDefault(fields.baseUrl);
   return {
-    baseUrl: baseUrlOrDefault(fields.baseUrl),
+    baseUrl,
     model: modelOrDefault(fields.model),
-    apiKey: apiKeyFrom(apiKeyEnv),
+    apiKey: apiKeyFrom(apiKeyEnv, baseUrl),
     ...(apiKeyEnv ? { apiKeyEnv } : {}),
   };
 }

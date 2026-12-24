@@ -8,7 +8,7 @@
  */
 import { baseName } from "../../platform/fs.ts";
 import { findOneshot, saveOneshot } from "../../store/oneshots.ts";
-import { stringArg } from "./shared.ts";
+import { setActivePlan, stringArg } from "./shared.ts";
 import type { ToolSpec } from "./types.ts";
 
 export const saveSessionTool: ToolSpec = {
@@ -45,10 +45,7 @@ export const saveSessionTool: ToolSpec = {
         const path = await saveOneshot(oneshots, { title, content, ...(system !== "" ? { system } : {}) });
         if (activeOneshot) {
           const saved = await findOneshot(oneshots, baseName(path, ".md"));
-          if (saved) {
-            activeOneshot.current = saved;
-            activeOneshot.onRead?.(saved);
-          }
+          if (saved) setActivePlan(activeOneshot, saved);
         }
         return `Saved one-shot "${title}" to ${oneshots.describe(path)}`;
       },

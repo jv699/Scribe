@@ -218,7 +218,7 @@ export async function completeOpenRouterConnect(
   if (typeof key !== "string" || key === "") {
     return { kind: "failed", message: "OpenRouter's reply didn't include a key. Try connecting again." };
   }
-  setKey(OPENROUTER_KEY_REF, key);
+  setKey(OPENROUTER_KEY_REF, key, OPENROUTER_BASE_URL);
   return { kind: "connected" };
 }
 

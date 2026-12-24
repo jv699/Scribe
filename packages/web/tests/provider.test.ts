@@ -23,8 +23,8 @@ async function failure(baseUrl: string, apiKeyEnv?: string): Promise<string> {
 test("a refused key says what to do on the Model page, for each kind of key", async () => {
   using server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => Response.json({ error: { message: "Key expired" } }, { status: 401 }) });
   const baseUrl = `${server.url}v1`;
-  setKey(OPENROUTER_KEY_REF, "k1");
-  setKey(PASTED_KEY_REF, "k2");
+  setKey(OPENROUTER_KEY_REF, "k1", baseUrl);
+  setKey(PASTED_KEY_REF, "k2", baseUrl);
 
   const messages = [await failure(baseUrl, OPENROUTER_KEY_REF), await failure(baseUrl, PASTED_KEY_REF), await failure(baseUrl)];
   expect(messages[0]).toMatch(/connect OpenRouter again.*Key expired/);
@@ -42,8 +42,8 @@ test("a refused key says what to do on the Model page, for each kind of key", as
 test("a 403 isn't blamed on the key: a flagged message gets one too", async () => {
   using server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => Response.json({ error: { message: "Your input was flagged" } }, { status: 403 }) });
   const baseUrl = `${server.url}v1`;
-  setKey(OPENROUTER_KEY_REF, "k1");
-  setKey(PASTED_KEY_REF, "k2");
+  setKey(OPENROUTER_KEY_REF, "k1", baseUrl);
+  setKey(PASTED_KEY_REF, "k2", baseUrl);
   for (const ref of [OPENROUTER_KEY_REF, PASTED_KEY_REF, undefined]) {
     const message = await failure(baseUrl, ref);
     expect(message).toMatch(/refused this request.*Only if that is about the API key.*Model page.*Your input was flagged/);
@@ -57,4 +57,26 @@ test("an unreachable provider points at the Model page too", async () => {
   const message = await failure("http://127.0.0.1:1/v1");
   expect(message).toMatch(/Couldn't reach http:\/\/127\.0\.0\.1:1\/v1\..*Model page/);
   expect(message).not.toMatch(TERMINAL_WORDS);
+});
+
+test("neither a chat nor a connection test sends a key to an address it wasn't given for", async () => {
+  const sent: (string | null)[] = [];
+  using server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: (request) => {
+      sent.push(request.headers.get("authorization"));
+      return Response.json({ error: { message: "no" } }, { status: 401 });
+    },
+  });
+  const baseUrl = `${server.url}v1`;
+  setKey(PASTED_KEY_REF, "x-key", "https://x.example/v1");
+  await failure(baseUrl, PASTED_KEY_REF);
+  await checkProvider({ baseUrl, model: "m", apiKeyEnv: PASTED_KEY_REF }, { advice: WEB_ADVICE });
+  expect(sent.length).toBeGreaterThan(0);
+  expect(sent.join()).not.toContain("x-key");
+
+  setKey(PASTED_KEY_REF, "own-key", baseUrl);
+  await failure(baseUrl, PASTED_KEY_REF);
+  expect(sent.at(-1)).toBe("Bearer own-key");
 });

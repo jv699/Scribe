@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -339,6 +339,13 @@ describe("settings the user never chose", () => {
     expect(provider.received).toHaveLength(0);
   });
 
+  test("a key pasted into the config is refused before any request", async () => {
+    const provider = scriptedProvider([[text("never")]]);
+    expect(await runPrint(print("hi"), deps(provider, { keyProblem: "That isn't a variable's name." }))).toBe(1);
+    expect(stderr).toBe("That isn't a variable's name.\n");
+    expect(provider.received).toHaveLength(0);
+  });
+
   test("a hand-edited base URL without a scheme is named, not reported as unreachable", async () => {
     settings.baseUrl = "openrouter.ai/api/v1";
     const provider = scriptedProvider([[text("never")]]);
@@ -401,12 +408,12 @@ describe("scribe -p as a process", () => {
     return { server, bodies };
   }
 
-  async function writeConfig(baseUrl: string): Promise<string> {
+  async function writeConfig(baseUrl: string, extra: Record<string, unknown> = {}): Promise<string> {
     const configDir = join(dir, "config");
     await mkdir(configDir, { recursive: true });
     await writeFile(
       join(configDir, "config.json"),
-      JSON.stringify({ ...settings, baseUrl, model: "fake-model" }),
+      JSON.stringify({ ...settings, baseUrl, model: "fake-model", ...extra }),
     );
     return configDir;
   }
@@ -425,6 +432,26 @@ describe("scribe -p as a process", () => {
     ]);
     return { out, err, code };
   }
+
+  test("a key pasted into the config reaches neither the output nor the debug log", async () => {
+    const { server, bodies } = fakeServer("never");
+    try {
+      // The second is no known key's shape, so only its not being set gives it away.
+      for (const apiKeyEnv of ["sk-test-0123456789abcdef", "zq0123456789"]) {
+        const configDir = await writeConfig(`http://localhost:${server.port}/v1`, { apiKeyEnv, namesApiKeyEnv: "nm0123456789" });
+        const { out, err, code } = await scribe(["--debug", "-p", "hi", "--output", "json"], configDir);
+        expect(code).toBe(1);
+        const [logName] = await readdir(join(configDir, "logs"));
+        const log = await readFile(join(configDir, "logs", logName!), "utf8");
+        expect(log).toContain('"event":"app.start"');
+        expect(log).not.toContain("0123456789");
+        if (apiKeyEnv.startsWith("sk-")) expect(out + err).not.toContain("0123456789");
+      }
+      expect(bodies).toHaveLength(0);
+    } finally {
+      server.stop(true);
+    }
+  });
 
   test("streams a reply from a real HTTP provider, with piped input below the prompt", async () => {
     const { server, bodies } = fakeServer("A haunted mill, three rooms deep.");

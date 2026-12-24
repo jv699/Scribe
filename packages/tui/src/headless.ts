@@ -37,6 +37,8 @@ export interface PrintDeps {
   settings: Settings;
   /** How the settings were loaded; anything but "loaded" means the user never chose them. Default "loaded". */
   configStatus?: ConfigStatus;
+  /** Why the config's API key setting had to be ignored, if it was. */
+  keyProblem?: string | undefined;
   /** Defaults to the provider Settings describe. */
   provider?: ChatProvider;
   /** Defaults to the folders Settings name. */
@@ -119,7 +121,7 @@ export async function runPrint(request: PrintRequest, deps: PrintDeps): Promise<
   let target: Target;
   const messages: ChatMessage[] = [];
   try {
-    const configProblem = settingsProblem(deps.settings, deps.configStatus ?? "loaded");
+    const configProblem = settingsProblem(deps.settings, deps.configStatus ?? "loaded") ?? deps.keyProblem;
     if (configProblem) throw new InvalidRequest(configProblem);
     if (!deps.provider && keyVarUnsetProblem(deps.settings.apiKeyEnv ?? "")) {
       throw new InvalidRequest(

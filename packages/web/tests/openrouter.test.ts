@@ -5,6 +5,7 @@ import {
   codeChallenge,
   completeOpenRouterConnect,
   disconnectOpenRouter,
+  OPENROUTER_BASE_URL,
   PENDING_CONNECT_ITEM,
   startOpenRouterConnect,
   type OpenRouterDeps,
@@ -120,7 +121,7 @@ describe("finishing the OpenRouter connect", () => {
 
     expect(await completeOpenRouterConnect(browser.deps)).toEqual({ kind: "connected" });
     expect(hasKey(OPENROUTER_KEY_REF)).toBe(true);
-    expect(webKeySource.get(OPENROUTER_KEY_REF)).toBe(KEY);
+    expect(webKeySource.get(OPENROUTER_KEY_REF, OPENROUTER_BASE_URL)).toBe(KEY);
 
     expect(browser.requests).toHaveLength(1);
     const { url, init } = browser.requests[0]!;

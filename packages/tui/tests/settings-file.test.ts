@@ -74,6 +74,28 @@ describe("settings", () => {
     expect((await loadSettingsWithStatus(configPath)).status).toBe("loaded");
   });
 
+  test("a key pasted where a key variable's name goes is ignored, and never repeated", async () => {
+    const configPath = join(dir, "config.json");
+    const [api, names] = ["sk-test-0123456789abcdef", "pk-names-0123456789"];
+    await Bun.write(configPath, JSON.stringify({ campaignsDir: join(dir, "campaigns"), model: "mine", apiKeyEnv: api, namesApiKeyEnv: names }));
+    const { settings, keyProblems } = await loadSettingsWithStatus(configPath);
+    expect(settings.apiKeyEnv).toBeUndefined();
+    expect(settings.namesApiKeyEnv).toBeUndefined();
+    expect(settings.model).toBe("mine");
+    expect(keyProblems.apiKeyEnv).toContain("apiKeyEnv");
+    expect(keyProblems.apiKeyEnv).toContain("config.json");
+    expect(keyProblems.namesApiKeyEnv).toContain("namesApiKeyEnv");
+    expect(JSON.stringify({ settings, keyProblems })).not.toMatch(/0123456789/);
+  });
+
+  test("a key variable's name is kept, set or not", async () => {
+    const configPath = join(dir, "config.json");
+    await Bun.write(configPath, JSON.stringify({ campaignsDir: join(dir, "campaigns"), apiKeyEnv: "XAI_TEST_UNSET_KEY" }));
+    const { settings, keyProblems } = await loadSettingsWithStatus(configPath);
+    expect(settings.apiKeyEnv).toBe("XAI_TEST_UNSET_KEY");
+    expect(keyProblems).toEqual({});
+  });
+
   test("a config that isn't a JSON object stops startup and is left for the user to fix", async () => {
     // Starting on defaults hid the problem, and saving Settings then wrote them over the file.
     const configPath = join(dir, "config.json");
