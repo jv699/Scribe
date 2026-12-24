@@ -1,30 +1,31 @@
 /**
- * The web chat's behavior, with no DOM: what `packages/tui/src/screens/chat.ts`
- * does, ported as a state machine a React view renders. It owns the
+ * A chat's behavior, with no UI: a state machine both apps' chats render (the
+ * terminal's `screens/chat.ts`, the web's `ui/Chat.tsx`). It owns the
  * conversation (`messages`, mirrored from `runAgent` by reference), the
  * UI-only rows (activities and notices), the prompt draft, the queue of
- * messages sent mid-turn, the open question, and the slash commands.
+ * messages sent mid-turn, the open question, and the slash commands. A view
+ * subscribes, shows what it finds here, and calls back what the user does.
  *
- * One deliberate difference from the terminal app: a turn can't outlive its
- * page, so leaving the chat (`dispose`) stops the turn in flight. What it had
- * done is saved, and any tool call it never reached is recorded as not run
- * (`answerUnfinishedCalls`), so the conversation resumes cleanly.
+ * What leaving mid-turn does is the host's choice (`finishAfterLeaving`). By
+ * default the turn is stopped, what it had done is saved, and any tool call it
+ * never reached is recorded as not run (`answerUnfinishedCalls`), so the
+ * conversation resumes cleanly.
  */
 import {
   answerUnfinishedCalls,
+  CALL_UNFINISHED,
   dropUnfinishedAssistant,
   runAgent,
   type AgentTool,
-} from "@scribe/core/agent/loop.ts";
-import { toolLabel, toolPastLabel } from "@scribe/core/agent/tools/index.ts";
-import { ASK_USER_TOOL_NAME, type AskAnswer, type AskChannel, type AskQuestion } from "@scribe/core/agent/ask.ts";
-import type { ChatCommand, ChatCommandContext } from "@scribe/core/commands.ts";
-import type { CompletionSource } from "@scribe/core/completions.ts";
-import { errorMessage } from "@scribe/core/format.ts";
-import { log, since } from "@scribe/core/platform/logger.ts";
-import { tokenPrices, usageCost } from "@scribe/core/provider/pricing.ts";
-import type { ChatMessage, ChatProvider, ModelInfo, ReasoningEffort, UsageInfo } from "@scribe/core/provider/types.ts";
-import { errorFields } from "../log.ts";
+} from "../agent/loop.ts";
+import { toolLabel, toolPastLabel } from "../agent/tools/index.ts";
+import { ASK_USER_TOOL_NAME, type AskAnswer, type AskChannel, type AskQuestion } from "../agent/ask.ts";
+import type { ChatCommand, ChatCommandContext } from "../commands.ts";
+import type { CompletionSource } from "../completions.ts";
+import { errorMessage } from "../format.ts";
+import { errorFields, log, since } from "../platform/logger.ts";
+import { tokenPrices, usageCost } from "../provider/pricing.ts";
+import type { ChatMessage, ChatProvider, ModelInfo, ReasoningEffort, UsageInfo } from "../provider/types.ts";
 
 export type ChatState = "idle" | "working" | "awaiting-answer";
 
@@ -45,6 +46,12 @@ export interface ChatTurnContext {
   tools?: AgentTool[];
 }
 
+/** Where the prompt's text lives, for a view whose own text field holds it. */
+export interface ChatDraft {
+  get(): string;
+  set(text: string): void;
+}
+
 export interface ChatControllerOptions {
   provider: ChatProvider;
   systemPrompt?: string;
@@ -63,6 +70,13 @@ export interface ChatControllerOptions {
   modelInfo?: Promise<ModelInfo | undefined>;
   /** `/back`. The owner decides what leaving means and calls `dispose`. */
   onBack?: () => void;
+  /** Omitted, the controller holds the draft. */
+  draft?: ChatDraft;
+  /**
+   * Let a turn in flight carry on after `dispose` and save what came of it,
+   * rather than stopping it: for a host that outlives its chat screens.
+   */
+  finishAfterLeaving?: boolean;
   /** For tests. */
   now?: () => number;
 }
@@ -87,14 +101,15 @@ export interface Activity {
 /** A dialog the view must show; the controller waits for the matching call. */
 export type ChatDialog = { kind: "confirm-clear" } | { kind: "effort"; current: ReasoningEffort | undefined };
 
-/** Asked before any way out of a chat while a turn is in flight. */
-export const LEAVE_MID_TURN = "Scribe is still replying. Leave and stop it? What it has done so far is kept.";
+function draftHere(): ChatDraft {
+  let text = "";
+  return { get: () => text, set: (next) => void (text = next) };
+}
 
 export class ChatController {
   readonly messages: ChatMessage[] = [];
   /** Messages and UI rows in the order they appeared. Message rows may hold messages since dropped: see `rows`. */
   private items: ChatItem[] = [];
-  draft = "";
   queued: string[] = [];
   state: ChatState = "idle";
   question: AskQuestion | null = null;
@@ -107,6 +122,7 @@ export class ChatController {
   cost = 0;
   readonly commands: ChatCommand[];
 
+  private readonly prompt: ChatDraft;
   private busy = false;
   private preparingPrompt = false;
   private disposed = false;
@@ -117,16 +133,17 @@ export class ChatController {
   private abort: AbortController | null = null;
   /** The turn in flight (it resolves once its save is done), or null. */
   private turn: Promise<void> | null = null;
-  /** The save `dispose` started, if it had to. */
-  private finalSave: Promise<void> | null = null;
-  /** Whether `messages` differ from what the log last loaded or saved. */
-  private unsaved = false;
+  /** What the log holds as far as this chat knows, serialized: what it last loaded or saved. */
+  private logged = "[]";
+  /** The latest save, which may still be on its way. */
+  private lastSave: Promise<void> = Promise.resolve();
   private listeners = new Set<() => void>();
   private version = 0;
   private readonly now: () => number;
 
   constructor(private readonly options: ChatControllerOptions) {
     this.now = options.now ?? Date.now;
+    this.prompt = options.draft ?? draftHere();
     this.showThinking = options.showThinking ?? true;
     const effort = options.effort;
     this.commands = [
@@ -151,6 +168,7 @@ export class ChatController {
     const saved = await this.options.chatLog.load();
     if (this.disposed) return;
     this.messages.push(...saved);
+    this.logged = JSON.stringify(saved);
     for (const message of saved) this.items.push({ kind: "message", message });
     this.changed();
   }
@@ -212,8 +230,12 @@ export class ChatController {
 
   // ── The prompt ──
 
+  get draft(): string {
+    return this.prompt.get();
+  }
+
   setDraft(text: string): void {
-    this.draft = text;
+    this.prompt.set(text);
     this.changed();
   }
 
@@ -226,15 +248,13 @@ export class ChatController {
     if (text === "" || this.preparingPrompt) return;
     const command = /^\/(\S+)$/.exec(text) && this.commands.find((c) => `/${c.name}` === text);
     if (command) {
-      this.draft = "";
-      this.changed();
+      this.setDraft("");
       void this.runCommand(command);
       return;
     }
     if (this.busy) {
       this.queued.push(text);
-      this.draft = "";
-      this.changed();
+      this.setDraft("");
       return;
     }
     void this.submit(text, "prompt");
@@ -259,8 +279,7 @@ export class ChatController {
   /** Text back into the prompt beside any draft: ahead of it unless the draft is older. */
   private restoreToPrompt(text: string, draftFirst = false): void {
     const draft = this.draft.trim();
-    this.draft = draft === "" ? text : draftFirst ? `${draft}\n\n${text}` : `${text}\n\n${draft}`;
-    this.changed();
+    this.setDraft(draft === "" ? text : draftFirst ? `${draft}\n\n${text}` : `${text}\n\n${draft}`);
   }
 
   // ── Questions (ask_user) ──
@@ -327,7 +346,6 @@ export class ChatController {
   clearConversation(): void {
     this.dialog = null;
     this.messages.length = 0;
-    this.unsaved = true;
     this.items = [];
     this.live = null;
     this.thinking = false;
@@ -335,21 +353,40 @@ export class ChatController {
     void this.save().catch((error) => this.saveFailed(error));
   }
 
-  /** Save the conversation to its log, if it has one. */
-  private async save(): Promise<void> {
-    if (!this.options.chatLog) return;
-    this.unsaved = false;
-    const about = { messages: this.messages.length, leaving: this.disposed };
+  /** Save the conversation, if it has a log that doesn't hold it already: on the web every save is a network write. */
+  private save(conversation: ChatMessage[] = this.messages): Promise<void> {
+    const serialized = JSON.stringify(conversation);
+    if (!this.options.chatLog || serialized === this.logged) return Promise.resolve();
+    const before = this.logged;
+    this.logged = serialized;
+    this.lastSave = this.write(this.options.chatLog, conversation).catch((error) => {
+      if (this.logged === serialized) this.logged = before;
+      throw error;
+    });
+    return this.lastSave;
+  }
+
+  private async write(chatLog: ChatLogStore, conversation: ChatMessage[]): Promise<void> {
+    const about = { messages: conversation.length, leaving: this.disposed };
     const started = performance.now();
     try {
-      await this.options.chatLog.save(this.messages);
+      await chatLog.save(conversation);
       log("chat.saved", { ...about, ms: since(started) });
     } catch (error) {
-      this.unsaved = true;
       // The only trace of a save that fails on the way out: there is no transcript left to say so in.
       log("chat.save-failed", { ...about, ms: since(started), ...errorFields(error) });
       throw error;
     }
+  }
+
+  /**
+   * A turn that outlived the chat saves what it went on to do, unless the
+   * conversation was opened again and has saved since: that one wins.
+   */
+  private async saveAfterLeaving(): Promise<void> {
+    if (!this.options.chatLog) return;
+    await this.saved();
+    if (JSON.stringify(await this.options.chatLog.load()) === this.logged) await this.save();
   }
 
   /** The effort picker's choice. Never rejects: a failed save is a notice. */
@@ -440,7 +477,6 @@ export class ChatController {
   }
 
   private pushMessage(message: ChatMessage): void {
-    this.unsaved = true;
     this.messages.push(message);
     this.items.push({ kind: "message", message });
   }
@@ -509,7 +545,7 @@ export class ChatController {
       this.busy = false;
       return;
     }
-    if (origin === "prompt") this.draft = "";
+    if (origin === "prompt") this.setDraft("");
     this.pushMessage({ role: "user", content: text });
     const tools = turnContext.tools ?? this.options.tools;
     const systemPrompt = turnContext.systemPrompt ?? this.options.systemPrompt;
@@ -550,7 +586,6 @@ export class ChatController {
           this.messages.slice(),
         );
         this.messages.splice(0, this.messages.length, ...result.messages.filter((m) => m.role !== "system"));
-        this.unsaved = true;
       } else {
         const context: ChatMessage[] =
           systemPrompt && systemPrompt.trim() !== "" ? [{ role: "system", content: systemPrompt }, ...this.messages] : this.messages;
@@ -574,7 +609,6 @@ export class ChatController {
       else log("chat.turn-end", { outcome: "failed", ms: since(started), ...errorFields(error) });
       dropUnfinishedAssistant(this.messages);
       answerUnfinishedCalls(this.messages);
-      this.unsaved = true;
       if (!this.disposed) {
         this.endActivity();
         this.notice(`Error: ${errorMessage(error)}`, "danger");
@@ -586,7 +620,7 @@ export class ChatController {
       // Saved even when the chat was left mid-turn: what the turn did is kept.
       // Still busy through the save, so anything sent meanwhile queues.
       try {
-        await this.save();
+        await (this.disposed && this.options.finishAfterLeaving ? this.saveAfterLeaving() : this.save());
       } catch (error) {
         this.saveFailed(error);
       }
@@ -602,30 +636,39 @@ export class ChatController {
   }
 
   /**
-   * Leave the chat. A turn in flight is stopped (a browser turn can't outlive
-   * its page) and saves what it had done; an open question is dismissed.
+   * Leave the chat. An open question is dismissed. A turn in flight is stopped
+   * and saves what it had done, or with `finishAfterLeaving` carries on.
    */
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
     this.listeners.clear();
     this.detachAsk?.();
-    if (this.abort) {
+    if (this.abort && !this.options.finishAfterLeaving) {
       this.abort.abort(new Error("Stopped: you left the chat."));
       return;
     }
-    if (this.turn) return; // Still loading its context: it ends without sending anything.
-    dropUnfinishedAssistant(this.messages);
-    // Only what hasn't reached the log yet: on the web every save is a network write.
-    if (this.unsaved && this.messages.length > 0) this.finalSave = this.save().catch(() => {});
+    // A turn that carries on keeps `messages`, and may never finish if the app
+    // quits: save a copy that can be resumed as it stands.
+    const sofar = structuredClone(this.messages);
+    dropUnfinishedAssistant(sofar);
+    answerUnfinishedCalls(sofar, CALL_UNFINISHED);
+    // Nowhere left to say so; every turn's save already did.
+    if (sofar.length > 0) void this.save(sofar).catch(() => {});
+  }
+
+  /** Resolves once the latest save has landed or failed. Never rejects. */
+  saved(): Promise<void> {
+    return this.lastSave.catch(() => {});
   }
 
   /**
-   * `dispose`, then wait until whatever the chat still had to save is saved:
-   * the stopped turn's last save, or dispose's own. Never rejects.
+   * `dispose`, then wait until whatever the chat still had to save is saved.
+   * With `finishAfterLeaving` that takes as long as the turn does. Never rejects.
    */
   async stop(): Promise<void> {
     this.dispose();
-    await (this.turn ?? this.finalSave ?? Promise.resolve()).catch(() => {});
+    await this.turn?.catch(() => {});
+    await this.saved();
   }
 }

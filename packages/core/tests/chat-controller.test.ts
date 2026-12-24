@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { makeAskChannel, ASK_USER_TOOL_NAME } from "@scribe/core/agent/ask.ts";
-import { CALL_NOT_RUN, type AgentTool } from "@scribe/core/agent/loop.ts";
-import type { ChatEvent, ChatMessage, ChatOptions, ChatProvider } from "@scribe/core/provider/types.ts";
+import { makeAskChannel, ASK_USER_TOOL_NAME } from "../src/agent/ask.ts";
+import { CALL_NOT_RUN, CALL_UNFINISHED, type AgentTool } from "../src/agent/loop.ts";
+import type { ChatEvent, ChatMessage, ChatOptions, ChatProvider } from "../src/provider/types.ts";
 import { ChatController, type ChatControllerOptions } from "../src/chat/controller.ts";
 
 /** One scripted reply per request; a reply is a list of events, or an error to throw. */
@@ -475,6 +475,41 @@ describe("leaving mid-turn", () => {
     expect(log.saves).toBe(1);
     await again.stop();
     expect(log.saves).toBe(1);
+  });
+
+  test("a save that failed is tried again on the way out", async () => {
+    const { log, store } = memoryLog();
+    let failing = true;
+    const chat = await makeChat({
+      provider: scriptedProvider([[text("a plan")]]),
+      chatLog: { load: store.load, save: async (messages) => (failing ? Promise.reject(new Error("offline")) : store.save(messages)) },
+    });
+    type(chat, "plan");
+    await settle(chat);
+    expect(chat.rows().at(-1)).toMatchObject({ text: "Couldn't save this conversation: offline" });
+    failing = false;
+    await chat.stop();
+    expect(log.saved.map((m) => m.content)).toEqual(["plan", "a plan"]);
+  });
+
+  test("with finishAfterLeaving the turn carries on, and what came of it is saved", async () => {
+    let finish!: () => void;
+    const held = new Promise<void>((resolve) => (finish = resolve));
+    const { log, store } = memoryLog();
+    const chat = await makeChat({
+      finishAfterLeaving: true,
+      provider: scriptedProvider([[callTool("a", "read_session_notes")], [text("Done.")]]),
+      chatLog: store,
+      tools: [tool("read_session_notes", async () => (await held, "notes"))],
+    });
+    type(chat, "plan");
+    await settle(chat, () => chat.rows().some((r) => r.kind === "activity" && r.activity.past === "Read the session notes"));
+    chat.dispose();
+    await chat.saved();
+    expect(log.saved.map((m) => m.content)).toEqual(["plan", "", CALL_UNFINISHED]);
+    finish();
+    await chat.stop();
+    expect(log.saved.map((m) => m.content)).toEqual(["plan", "", "notes", "Done."]);
   });
 
   test("each question gets its own id, even a repeated one", async () => {

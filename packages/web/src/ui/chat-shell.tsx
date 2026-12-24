@@ -7,10 +7,9 @@
 import { useEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
 import { listModelInfos, resolveProvider } from "@scribe/core/provider/openai.ts";
 import type { ModelInfo } from "@scribe/core/provider/types.ts";
-import { log } from "@scribe/core/platform/logger.ts";
+import { errorFields, log } from "@scribe/core/platform/logger.ts";
 import type { Settings } from "@scribe/core/store/settings.ts";
-import { errorFields } from "../log.ts";
-import type { ChatController } from "../chat/controller.ts";
+import type { ChatController } from "@scribe/core/chat/controller.ts";
 import type { LeaveCheck } from "../chat/leave.ts";
 
 /** Model metadata for the header (name, context size, prices), fetched once per provider. */

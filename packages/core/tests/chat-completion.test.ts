@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { CompletionSource } from "@scribe/core/completions.ts";
+import type { CompletionSource } from "../src/completions.ts";
 import { activeCompletion, applyCompletion } from "../src/chat/completion.ts";
 
 const slash: CompletionSource = { trigger: "/", atStartOnly: true, items: () => [] };

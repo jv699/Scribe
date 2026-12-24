@@ -10,6 +10,7 @@ import {
   type TextareaRenderable,
 } from "@opentui/core";
 import { theme } from "../theme.ts";
+import { activeCompletion, applyCompletion } from "@scribe/core/chat/completion.ts";
 import type { CompletionItem, CompletionSource } from "@scribe/core/completions.ts";
 
 export interface AutocompleteOptions {
@@ -26,12 +27,6 @@ export interface Autocomplete {
   handleKey(key: KeyEvent): boolean;
   close(): void;
   dispose(): void;
-}
-
-interface Match {
-  source: CompletionSource;
-  start: number;
-  query: string;
 }
 
 interface Row {
@@ -86,32 +81,6 @@ export function makeAutocomplete(ctx: RenderContext, options: AutocompleteOption
   let generation = 0;
   let destroyed = false;
 
-  /** Nearest trigger wins; whitespace ends the query. */
-  function detect(text: string, cursor: number): Match | null {
-    if (cursor <= 0) return null;
-    let best: Match | null = null;
-
-    for (const source of sources) {
-      const start = text.lastIndexOf(source.trigger, cursor - 1);
-      if (start < 0 || start >= cursor) continue;
-
-      const query = text.slice(start + source.trigger.length, cursor);
-      if (/\s/.test(query)) continue;
-
-      if (source.atStartOnly) {
-        if (start !== 0) continue;
-      } else {
-        // Mid-word triggers are almost always literal — an email address, a
-        // path — so only open after whitespace or at the very start.
-        const before = start === 0 ? "" : text[start - 1]!;
-        if (before !== "" && !/\s/.test(before)) continue;
-      }
-
-      if (!best || start > best.start) best = { source, start, query };
-    }
-    return best;
-  }
-
   function paint(): void {
     // Scroll only enough to keep the selection visible.
     if (selected < offset) offset = selected;
@@ -159,7 +128,7 @@ export function makeAutocomplete(ctx: RenderContext, options: AutocompleteOption
 
   async function refresh(): Promise<void> {
     if (substituting || destroyed) return;
-    const match = detect(input.plainText, input.cursorOffset);
+    const match = activeCompletion(input.plainText, input.cursorOffset, sources);
     if (!match) {
       close();
       return;
@@ -192,23 +161,13 @@ export function makeAutocomplete(ctx: RenderContext, options: AutocompleteOption
 
     // Async candidates may resolve after the buffer has changed.
     const text = input.plainText;
-    const cursor = input.cursorOffset;
-    const match = detect(text, cursor);
+    const match = activeCompletion(text, input.cursorOffset, sources);
     close();
     if (!match) return;
 
-    const before = text.slice(0, match.start);
-    const after = text.slice(cursor);
-
-    if (item.run) {
-      substitute(before + after, before.length);
-      item.run();
-      return;
-    }
-
-    // The trailing space separates the mention and closes the popup.
-    const insert = `${item.insert ?? item.label} `;
-    substitute(before + insert + after, before.length + insert.length);
+    const next = applyCompletion(text, match, item);
+    substitute(next.text, next.cursor);
+    item.run?.();
   }
 
   function substitute(text: string, cursor: number): void {

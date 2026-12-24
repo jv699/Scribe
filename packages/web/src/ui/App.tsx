@@ -1,13 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { BrowserOAuthClient, OAuthSession } from "@atproto/oauth-client-browser";
 import { errorMessage } from "@scribe/core/format.ts";
-import { log, logContent, since } from "@scribe/core/platform/logger.ts";
+import { errorFields, log, logContent, since } from "@scribe/core/platform/logger.ts";
 import type { Campaign } from "@scribe/core/store/campaigns.ts";
 import type { Settings } from "@scribe/core/store/settings.ts";
 import { accountHandle, isSessionError, makeOAuthClient, resumeSession } from "../auth.ts";
-import type { ChatController } from "../chat/controller.ts";
+import type { ChatController } from "@scribe/core/chat/controller.ts";
 import type { LeaveCheck } from "../chat/leave.ts";
-import { errorFields } from "../log.ts";
 import { forgetAllKeys, hasKey, OPENROUTER_KEY_REF, useKeys } from "../model/keys.ts";
 import { completeOpenRouterConnect, type OpenRouterConnectResult } from "../model/openrouter.ts";
 import { loadWebSettings, providerProblem, updateWebSettings, type WebSettingsPatch } from "../model/settings.ts";
