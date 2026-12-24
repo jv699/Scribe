@@ -1,8 +1,9 @@
 import { baseName, dirName, joinPath, type ScribeFs } from "../platform/fs.ts";
 import { log } from "../platform/logger.ts";
 import { chatLogPath, type ChatLogMode } from "./chat-log.ts";
+import { freeName, markdownNames, moveToTrash, readMarkdownFiles } from "./files.ts";
 import { parseFrontmatter, serializeFrontmatter, updateFrontmatterFile } from "./frontmatter.ts";
-import { slugify, today, uniqueName } from "./naming.ts";
+import { slugify, today } from "./naming.ts";
 import { assertCampaignUpdatable, updateCampaignMeta, type Campaign } from "./campaigns.ts";
 
 export type SessionStatus = "planning" | "ready" | "played";
@@ -41,12 +42,7 @@ export async function createSession(fs: ScribeFs, campaign: Campaign, title: str
   await assertCampaignUpdatable(fs, campaign);
   const number = campaign.nextSession;
   const sessionsDir = joinPath(campaign.dir, SESSIONS_DIR);
-  const existing = (await fs.list(sessionsDir)).map((entry) => entry.name);
-  const fileName = uniqueName(
-    `${String(number).padStart(3, "0")}-${slugify(title)}`,
-    existing,
-    { ext: ".md", separator: "-" },
-  );
+  const fileName = await freeName(fs, sessionsDir, `${String(number).padStart(3, "0")}-${slugify(title)}`, ".md");
   const path = joinPath(sessionsDir, fileName);
 
   const body = `# ${title}\n\n## Plan\n\n\n## Outcome\n`;
@@ -62,24 +58,8 @@ export async function createSession(fs: ScribeFs, campaign: Campaign, title: str
 }
 
 export async function listSessions(fs: ScribeFs, campaign: Campaign): Promise<Session[]> {
-  const sessionsDir = joinPath(campaign.dir, SESSIONS_DIR);
-  let entries;
-  try {
-    entries = await fs.list(sessionsDir);
-  } catch {
-    return [];
-  }
-  const sessions: Session[] = [];
-  for (const entry of entries) {
-    if (entry.kind !== "file" || !entry.name.endsWith(".md")) continue;
-    const path = joinPath(sessionsDir, entry.name);
-    try {
-      const read = await fs.readText(path);
-      if (read) sessions.push(sessionFromMarkdown(path, read.text));
-    } catch {
-      // Keep readable sessions when one entry fails.
-    }
-  }
+  const files = await readMarkdownFiles(fs, joinPath(campaign.dir, SESSIONS_DIR));
+  const sessions = files.map((file) => sessionFromMarkdown(file.path, file.text));
   return sessions.sort((a, b) => a.number - b.number);
 }
 
@@ -91,10 +71,7 @@ export async function listSessions(fs: ScribeFs, campaign: Campaign): Promise<Se
 export async function latestSession(fs: ScribeFs, campaign: Campaign): Promise<Session | null> {
   const sessionsDir = joinPath(campaign.dir, SESSIONS_DIR);
   const numberOf = (name: string) => Number.parseInt(name, 10) || 0;
-  const [newest] = (await fs.list(sessionsDir))
-    .filter((entry) => entry.kind === "file" && entry.name.endsWith(".md"))
-    .map((entry) => entry.name)
-    .sort((a, b) => numberOf(b) - numberOf(a) || (a < b ? 1 : -1));
+  const [newest] = (await markdownNames(fs, sessionsDir)).sort((a, b) => numberOf(b) - numberOf(a) || (a < b ? 1 : -1));
   if (newest === undefined) return null;
   const path = joinPath(sessionsDir, newest);
   const read = await fs.readText(path);
@@ -136,16 +113,13 @@ export async function trashSession(fs: ScribeFs, campaign: Campaign, session: Se
     (await fs.list(dirName(path))).some((entry) => entry.kind === "file" && entry.name === baseName(path));
   if (!(await isFile(session.path))) throw new Error(`${baseName(session.path)} doesn't exist`);
   const trashDir = joinPath(campaign.dir, TRASH_DIR);
-  const trashed = (await fs.list(trashDir)).map((entry) => entry.name);
-  const moveToTrash = (path: string, ext: string) =>
-    fs.move(path, joinPath(trashDir, uniqueName(baseName(path, ext), trashed, { ext, separator: "-" })));
 
-  await moveToTrash(session.path, ".md");
+  await moveToTrash(fs, session.path, trashDir);
   if ((await listSessions(fs, campaign)).some((other) => other.number === session.number)) return;
   for (const mode of LOG_MODES) {
     try {
       const path = chatLogPath(campaign.dir, session.number, mode);
-      if (await isFile(path)) await moveToTrash(path, ".jsonl");
+      if (await isFile(path)) await moveToTrash(fs, path, trashDir);
     } catch (error) {
       log("session.trash-chat-failed", { session: session.number, mode, errorName: error instanceof Error ? error.name : "unknown" });
     }

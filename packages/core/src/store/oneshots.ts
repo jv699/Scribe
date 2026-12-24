@@ -1,8 +1,9 @@
 import { errorMessage } from "../format.ts";
 import { isScribePlanPdf } from "../pdf.ts";
 import { UnsafePathError, baseName, dirName, joinPath, type ScribeFs } from "../platform/fs.ts";
+import { freeName, readMarkdownFiles } from "./files.ts";
 import { parseFrontmatter, serializeFrontmatter, updateFrontmatterFile } from "./frontmatter.ts";
-import { createUniqueMarkdown, slugify, today, uniqueName } from "./naming.ts";
+import { createUniqueMarkdown, slugify, today } from "./naming.ts";
 
 /**
  * A plan's full-page map lives beside it as `<slug>.map.md`, marked by a
@@ -44,34 +45,11 @@ export function unslugOneshot(fileName: string): string {
 }
 
 export async function listOneshots(fs: ScribeFs): Promise<SavedOneshot[]> {
-  let entries;
-  try {
-    entries = await fs.list("");
-  } catch {
-    return [];
-  }
-
   const oneshots: SavedOneshot[] = [];
-  for (const entry of entries) {
-    if (entry.kind !== "file" || !entry.name.endsWith(".md")) continue;
-    const path = entry.name;
-
-    try {
-      // The read checks the entry again: the listing can be stale.
-      const read = await fs.readText(path);
-      if (!read) continue;
-      const { data, body } = parseFrontmatter(read.text);
-      if (isOneshotMap(entry.name, data)) continue;
-      oneshots.push({
-        slug: entry.name.slice(0, -3),
-        displayName: unslugOneshot(entry.name),
-        path,
-        data,
-        body,
-      });
-    } catch {
-      // Keep readable documents when one entry fails.
-    }
+  for (const { name, path, text } of await readMarkdownFiles(fs, "")) {
+    const { data, body } = parseFrontmatter(text);
+    if (isOneshotMap(name, data)) continue;
+    oneshots.push({ slug: name.slice(0, -3), displayName: unslugOneshot(name), path, data, body });
   }
   return oneshots.sort((a, b) => a.displayName.localeCompare(b.displayName) || a.slug.localeCompare(b.slug));
 }
@@ -198,8 +176,7 @@ export async function trashOneshot(fs: ScribeFs, saved: SavedOneshot): Promise<v
   if (pdf !== null && isScribePlanPdf(pdf, saved.slug)) moving.push(pdfPath);
   moving.push(saved.path);
 
-  const trashed = (await fs.list(TRASH_DIR)).map((entry) => entry.name);
-  const folder = joinPath(TRASH_DIR, uniqueName(saved.slug, trashed, { separator: "-" }));
+  const folder = joinPath(TRASH_DIR, await freeName(fs, TRASH_DIR, saved.slug));
   for (const path of moving) await fs.move(path, joinPath(folder, baseName(path)));
 }
 
