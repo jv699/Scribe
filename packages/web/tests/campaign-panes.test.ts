@@ -16,10 +16,13 @@ import {
   discardQuestion,
   isConflict,
   leaveQuestions,
+  relistOnReload,
   reloadCampaign,
   rereadCampaign,
   saveFailure,
 } from "../src/campaign/panes.ts";
+import { openChatLog } from "@scribe/core/store/chat-log.ts";
+import { INLINE_TEXT_LIMIT } from "../src/platform/nsid.ts";
 import { openSpaceWorkspace } from "../src/platform/atproto-fs.ts";
 import { makeFakeSpace } from "./helpers/fake-space.ts";
 
@@ -162,5 +165,30 @@ describe("conflicts end to end on the Space backend", () => {
     const { fake, space, campaign } = await openCampaign();
     await fake.otherDevice.remove(`campaigns/${campaign.dir}/campaign.md`);
     await expect(reloadCampaign(space, campaign)).rejects.toThrow(CAMPAIGN_GONE);
+  });
+
+  test("a campaign whose file couldn't be downloaded isn't taken for a deleted one", async () => {
+    const { fake, campaign } = await openCampaign();
+    await storyFromElsewhere(fake, campaign, "x".repeat(INLINE_TEXT_LIMIT));
+    const space = await openSpaceWorkspace(fake);
+    fake.failNext("getBlob", new Error("network down"));
+    await expect(rereadCampaign(space, campaign)).rejects.toThrow("couldn't be downloaded");
+    expect(campaign.name).toBe("Curse of Strahd");
+    expect(await rereadCampaign(space, campaign)).toBe(true);
+  });
+
+  test("a reloaded conversation is the one saved now, not the one this page last listed", async () => {
+    const { fake, space, fs, campaign } = await openCampaign();
+    const said = (...contents: string[]) => contents.map((content) => ({ role: "user" as const, content }));
+    const mine = relistOnReload(openChatLog(fs, campaign.dir, 1, "plan"), space.refresh);
+    expect(await mine.load()).toEqual([]);
+    const theirs = openChatLog((await openSpaceWorkspace(fake)).workspace.campaigns, campaign.dir, 1, "plan");
+    await theirs.save(said("one"));
+    expect(isConflict(await mine.save(said("mine")).catch((e: unknown) => e))).toBe(true);
+    // The other device goes on after the refusal.
+    await theirs.save(said("one", "two"));
+    expect(await mine.load()).toEqual(said("one", "two"));
+    await mine.save(said("one", "two", "mine"));
+    expect(await theirs.load().then(() => fake.snapshot().find((r) => r.path.endsWith(".jsonl"))!.record.text)).toContain("mine");
   });
 });

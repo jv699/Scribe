@@ -29,6 +29,7 @@ import {
   leaveQuestions,
   PANE_LABELS,
   refreshProblem,
+  relistOnReload,
   rereadCampaign,
   type PaneName,
 } from "../campaign/panes.ts";
@@ -108,10 +109,15 @@ export function CampaignView({
   useEffect(() => {
     void (async () => {
       // What other devices did since the account was last listed, before a conversation opens from an old copy.
-      const problem = await refreshProblem(space);
-      if (!(await rereadCampaign(space, campaign))) {
-        setError(CAMPAIGN_GONE);
-        return;
+      let problem = await refreshProblem(space);
+      try {
+        if (!(await rereadCampaign(space, campaign))) {
+          setError(CAMPAIGN_GONE);
+          return;
+        }
+      } catch (e) {
+        // The page goes on with the copy it has.
+        problem ??= `Couldn't read the campaign: ${errorMessage(e)}`;
       }
       campaignChanged();
       const found = await load();
@@ -318,7 +324,7 @@ function SessionChat({
       savedAs={`${campaign.dir}#${session.number}`}
       setup={({ settings, names, ask }) => ({
         loadTurnContext: () => sessionSetup(workspace, settings(), campaign, session, { names, ask }),
-        chatLog: sessionChatLog(workspace, campaign, session, names),
+        chatLog: relistOnReload(sessionChatLog(workspace, campaign, session, names), space.refresh),
         completions: campaignCompletions(workspace, campaign),
       })}
       title={`Session ${session.number}: ${session.title}`}

@@ -5,6 +5,7 @@
  * `ui/CampaignPanes.tsx` render these. What counts as an edit is core's
  * (`campaign-edits.ts`), shared with the terminal app.
  */
+import type { ChatLogStore } from "@scribe/core/chat/controller.ts";
 import { errorMessage } from "@scribe/core/format.ts";
 import { ConflictError } from "@scribe/core/platform/fs.ts";
 import { loadCampaign, type Campaign } from "@scribe/core/store/campaigns.ts";
@@ -101,13 +102,21 @@ export function saveFailure(error: unknown, what: string, options: SaveFailureOp
 
 /**
  * Re-read the campaign from the Space's index (no network) into the same
- * object, which the rest of the page holds; false when it is gone. Views
+ * object, which the rest of the page holds; false when it is gone, and an
+ * error when it is there but can't be read. Views
  * call it when they open, so a story the agent appended to since the
  * campaign list loaded isn't edited from a stale copy.
  */
 export async function rereadCampaign(space: OpenedSpace, campaign: Campaign): Promise<boolean> {
-  const fresh = await loadCampaign(space.workspace.campaigns, campaign.dir);
-  if (!fresh) return false;
+  const { campaigns } = space.workspace;
+  const fresh = await loadCampaign(campaigns, campaign.dir);
+  if (!fresh) {
+    // A long campaign file is a download, which can fail with the campaign still there.
+    if ((await campaigns.list(campaign.dir)).some((entry) => entry.name === "campaign.md")) {
+      throw new Error("its file couldn't be downloaded.");
+    }
+    return false;
+  }
   Object.assign(campaign, fresh);
   return true;
 }
@@ -123,6 +132,23 @@ export async function refreshProblem(space: OpenedSpace): Promise<string | null>
   } catch (error) {
     return `Couldn't check for changes from your other devices: ${errorMessage(error)}`;
   }
+}
+
+/**
+ * A conversation loaded again after it was changed elsewhere is read as it is
+ * saved now, not as this page last listed it: the other device may have gone on.
+ */
+export function relistOnReload(chatLog: ChatLogStore, refresh: () => Promise<void>): ChatLogStore {
+  let loaded = false;
+  return {
+    load: async () => {
+      if (loaded) await refresh();
+      const messages = await chatLog.load();
+      loaded = true;
+      return messages;
+    },
+    save: chatLog.save,
+  };
 }
 
 export const CAMPAIGN_GONE = "This campaign isn't in your account any more. Go back to Campaigns and refresh.";
