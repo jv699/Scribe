@@ -576,6 +576,35 @@ describe("leaving mid-turn", () => {
     expect(log.saved.map((m) => m.content)).toEqual(["plan", "", "notes", "Done."]);
   });
 
+  test("is settled only when its saved conversation holds everything it shows", async () => {
+    const { store } = memoryLog();
+    let failing = false;
+    let reply!: () => void;
+    const replying = new Promise<void>((resolve) => (reply = resolve));
+    const slow: Reply = () => (async function* () { yield text("a plan"); await replying; })();
+    const chat = await makeChat({
+      provider: scriptedProvider([slow, [text("more")], [text("again")]]),
+      chatLog: { load: store.load, save: async (messages) => (failing ? Promise.reject(new Error("offline")) : store.save(messages)) },
+    });
+    expect(chat.settled).toBe(true);
+    type(chat, "plan");
+    expect(chat.settled).toBe(false);
+    reply();
+    await settle(chat);
+    expect(chat.settled).toBe(true);
+    chat.setDraft("half a thought");
+    expect(chat.settled).toBe(false);
+    chat.setDraft("");
+    failing = true;
+    type(chat, "more");
+    await settle(chat);
+    expect(chat.settled).toBe(false);
+    failing = false;
+    type(chat, "again");
+    await settle(chat);
+    expect(chat.settled).toBe(true);
+  });
+
   describe("a conversation changed somewhere else", () => {
     /** A chat whose next save finds that another one has saved "theirs". */
     async function conflicted(options: Partial<ChatControllerOptions> = {}) {

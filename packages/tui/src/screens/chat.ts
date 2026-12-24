@@ -45,6 +45,8 @@ export interface ChatScreenOptions extends Omit<ChatControllerOptions, "draft" |
 
 export interface ChatScreen extends Screen {
   setTitle(title: string): void;
+  /** Whether making this chat again from its saved conversation would lose nothing (`ChatController.settled`). */
+  readonly settled: boolean;
 }
 
 /**
@@ -283,7 +285,7 @@ export async function makeChatScreen(renderer: CliRenderer, options: ChatScreenO
       modalOpen = false;
       if (disposed) return;
       chat.closeDialog();
-      prompt.input.focus();
+      focusPrompt();
     };
     if (dialog.kind === "confirm-clear") {
       showConfirmDialog(renderer, {
@@ -443,6 +445,9 @@ export async function makeChatScreen(renderer: CliRenderer, options: ChatScreenO
     focus: () => (askWidget ? askWidget.focus() : prompt.input.focus()),
     handleInterrupt,
     dispose,
+    get settled() {
+      return chat.settled;
+    },
     setTitle: (title) => {
       if (disposed) return;
       titleContent = title;

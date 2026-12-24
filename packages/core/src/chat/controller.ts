@@ -233,6 +233,15 @@ export class ChatController {
     return this.busy;
   }
 
+  /**
+   * Whether loading the saved conversation again would show all there is here:
+   * no turn running, nothing unsaved, nothing in the prompt, and no notice at
+   * the end (a turn that failed says so only there).
+   */
+  get settled(): boolean {
+    return !this.busy && this.draft === "" && this.items.at(-1)?.kind !== "notice" && JSON.stringify(this.messages) === this.logged;
+  }
+
   /** Whether a reply is still being written, so a view can hold back what needs all of it. */
   isStreaming(message: ChatMessage): boolean {
     // Tool calls land once the text is complete, so a reply waiting on its tools is finished.
