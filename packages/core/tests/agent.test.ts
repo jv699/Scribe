@@ -437,8 +437,16 @@ test("onToolCallDelta reports a tool call as it is written, before it runs", asy
 });
 
 describe("campaign tools", () => {
+  /** From one agent's tools, which share what the model has read. */
+  function notesTools(): { read: AgentTool; update: AgentTool } {
+    const tools = toolsFor("planning", fullContext());
+    const named = (name: string) => tools.find((tool) => tool.definition.function.name === name)!;
+    return { read: named("read_session_notes"), update: named("update_session_notes") };
+  }
+
   test("update_session_notes writes the session file body", async () => {
-    const update = grantedTool("planning", "update_session_notes");
+    const { read, update } = notesTools();
+    await read.execute({ number: 1 });
     const res = await update.execute({ number: 1, content: "## Plan\n\nAmbush!" });
     expect(res).toContain("Updated notes");
 
@@ -471,7 +479,8 @@ describe("campaign tools", () => {
   // Local models routinely send numbers as strings; numberArg coerces them for
   // the same reason boolArg accepts "true"/"false".
   test("accepts a session number sent as a string", async () => {
-    const update = grantedTool("planning", "update_session_notes");
+    const { read, update } = notesTools();
+    await read.execute({ number: "1" });
     expect(await update.execute({ number: "1", content: "## Plan\n\nFrom a string." })).toContain(
       "Updated notes",
     );
@@ -480,8 +489,8 @@ describe("campaign tools", () => {
   test("read_session_notes sees writes made earlier in the same run", async () => {
     // The agent drafts, then re-reads to refine — the read must not be served
     // from the campaign snapshot captured when tools were resolved.
-    const update = grantedTool("planning", "update_session_notes");
-    const read = grantedTool("planning", "read_session_notes");
+    const { read, update } = notesTools();
+    await read.execute({ number: 1 });
     await update.execute({ number: 1, content: "## Plan\n\nThe windmill." });
     expect(await read.execute({ number: 1 })).toContain("The windmill.");
   });

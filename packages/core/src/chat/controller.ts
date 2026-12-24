@@ -23,6 +23,7 @@ import { ASK_USER_TOOL_NAME, type AskAnswer, type AskChannel, type AskQuestion }
 import type { ChatCommand, ChatCommandContext } from "../commands.ts";
 import type { CompletionSource } from "../completions.ts";
 import { errorMessage } from "../format.ts";
+import { isConflict } from "../platform/fs.ts";
 import { errorFields, log, since } from "../platform/logger.ts";
 import { tokenPrices, usageCost } from "../provider/pricing.ts";
 import type { ChatMessage, ChatProvider, ModelInfo, ReasoningEffort, UsageInfo } from "../provider/types.ts";
@@ -31,6 +32,7 @@ export type ChatState = "idle" | "working" | "awaiting-answer";
 
 export interface ChatLogStore {
   load(): Promise<ChatMessage[]>;
+  /** A `ConflictError` when the log isn't what this chat last loaded or saved. */
   save(messages: ChatMessage[]): Promise<void>;
 }
 
@@ -103,6 +105,10 @@ export interface Activity {
 /** A dialog the view must show; the controller waits for the matching call. */
 export type ChatDialog = { kind: "confirm-clear" } | { kind: "effort"; current: ReasoningEffort | undefined };
 
+const CHANGED_ELSEWHERE =
+  "This conversation was changed somewhere else (another window, tab or device), so what was said here since isn't saved. " +
+  "Copy anything you want to keep, then type /reload to see it as it is now.";
+
 function draftHere(): ChatDraft {
   let text = "";
   return { get: () => text, set: (next) => void (text = next) };
@@ -122,8 +128,13 @@ export class ChatController {
   modelInfo: ModelInfo | undefined;
   lastUsage: UsageInfo | null = null;
   cost = 0;
-  readonly commands: ChatCommand[];
+  /**
+   * The saved conversation was changed somewhere else, so nothing said here is
+   * saved until `reload`, and nothing more can be said.
+   */
+  changedElsewhere = false;
 
+  private readonly builtInAndOwn: ChatCommand[];
   private readonly prompt: ChatDraft;
   private busy = false;
   private preparingPrompt = false;
@@ -148,7 +159,7 @@ export class ChatController {
     this.prompt = options.draft ?? draftHere();
     this.showThinking = options.showThinking ?? true;
     const effort = options.effort;
-    this.commands = [
+    this.builtInAndOwn = [
       { name: "clear", description: "Start this conversation over", run: () => this.openDialog({ kind: "confirm-clear" }) },
       { name: "back", description: "Leave the chat", whileBusy: true, run: () => options.onBack?.() },
       ...(effort
@@ -168,10 +179,31 @@ export class ChatController {
   async start(): Promise<void> {
     if (!this.options.chatLog) return;
     const saved = await this.options.chatLog.load();
-    if (this.disposed) return;
-    this.messages.push(...saved);
+    if (!this.disposed) this.show(saved);
+  }
+
+  /** Replace what is here with the conversation as it is saved now. The draft stays. */
+  async reload(): Promise<void> {
+    if (!this.options.chatLog) return;
+    if (this.busy) {
+      this.refuseBusy("reload");
+      return;
+    }
+    let saved: ChatMessage[];
+    try {
+      saved = await this.options.chatLog.load();
+    } catch (error) {
+      this.notice(`Couldn't reload this conversation: ${errorMessage(error)}`, "danger");
+      return;
+    }
+    if (!this.disposed) this.show(saved);
+  }
+
+  private show(saved: ChatMessage[]): void {
+    this.messages.splice(0, this.messages.length, ...saved);
+    this.items = saved.map((message) => ({ kind: "message", message }));
     this.logged = JSON.stringify(saved);
-    for (const message of saved) this.items.push({ kind: "message", message });
+    this.changedElsewhere = false;
     this.changed();
   }
 
@@ -209,6 +241,13 @@ export class ChatController {
 
   get effort(): ReasoningEffort | undefined {
     return this.options.effort?.get();
+  }
+
+  /** The slash commands that can be used now. */
+  get commands(): ChatCommand[] {
+    if (!this.changedElsewhere) return this.builtInAndOwn;
+    const reload = { name: "reload", description: "See this conversation as it is now", run: () => this.reload() };
+    return [reload, ...this.builtInAndOwn];
   }
 
   /** The slash commands as a completion source, then the screen's own sources. */
@@ -259,7 +298,8 @@ export class ChatController {
       this.setDraft("");
       return;
     }
-    void this.submit(text, "prompt");
+    if (this.changedElsewhere) this.sayChangedElsewhere();
+    else void this.submit(text, "prompt");
   }
 
   /** Up on an empty prompt: queued messages come back for editing. Returns whether it took any. */
@@ -312,6 +352,7 @@ export class ChatController {
     send: (text) => {
       if (this.disposed) return;
       if (this.busy) this.refuseBusy("send that");
+      else if (this.changedElsewhere) this.sayChangedElsewhere();
       else void this.submit(text, "command");
     },
     notice: (text, tone) => this.notice(text, tone),
@@ -354,6 +395,12 @@ export class ChatController {
       this.changed();
       return;
     }
+    // It would delete messages this chat has never shown.
+    if (this.changedElsewhere) {
+      this.sayChangedElsewhere();
+      this.changed();
+      return;
+    }
     this.messages.length = 0;
     this.items = [];
     this.live = null;
@@ -363,10 +410,13 @@ export class ChatController {
     void this.save().catch((error) => this.saveFailed(error));
   }
 
-  /** Save the conversation, if it has a log that doesn't hold it already: on the web every save is a network write. */
+  /**
+   * Save the conversation, if it has a log that doesn't hold it already (on the
+   * web every save is a network write) and that is still the one seen here.
+   */
   private save(conversation: ChatMessage[] = this.messages): Promise<void> {
     const serialized = JSON.stringify(conversation);
-    if (!this.options.chatLog || serialized === this.logged) return Promise.resolve();
+    if (!this.options.chatLog || this.changedElsewhere || serialized === this.logged) return Promise.resolve();
     const before = this.logged;
     this.logged = serialized;
     this.lastSave = this.write(this.options.chatLog, conversation).catch((error) => {
@@ -387,16 +437,6 @@ export class ChatController {
       log("chat.save-failed", { ...about, ms: since(started), ...errorFields(error) });
       throw error;
     }
-  }
-
-  /**
-   * A turn that outlived the chat saves what it went on to do, unless the
-   * conversation was opened again and has saved since: that one wins.
-   */
-  private async saveAfterLeaving(): Promise<void> {
-    if (!this.options.chatLog) return;
-    await this.saved();
-    if (JSON.stringify(await this.options.chatLog.load()) === this.logged) await this.save();
   }
 
   /** The effort picker's choice. Never rejects: a failed save is a notice. */
@@ -434,7 +474,16 @@ export class ChatController {
     this.notice(`Can't ${what} while Scribe is working — wait for the reply.`);
   }
 
+  private sayChangedElsewhere(): void {
+    this.notice(CHANGED_ELSEWHERE, "danger");
+  }
+
   private saveFailed(error: unknown): void {
+    if (isConflict(error)) {
+      this.changedElsewhere = true;
+      this.sayChangedElsewhere();
+      return;
+    }
     this.notice(`Couldn't save this conversation: ${errorMessage(error)}`, "danger");
   }
 
@@ -627,19 +676,22 @@ export class ChatController {
       this.abort = null;
       this.endActivity();
       this.changed();
-      // Saved even when the chat was left mid-turn: what the turn did is kept.
+      // Saved even when the chat was left mid-turn: what the turn did is kept, unless
+      // the conversation was opened again and has saved since. That one wins.
       // Still busy through the save, so anything sent meanwhile queues.
       try {
-        await (this.disposed && this.options.finishAfterLeaving ? this.saveAfterLeaving() : this.save());
+        await this.save();
       } catch (error) {
         this.saveFailed(error);
       }
       this.busy = false;
       if (!this.disposed) {
         const next = this.takeQueue();
-        // A provider that just failed would likely fail again: let the user resend.
-        if (next !== null && failed) this.restoreToPrompt(next);
-        if (next !== null && !failed) void this.submit(next, "queue");
+        // A provider that just failed would likely fail again, and a conversation changed
+        // somewhere else has to be reloaded: let the user resend.
+        const held = failed || this.changedElsewhere;
+        if (next !== null && held) this.restoreToPrompt(next);
+        if (next !== null && !held) void this.submit(next, "queue");
         else this.setState("idle");
       }
     }

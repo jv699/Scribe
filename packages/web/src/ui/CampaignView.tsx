@@ -23,7 +23,15 @@ import { campaignCompletions } from "@scribe/core/completions.ts";
 import { errorMessage } from "@scribe/core/format.ts";
 import type { Campaign } from "@scribe/core/store/campaigns.ts";
 import { createSession, listSessions, trashSession, type Session } from "@scribe/core/store/sessions.ts";
-import { deleteSessionQuestion, leaveQuestions, PANE_LABELS, type PaneName } from "../campaign/panes.ts";
+import {
+  CAMPAIGN_GONE,
+  deleteSessionQuestion,
+  leaveQuestions,
+  PANE_LABELS,
+  refreshProblem,
+  rereadCampaign,
+  type PaneName,
+} from "../campaign/panes.ts";
 import type { ChatController } from "@scribe/core/chat/controller.ts";
 import type { LeaveCheck } from "../chat/leave.ts";
 import type { OpenedSpace } from "../storage.ts";
@@ -98,11 +106,20 @@ export function CampaignView({
   }, [fs, campaign]);
 
   useEffect(() => {
-    void load().then((found) => {
-      // Open the newest, as the terminal app does.
-      if (found && found.length > 0) setOpen(found[found.length - 1]!);
-    });
-  }, [load]);
+    void (async () => {
+      // What other devices did since the account was last listed, before a conversation opens from an old copy.
+      const problem = await refreshProblem(space);
+      if (!(await rereadCampaign(space, campaign))) {
+        setError(CAMPAIGN_GONE);
+        return;
+      }
+      campaignChanged();
+      const found = await load();
+      if (found && problem) setError(problem);
+      // Open the newest, as the terminal app does, unless one was made meanwhile.
+      if (found && found.length > 0) setOpen((current) => current ?? found[found.length - 1]!);
+    })();
+  }, [load, space, campaign, campaignChanged]);
 
   // The newest session opens and is last in the list: scroll the list, and only the list, to the open row.
   // Showing a view can make that row taller, with what its hidden chat is doing.

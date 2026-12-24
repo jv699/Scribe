@@ -3,8 +3,8 @@ import { ConflictError, type Workspace } from "@scribe/core/platform/fs.ts";
 import { describeScribeFsContract } from "@scribe/core/testing/fs-contract.ts";
 import { describeStoreContract } from "@scribe/core/testing/store-contract.ts";
 import { createCampaign, loadCampaign } from "@scribe/core/store/campaigns.ts";
-import { loadChatLog, saveChatLog } from "@scribe/core/store/chat-log.ts";
-import { createSession, listSessions, trashSession, writeSessionNotes } from "@scribe/core/store/sessions.ts";
+import { openChatLog } from "@scribe/core/store/chat-log.ts";
+import { createSession, listSessions, readSessionNotes, trashSession, writeSessionNotes } from "@scribe/core/store/sessions.ts";
 import { openSpaceWorkspace, recordKeyFor } from "../src/platform/atproto-fs.ts";
 import { memoryBlobCache } from "../src/platform/blob-cache.ts";
 import { INLINE_TEXT_LIMIT } from "../src/platform/nsid.ts";
@@ -106,12 +106,33 @@ describe("atproto backend", () => {
     const messages = [{ role: "user" as const, content: "x".repeat(INLINE_TEXT_LIMIT + 1) }];
     const first = (await openSpaceWorkspace(space)).workspace.campaigns;
     const campaign = await createCampaign(first, { name: "CoS", system: "5e", description: "" });
-    await saveChatLog(first, campaign.dir, 1, "plan", messages);
+    await openChatLog(first, campaign.dir, 1, "plan").save(messages);
 
     const fs = (await openSpaceWorkspace(space)).workspace.campaigns;
     space.failNext("getBlob", new Error("network down"));
-    await expect(loadChatLog(fs, campaign.dir, 1, "plan")).rejects.toThrow("network down");
-    expect(await loadChatLog(fs, campaign.dir, 1, "plan")).toEqual(messages);
+    await expect(openChatLog(fs, campaign.dir, 1, "plan").load()).rejects.toThrow("network down");
+    expect(await openChatLog(fs, campaign.dir, 1, "plan").load()).toEqual(messages);
+  });
+
+  test("a save whose reply was lost doesn't pass for another device's", async () => {
+    const space = makeFakeSpace();
+    const fs = (await openSpaceWorkspace(space)).workspace.campaigns;
+    const campaign = await createCampaign(fs, { name: "CoS", system: "5e", description: "" });
+    const log = openChatLog(fs, campaign.dir, 1, "plan");
+    const said = (...contents: string[]) => contents.map((content) => ({ role: "user" as const, content }));
+    space.loseReply("create", new Error("connection reset"));
+    await expect(log.save(said("one"))).rejects.toThrow("connection reset");
+    space.loseReply("put", new Error("connection reset"));
+    await expect(log.save(said("one", "two"))).rejects.toThrow("connection reset");
+    await log.save(said("one", "two", "three"));
+
+    // The other device's save is still told from this page's own.
+    const theirs = openChatLog((await openSpaceWorkspace(space)).workspace.campaigns, campaign.dir, 1, "plan");
+    await theirs.load();
+    await theirs.save(said("one", "two", "three", "theirs"));
+    await expect(log.save(said("one", "two", "three", "mine"))).rejects.toThrow("changed somewhere else");
+    // No refresh is needed to see it.
+    expect(await log.load()).toEqual(said("one", "two", "three", "theirs"));
   });
 
   test("sessions made on two devices, or after a lost reply, get their own numbers", async () => {
@@ -143,8 +164,8 @@ describe("atproto backend", () => {
     const first = (await openSpaceWorkspace(space)).workspace.campaigns;
     const campaign = await createCampaign(first, { name: "CoS", system: "5e", description: "" });
     const session = await createSession(first, campaign, "One");
-    await writeSessionNotes(first, session, long);
-    await saveChatLog(first, campaign.dir, 1, "plan", [{ role: "user", content: long }]);
+    await writeSessionNotes(first, session, long, await readSessionNotes(first, session));
+    await openChatLog(first, campaign.dir, 1, "plan").save([{ role: "user", content: long }]);
 
     // A new page: nothing is cached, and every download would fail.
     const { workspace } = await openSpaceWorkspace(space);

@@ -50,8 +50,10 @@ export function toolPastLabel(name: string): string {
 
 export function resolveTools(names: readonly ToolName[], ctx: ToolContext): AgentTool[] {
   const tools: AgentTool[] = [];
+  // Shared by the tools that read notes and the one that replaces them.
+  const context: ToolContext = { seenNotes: new Map(), ...ctx };
   for (const name of names) {
-    const tool = registry[name].create(ctx);
+    const tool = registry[name].create(context);
     if (tool) tools.push(tool);
   }
   return tools;

@@ -55,6 +55,16 @@ export function Chat({ chat, title, model, emptyHint, blocked, actions }: ChatPr
           {chat.question ? "" : " · ↑ to edit"}
         </p>
       )}
+      {chat.changedElsewhere && (
+        <div className="panel chat-dialog">
+          <p>Reload this conversation to go on.</p>
+          <div className="buttons">
+            <button type="button" onClick={() => void chat.reload()}>
+              Reload conversation
+            </button>
+          </div>
+        </div>
+      )}
       {chat.dialog?.kind === "confirm-clear" && (
         <div className="panel chat-dialog" role="dialog" aria-label="Clear this conversation?">
           <p>

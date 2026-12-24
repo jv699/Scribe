@@ -1,5 +1,5 @@
 /** Flat `key: value` frontmatter; deliberately not YAML. */
-import { baseName, type ScribeFs } from "../platform/fs.ts";
+import { baseName, ConflictError, type ScribeFs } from "../platform/fs.ts";
 
 export interface FrontmatterDoc {
   data: Record<string, string>;
@@ -53,7 +53,7 @@ export function serializeFrontmatter(data: Record<string, string>, body: string)
 /**
  * Read a file, transform its frontmatter and body, and write it back — only
  * if nothing changed it in between (a `ConflictError` otherwise). Returns
- * what was written and its new version.
+ * what was written, as reading it again would give it, and its new version.
  */
 export async function updateFrontmatterFile(
   fs: ScribeFs,
@@ -64,6 +64,19 @@ export async function updateFrontmatterFile(
   if (!current) throw new Error(`${baseName(path)} doesn't exist`);
   const { data, body } = parseFrontmatter(current.text);
   const next = update(data, body);
-  const version = await fs.writeText(path, serializeFrontmatter(next.data, next.body), { expected: current.version });
-  return { ...next, version };
+  const text = serializeFrontmatter(next.data, next.body);
+  const version = await fs.writeText(path, text, { expected: current.version });
+  return { ...parseFrontmatter(text), version };
+}
+
+/**
+ * Replace a file's body, keeping its frontmatter — only if the body is still
+ * `seen`, the one the new body was written from (a `ConflictError` otherwise):
+ * these are files people edit by hand too. Returns what was written.
+ */
+export function replaceBody(fs: ScribeFs, path: string, body: string, seen: string): Promise<FrontmatterDoc> {
+  return updateFrontmatterFile(fs, path, (data, current) => {
+    if (current !== seen) throw new ConflictError(`${baseName(path)} changed since it was read`);
+    return { data, body };
+  });
 }

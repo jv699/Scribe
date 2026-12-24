@@ -6,7 +6,7 @@
  * uses. Backend-specific cases (symlinks, FIFOs) live beside each backend.
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import type { ScribeFs, Workspace } from "../../src/platform/fs.ts";
+import { ConflictError, type ScribeFs, type Workspace } from "../../src/platform/fs.ts";
 import { parseFrontmatter, serializeFrontmatter, updateFrontmatterFile } from "../../src/store/frontmatter.ts";
 import {
   appendStorySoFar,
@@ -20,7 +20,7 @@ import {
 import { loadInstructions, loadOneshotInstructions, loadPromptOverride } from "../../src/store/instructions.ts";
 import { createCharacter, listCharacters, trashCharacter, updateCharacter } from "../../src/store/characters.ts";
 import { createSession, latestSession, listSessions, readSessionNotes, setSessionStatus, trashSession } from "../../src/store/sessions.ts";
-import { chatLogPath, clearChatLog, loadChatLog, saveChatLog } from "../../src/store/chat-log.ts";
+import { chatLogPath, clearChatLog, openChatLog } from "../../src/store/chat-log.ts";
 import {
   findOneshot,
   listOneshots,
@@ -574,9 +574,9 @@ export function describeStoreContract(backend: string, make: () => Promise<Store
         const campaign = await createCampaign(fs, { name: "CoS", system: "5e", description: "" });
         const first = await createSession(fs, campaign, "One");
         await createSession(fs, campaign, "Two");
-        await saveChatLog(fs, campaign.dir, 1, "plan", [{ role: "user", content: "first plan" }]);
-        await saveChatLog(fs, campaign.dir, 1, "report", [{ role: "user", content: "first report" }]);
-        await saveChatLog(fs, campaign.dir, 2, "plan", [{ role: "user", content: "second plan" }]);
+        await openChatLog(fs, campaign.dir, 1, "plan").save([{ role: "user", content: "first plan" }]);
+        await openChatLog(fs, campaign.dir, 1, "report").save([{ role: "user", content: "first report" }]);
+        await openChatLog(fs, campaign.dir, 2, "plan").save([{ role: "user", content: "second plan" }]);
 
         await trashSession(fs, campaign, first);
         expect((await listSessions(fs, campaign)).map((session) => session.number)).toEqual([2]);
@@ -593,12 +593,12 @@ export function describeStoreContract(backend: string, make: () => Promise<Store
         await fs.writeText("CoS/.scribe/trash/001-one.md", "older");
         // Hand-edited to the same number, so both sessions open the same conversation.
         await fs.writeText("CoS/sessions/001-copy.md", serializeFrontmatter({ number: "1", title: "Copy" }, "x"));
-        await saveChatLog(fs, campaign.dir, 1, "plan", [{ role: "user", content: "shared" }]);
+        await openChatLog(fs, campaign.dir, 1, "plan").save([{ role: "user", content: "shared" }]);
 
         await trashSession(fs, campaign, session);
         expect(await namesIn(fs, "CoS/.scribe/trash")).toEqual(["001-one-2.md", "001-one.md"]);
         expect(await textOf(fs, "CoS/.scribe/trash/001-one.md")).toBe("older");
-        expect(await loadChatLog(fs, campaign.dir, 1, "plan")).toHaveLength(1);
+        expect(await openChatLog(fs, campaign.dir, 1, "plan").load()).toHaveLength(1);
       });
 
       test("createSession writes nothing when the campaign folder has gone", async () => {
@@ -634,34 +634,49 @@ export function describeStoreContract(backend: string, make: () => Promise<Store
 
       test("save/load round-trips messages; subsequent saves replace the log and clear deletes it", async () => {
         const campaign = await setup();
-        await saveChatLog(fs, campaign.dir, 1, "plan", [
+        const log = openChatLog(fs, campaign.dir, 1, "plan");
+        await log.save([
           { role: "user", content: "hi" },
           { role: "assistant", content: "hello" },
         ]);
 
-        const loaded = await loadChatLog(fs, campaign.dir, 1, "plan");
+        const loaded = await openChatLog(fs, campaign.dir, 1, "plan").load();
         expect(loaded).toEqual([
           { role: "user", content: "hi" },
           { role: "assistant", content: "hello" },
         ]);
 
-        await saveChatLog(fs, campaign.dir, 1, "plan", [{ role: "user", content: "replacement" }]);
-        expect(await loadChatLog(fs, campaign.dir, 1, "plan")).toEqual([{ role: "user", content: "replacement" }]);
+        await log.save([{ role: "user", content: "replacement" }]);
+        expect(await openChatLog(fs, campaign.dir, 1, "plan").load()).toEqual([{ role: "user", content: "replacement" }]);
         await clearChatLog(fs, campaign.dir, 1, "plan");
-        expect(await loadChatLog(fs, campaign.dir, 1, "plan")).toEqual([]);
+        expect(await openChatLog(fs, campaign.dir, 1, "plan").load()).toEqual([]);
         expect(await fs.readText(chatLogPath(campaign.dir, 1, "plan"))).toBeNull();
+      });
+
+      test("a log another chat has written to since is refused, and left as it is, until it is loaded again", async () => {
+        const campaign = await setup();
+        const [mine, theirs] = [openChatLog(fs, campaign.dir, 1, "plan"), openChatLog(fs, campaign.dir, 1, "plan")];
+        await mine.save([{ role: "user", content: "mine" }]);
+        const both = [...(await theirs.load()), { role: "user" as const, content: "theirs" }];
+        await theirs.save(both);
+        for (let i = 0; i < 2; i++) {
+          await expect(mine.save([{ role: "user", content: "mine again" }])).rejects.toBeInstanceOf(ConflictError);
+        }
+        expect(await mine.load()).toEqual(both);
+        await mine.save(both.slice(1));
+        expect(await theirs.load()).toEqual(both.slice(1));
       });
 
       test("loads empty when no log exists", async () => {
         const campaign = await setup();
-        expect(await loadChatLog(fs, campaign.dir, 1, "report")).toEqual([]);
+        expect(await openChatLog(fs, campaign.dir, 1, "report").load()).toEqual([]);
       });
 
       test("a log that can't be read is an error, not an empty conversation", async () => {
         const campaign = await setup();
-        await saveChatLog(fs, campaign.dir, 1, "plan", [{ role: "user", content: "hi" }]);
+        await openChatLog(fs, campaign.dir, 1, "plan").save([{ role: "user", content: "hi" }]);
         const failing = { ...fs, readText: () => Promise.reject(new Error("network down")) };
-        await expect(loadChatLog(failing, campaign.dir, 1, "plan")).rejects.toThrow("network down");
+        await expect(openChatLog(failing, campaign.dir, 1, "plan").load()).rejects.toThrow("network down");
       });
 
       test("skips corrupt lines", async () => {
@@ -669,25 +684,25 @@ export function describeStoreContract(backend: string, make: () => Promise<Store
         const path = chatLogPath(campaign.dir, 1, "plan");
         expect(path).toBe("CoS/.scribe/plan-session-001.jsonl");
         await fs.writeText(path, '{"role":"user","content":"ok"}\nnot json\n');
-        const loaded = await loadChatLog(fs, campaign.dir, 1, "plan");
+        const loaded = await openChatLog(fs, campaign.dir, 1, "plan").load();
         expect(loaded).toEqual([{ role: "user", content: "ok" }]);
       });
 
       test("logs are separate per session and mode", async () => {
         const campaign = await setup();
-        await saveChatLog(fs, campaign.dir, 1, "plan", [{ role: "user", content: "plan msg" }]);
-        await saveChatLog(fs, campaign.dir, 1, "report", [{ role: "user", content: "same session report" }]);
-        await saveChatLog(fs, campaign.dir, 2, "report", [{ role: "user", content: "report msg" }]);
+        await openChatLog(fs, campaign.dir, 1, "plan").save([{ role: "user", content: "plan msg" }]);
+        await openChatLog(fs, campaign.dir, 1, "report").save([{ role: "user", content: "same session report" }]);
+        await openChatLog(fs, campaign.dir, 2, "report").save([{ role: "user", content: "report msg" }]);
 
-        expect(await loadChatLog(fs, campaign.dir, 1, "plan")).toEqual([{ role: "user", content: "plan msg" }]);
-        expect(await loadChatLog(fs, campaign.dir, 1, "report")).toEqual([{ role: "user", content: "same session report" }]);
-        expect(await loadChatLog(fs, campaign.dir, 2, "plan")).toEqual([]);
-        expect(await loadChatLog(fs, campaign.dir, 2, "report")).toHaveLength(1);
+        expect(await openChatLog(fs, campaign.dir, 1, "plan").load()).toEqual([{ role: "user", content: "plan msg" }]);
+        expect(await openChatLog(fs, campaign.dir, 1, "report").load()).toEqual([{ role: "user", content: "same session report" }]);
+        expect(await openChatLog(fs, campaign.dir, 2, "plan").load()).toEqual([]);
+        expect(await openChatLog(fs, campaign.dir, 2, "report").load()).toHaveLength(1);
       });
 
       test("a save never brings back a campaign folder that has gone", async () => {
         await setup();
-        await expect(saveChatLog(fs, "Deleted Campaign", 1, "plan", [{ role: "user", content: "hi" }])).rejects.toThrow(
+        await expect(openChatLog(fs, "Deleted Campaign", 1, "plan").save([{ role: "user", content: "hi" }])).rejects.toThrow(
           "Campaign folder is unavailable.",
         );
         expect(await namesIn(fs, "")).toEqual(["CoS"]);
@@ -698,7 +713,7 @@ export function describeStoreContract(backend: string, make: () => Promise<Store
         const campaign = await setup();
         const path = chatLogPath(campaign.dir, 1, "plan");
         await fs.writeText(`${path}/inside.txt`, "kept");
-        await expect(saveChatLog(fs, campaign.dir, 1, "plan", [{ role: "user", content: "hi" }])).rejects.toThrow(
+        await expect(openChatLog(fs, campaign.dir, 1, "plan").save([{ role: "user", content: "hi" }])).rejects.toThrow(
           "isn't a regular file, so Scribe won't replace it",
         );
         expect(await textOf(fs, `${path}/inside.txt`)).toBe("kept");
@@ -706,7 +721,7 @@ export function describeStoreContract(backend: string, make: () => Promise<Store
 
       test("an empty conversation is saved as an empty file", async () => {
         const campaign = await setup();
-        await saveChatLog(fs, campaign.dir, 3, "plan", []);
+        await openChatLog(fs, campaign.dir, 3, "plan").save([]);
         expect(await textOf(fs, chatLogPath(campaign.dir, 3, "plan"))).toBe("");
       });
     });

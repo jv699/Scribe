@@ -112,6 +112,19 @@ export async function rereadCampaign(space: OpenedSpace, campaign: Campaign): Pr
   return true;
 }
 
+/**
+ * List the Space again as a page opens, for what other devices did since.
+ * Null, or what to say when that fails: the page then shows what it has.
+ */
+export async function refreshProblem(space: OpenedSpace): Promise<string | null> {
+  try {
+    await space.refresh();
+    return null;
+  } catch (error) {
+    return `Couldn't check for changes from your other devices: ${errorMessage(error)}`;
+  }
+}
+
 export const CAMPAIGN_GONE = "This campaign isn't in your account any more. Go back to Campaigns and refresh.";
 
 /** After a conflict: list the Space again (other devices' changes), then re-read the campaign. */

@@ -6,6 +6,7 @@ import { ChatController, type ChatControllerOptions } from "../src/chat/controll
 import { toolsFor } from "../src/agent/agents.ts";
 import { setActivePlan } from "../src/agent/tools/shared.ts";
 import type { ActiveOneshot } from "../src/agent/tools/types.ts";
+import { ConflictError } from "../src/platform/fs.ts";
 import { oneshotCommands, SAVE_REQUEST } from "../src/commands.ts";
 import { listOneshots } from "../src/store/oneshots.ts";
 import { makeMemoryWorkspace } from "./helpers/memory-fs.ts";
@@ -573,6 +574,93 @@ describe("leaving mid-turn", () => {
     finish();
     await chat.stop();
     expect(log.saved.map((m) => m.content)).toEqual(["plan", "", "notes", "Done."]);
+  });
+
+  describe("a conversation changed somewhere else", () => {
+    /** A chat whose next save finds that another one has saved "theirs". */
+    async function conflicted(options: Partial<ChatControllerOptions> = {}) {
+      const theirs: ChatMessage[] = [{ role: "user", content: "theirs" }];
+      const { log, store } = memoryLog();
+      let seen = true;
+      const chat = await makeChat({
+        provider: scriptedProvider([[text("mine")]]),
+        chatLog: {
+          load: async () => ((seen = true), store.load()),
+          save: async (messages) => (seen ? store.save(messages) : Promise.reject(new ConflictError("changed"))),
+        },
+        ...options,
+      });
+      const change = () => {
+        seen = false;
+        log.saved = theirs;
+      };
+      return { chat, log, change };
+    }
+    const contents = (chat: ChatController) => chat.messages.map((m) => m.content);
+
+    test("stops the chat until it is reloaded, and loses nothing typed", async () => {
+      let reply!: () => void;
+      const replying = new Promise<void>((resolve) => (reply = resolve));
+      const slow: Reply = () => (async function* () { yield text("mine"); await replying; })();
+      const provider = scriptedProvider([slow, [text("after")]]);
+      const { chat, log, change } = await conflicted({ provider });
+      expect(chat.commands.map((c) => c.name)).not.toContain("reload");
+      change();
+      type(chat, "plan");
+      await settle(chat, () => provider.requests.length === 1);
+      type(chat, "and another");
+      expect(chat.queued).toEqual(["and another"]);
+      reply();
+      await settle(chat);
+      expect(chat.changedElsewhere).toBe(true);
+      expect(chat.rows().at(-1)).toMatchObject({ kind: "notice", tone: "danger", text: expect.stringContaining("/reload") });
+      // What was queued isn't sent, nor is it when sent by hand; no model is paid for a reply that can't be kept.
+      expect(chat.draft).toBe("and another");
+      chat.send();
+      await settle(chat);
+      expect(provider.requests).toHaveLength(1);
+      expect(chat.draft).toBe("and another");
+      expect(contents(chat)).toEqual(["plan", "mine"]);
+
+      chat.clearConversation();
+      expect(contents(chat)).toEqual(["plan", "mine"]);
+      expect(log.saves).toBe(0);
+
+      await chat.runCommand(chat.commands.find((c) => c.name === "reload")!);
+      expect(chat.changedElsewhere).toBe(false);
+      expect(chat.rows()).toEqual([{ kind: "message", message: { role: "user", content: "theirs" } }]);
+      expect(chat.draft).toBe("and another");
+      chat.send();
+      await settle(chat);
+      expect(log.saved.map((m) => m.content)).toEqual(["theirs", "and another", "after"]);
+    });
+
+    test("a reload that fails says so, and the chat stays stopped", async () => {
+      let offline = false;
+      const { chat, change } = await conflicted({
+        chatLog: {
+          load: async () => (offline ? Promise.reject(new Error("offline")) : []),
+          save: async () => Promise.reject(new ConflictError("changed")),
+        },
+      });
+      change();
+      type(chat, "plan");
+      await settle(chat);
+      offline = true;
+      await chat.reload();
+      expect(chat.rows().at(-1)).toMatchObject({ text: "Couldn't reload this conversation: offline" });
+      expect(chat.changedElsewhere).toBe(true);
+      expect(contents(chat)).toEqual(["plan", "mine"]);
+    });
+
+    test("leaving doesn't try to save over it", async () => {
+      const { chat, log, change } = await conflicted();
+      change();
+      type(chat, "plan");
+      await settle(chat);
+      await chat.stop();
+      expect(log.saved.map((m) => m.content)).toEqual(["theirs"]);
+    });
   });
 
   test("each question gets its own id, even a repeated one", async () => {

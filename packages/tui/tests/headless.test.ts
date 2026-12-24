@@ -7,7 +7,7 @@ import { UNATTENDED_RULES } from "@scribe/core/agent/prompts.ts";
 import { readPiped, runPrint, type PrintDeps, type PrintRequest, type PrintResult } from "../src/headless.ts";
 import type { ChatEvent, ChatMessage, ChatProvider, ToolDefinition } from "@scribe/core/provider/types.ts";
 import { createCampaign, type Campaign } from "@scribe/core/store/campaigns.ts";
-import { loadChatLog } from "@scribe/core/store/chat-log.ts";
+import { openChatLog } from "@scribe/core/store/chat-log.ts";
 import { createSession, listSessions, readSessionNotes } from "@scribe/core/store/sessions.ts";
 import type { Settings } from "@scribe/core/store/settings.ts";
 import { installNodePlatform } from "../src/platform/index.ts";
@@ -182,9 +182,24 @@ describe("a campaign session", () => {
     expect(await readSessionNotes(campaigns(), session)).toContain("The miller lies.");
     // On disk, where the campaign folder is.
     expect(await readFile(join(settings.campaignsDir, session.path), "utf8")).toContain("The miller lies.");
-    const logged = await loadChatLog(campaigns(), campaign.dir, 2, "plan");
+    const logged = await openChatLog(campaigns(), campaign.dir, 2, "plan").load();
     expect(logged.map((m) => m.role)).toEqual(["user", "assistant", "tool", "assistant"]);
     expect(logged.at(-1)?.content).toBe("Drafted session 2.");
+  });
+
+  test("a session used in the app meanwhile keeps what was said there, and the run says so", async () => {
+    const campaign = await makeCampaign(["Arrival"]);
+    const inApp = [{ role: "user" as const, content: "said in the app" }];
+    const provider: ChatProvider = {
+      async *streamChat() {
+        await openChatLog(campaigns(), campaign.dir, 1, "plan").save(inApp);
+        yield text("Here's a plan.");
+      },
+    };
+    expect(await runPrint(print("Plan it", { campaign: campaign.name }), deps(provider))).toBe(0);
+    expect(stdout).toBe("Here's a plan.\n");
+    expect(stderr).toContain("Couldn't save the session's chat log: it was changed somewhere else");
+    expect(await openChatLog(campaigns(), campaign.dir, 1, "plan").load()).toEqual(inApp);
   });
 
   test("a later run resumes the session's conversation", async () => {
@@ -238,7 +253,7 @@ describe("a campaign session", () => {
     expect(code).toBe(2);
     expect(stdout).toBe("");
     expect(stderr).toContain("upstream exploded");
-    const logged = await loadChatLog(campaigns(), campaign.dir, 1, "plan");
+    const logged = await openChatLog(campaigns(), campaign.dir, 1, "plan").load();
     expect(logged.map((m) => m.role)).toEqual(["user", "assistant", "tool"]);
   });
 });
@@ -492,7 +507,7 @@ describe("scribe -p as a process", () => {
       expect(bodies[1]?.messages.at(-1)).toMatchObject({ role: "tool", tool_call_id: "c1" });
       const session = (await listSessions(campaigns(), campaign)).find((s) => s.number === 2)!;
       expect(await readFile(join(settings.campaignsDir, session.path), "utf8")).toContain("The miller lies.");
-      const logged = await loadChatLog(campaigns(), campaign.dir, 2, "plan");
+      const logged = await openChatLog(campaigns(), campaign.dir, 2, "plan").load();
       expect(logged.at(-1)?.content).toBe("Drafted session 2.");
     } finally {
       server.stop(true);
