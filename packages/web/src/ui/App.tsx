@@ -6,7 +6,7 @@ import type { Campaign } from "@scribe/core/store/campaigns.ts";
 import type { Settings } from "@scribe/core/store/settings.ts";
 import { accountHandle, isSessionError, makeOAuthClient, makeSignOuts, resumeSession, type SignOuts } from "../auth.ts";
 import type { ChatController } from "@scribe/core/chat/controller.ts";
-import { LEAVE_ENDED, staysAfterSignInEnds, type LeaveCheck } from "../chat/leave.ts";
+import { CHAT_ENDED, LEAVE_ENDED, staysAfterSignInEnds, type LeaveCheck } from "../chat/leave.ts";
 import { forgetAllKeys, hasKey, OPENROUTER_KEY_REF, useKeys } from "../model/keys.ts";
 import { completeOpenRouterConnect, type OpenRouterConnectResult } from "../model/openrouter.ts";
 import { loadWebSettings, providerProblem, updateWebSettings, type WebSettingsPatch } from "../model/settings.ts";
@@ -81,13 +81,15 @@ export function App() {
     const stays = staysAfterSignInEnds(leaveRef.current, signedOut || leaving.current);
     log("auth.session-ended", { signedOut: signedOut || leaving.current, stays });
     if (stays) {
+      // Now, not once this renders: a turn whose save just failed would go on to send what is queued.
+      chatRef.current?.end(CHAT_ENDED);
       setState((now) => (now.kind === "ready" ? { ...now, ended: true } : now));
       return;
     }
     chatRef.current?.dispose();
     current.current = null;
-    const notice = deleting.current ? DELETE_UNKNOWN : SESSION_LOST;
-    setState(signedOut || leaving.current ? { kind: "signed-out" } : { kind: "signed-out", notice });
+    const notice = leaving.current ? undefined : deleting.current ? DELETE_UNKNOWN : signedOut ? undefined : SESSION_LOST;
+    setState({ kind: "signed-out", ...(notice !== undefined && { notice }) });
   }, []);
   // Whether a chat can run depends on which keys this tab holds.
   useKeys();

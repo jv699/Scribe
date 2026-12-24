@@ -266,6 +266,22 @@ describe("a turn", () => {
   });
 });
 
+test("text typed while a turn is prepared stays in the prompt", async () => {
+  for (const [typed, left] of [["plan", ""], ["plan\nand a map", "and a map"], ["another idea", "another idea"]] as const) {
+    let ready!: () => void;
+    const prepared = new Promise<void>((resolve) => (ready = resolve));
+    const chat = await makeChat({
+      provider: scriptedProvider([[text("ok")]]),
+      loadTurnContext: () => prepared.then(() => ({ tools: [tool("list_sessions")] })),
+    });
+    type(chat, "plan");
+    chat.setDraft(typed);
+    ready();
+    await settle(chat);
+    expect([chat.messages[0]?.content, chat.draft]).toEqual(["plan", left]);
+  }
+});
+
 describe("the queue", () => {
   test("messages sent mid-turn go out together when it ends", async () => {
     let release!: () => void;
@@ -687,7 +703,9 @@ describe("leaving mid-turn", () => {
       const chat = await makeChat({ provider, ask, tools: toolsFor("planning", { ask }) });
       type(chat, "plan");
       await settle(chat, () => chat.question !== null);
+      type(chat, "also this");
       chat.end(ENDED);
+      expect([chat.queued, chat.draft]).toEqual([[], "also this"]);
       expect([chat.question?.question, chat.unsaved]).toEqual(["Which?", true]);
       chat.answer({ question: "Which?", answers: ["A"] });
       await settle(chat);

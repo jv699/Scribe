@@ -55,9 +55,9 @@ problems sit at the edges, in four patterns:
 3. **Failures that look like "nothing there" or "done":** S2, C5, M7.
 4. **Screens that let go of typed text too early:** X2, W1, W2.
 
-43 separate findings (S6 repeats X4): 12 High, 16 Medium, 15 Low.
+44 separate findings (S6 repeats X4): 13 High, 16 Medium, 15 Low. C8 was found while fixing the others.
 
-**High:** S1, S2, S3, S4, S5, C1, C3, X2, W1, W2, M1, M2.
+**High:** S1, S2, S3, S4, S5, C1, C3, C8, X2, W1, W2, M1, M2.
 
 ### Order of work
 
@@ -70,7 +70,7 @@ other findings are discussed once those have merged.
 | 2 | Keys and `/clear` | M1, M2, C1 (with C2) | Fixed |
 | 3 | Save conflicts | S1, S5 | Fixed |
 | 4 | Terminal | X2, C3 | Fixed |
-| 5 | Web | W1, W2 | Fixed |
+| 5 | Web | W1, W2 (with C8) | Fixed |
 
 PRs 1 to 3 go in order, since they share core files. 4 and 5 can run side by side.
 A lower finding joins one of these only when a High fix needs it.
@@ -140,6 +140,7 @@ with a scripted model.
 | C5 | **An empty or cut-off reply counts as finished.** Nothing reads `finish_reason`. An empty reply shows nothing, is saved, and is sent with every later request; a cut-off one looks complete, and ScribeBench marks it done. Fix: a typed error for an empty reply, and a mark on a cut-off one. | Medium | M | Reproduced; that some providers refuse empty messages is assumed |
 | C6 | **Whether a tool failed is read from its text,** in `loop.ts` and `headless.ts`, and `export_pdf` hides its failures from it. Fix: pass the outcome from the loop. | Low | S | Read |
 | C7 | **Small ones:** the answer to a question with a line break is missing from the transcript; context use stays after `/clear`; replies that finish before prices load are never counted in the cost; `ToolContext.session` is read by no tool. | Low | S | First three reproduced |
+| C8 | **Text typed just after sending is dropped.** The prompt is emptied when the turn starts, not when Enter is pressed, so what is typed while the turn is prepared goes too. Both apps. Found while fixing W2. **Fixed (PR 5):** only what was sent is taken out. | High by the scale, small in practice | S | Reproduced; now tested |
 
 This review found S2 and S5 independently, and reproduced S5 for session notes as
 well as plans.

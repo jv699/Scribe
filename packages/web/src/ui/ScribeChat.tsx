@@ -128,6 +128,7 @@ export function ScribeChat(props: ScribeChatProps) {
     };
   }, [attempt]);
 
+  // For a chat that loads after the sign-in ended; the app ends the one open then.
   useEffect(() => {
     if (ended) chat?.end(CHAT_ENDED);
   }, [ended, chat]);

@@ -83,11 +83,10 @@ export function Chat({ chat, title, model, emptyHint, blocked, actions }: ChatPr
       {chat.dialog?.kind === "effort" && (
         <EffortDialog chat={chat} current={chat.dialog.current} />
       )}
+      {chat.ended !== null && <Ended why={chat.ended} draft={chat.draft} />}
       {chat.question ? (
         <AskPanel key={chat.questionId} chat={chat} question={chat.question} />
-      ) : chat.ended !== null ? (
-        <Ended why={chat.ended} draft={chat.draft} />
-      ) : blocked ? (
+      ) : chat.ended !== null ? null : blocked ? (
         blocked
       ) : (
         <Prompt chat={chat} />

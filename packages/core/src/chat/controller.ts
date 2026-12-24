@@ -638,6 +638,7 @@ export class ChatController {
   private async runTurn(text: string, origin: "prompt" | "command" | "queue"): Promise<void> {
     this.busy = true;
     this.preparingPrompt = origin === "prompt";
+    const sent = this.draft;
     this.setState("working");
     const started = performance.now();
     // Both ends are logged: a turn that hangs has only the first.
@@ -664,7 +665,8 @@ export class ChatController {
       this.busy = false;
       return;
     }
-    if (origin === "prompt") this.setDraft("");
+    // Only what was sent goes: the prompt can be typed in while the turn is prepared.
+    if (origin === "prompt") this.setDraft(this.draft.startsWith(sent) ? this.draft.slice(sent.length).trimStart() : this.draft);
     this.pushMessage({ role: "user", content: text });
     const tools = turnContext.tools ?? this.options.tools;
     const systemPrompt = turnContext.systemPrompt ?? this.options.systemPrompt;
@@ -768,6 +770,8 @@ export class ChatController {
     if (this.disposed || this.ended !== null) return;
     this.ended = why;
     this.dialog = null;
+    // Queued before what is in the prompt was typed, and shown in full only there.
+    this.editQueue();
     this.abort?.abort(new Error(why));
     this.changed();
   }
