@@ -392,7 +392,8 @@ export async function makeSettingsScreen(
     const namesApiKeyEnv = readKeyVar(namesKeyInput);
     if (namesApiKeyEnv === null) return;
     let next: Settings = { ...saved, campaignsDir, oneshotsDir, sourcesDir, benchDir };
-    for (const { mode, toggle } of toggles) next = withThinking(next, mode, toggle.value);
+    // One left alone stays unset, or the save would count it as changed.
+    for (const { mode, toggle } of toggles) if (toggle.value !== showsThinking(saved, mode)) next = withThinking(next, mode, toggle.value);
     if (baseUrl !== "") next.baseUrl = baseUrl;
     else delete next.baseUrl;
     const model = modelInput.value.trim();

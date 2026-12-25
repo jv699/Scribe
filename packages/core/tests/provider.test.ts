@@ -473,6 +473,21 @@ describe("provider client", () => {
     expect(aborted).toBe(true);
   });
 
+  test("a listing that never comes, or stalls half way, gives up", async () => {
+    let stall = false;
+    server = Bun.serve({
+      port: 0,
+      fetch: () =>
+        stall
+          ? new Response(new ReadableStream({ start: (controller) => controller.enqueue(encoder.encode('{"data":[')) }))
+          : new Promise<Response>(() => {}),
+    });
+    const list = () => listModelInfos({ baseUrl: `http://localhost:${server!.port}/v1`, apiKey: "", timeoutMs: 50 });
+    await expect(list()).rejects.toThrow("The provider didn't list its models within 0.05 seconds");
+    stall = true;
+    await expect(list()).rejects.toThrow("didn't list its models");
+  });
+
   test("listModels throws a readable error on non-2xx", async () => {
     const baseUrl = await startServer("models-error");
     await expect(listModels({ baseUrl, apiKey: "k" })).rejects.toThrow(/401/);

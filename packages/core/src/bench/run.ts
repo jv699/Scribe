@@ -6,7 +6,7 @@
 import { buildBenchSystemPrompt } from "../agent/context.ts";
 import { toolsFor } from "../agent/agents.ts";
 import { makeNameService } from "../names/index.ts";
-import { log, logContent, logError } from "../platform/logger.ts";
+import { errorFields, log, logContent } from "../platform/logger.ts";
 import { dropUnfinishedAssistant, runAgent } from "../agent/loop.ts";
 import { toolLabel, toolPastLabel } from "../agent/tools/index.ts";
 import { errorMessage } from "../format.ts";
@@ -375,7 +375,7 @@ function makeRun(model: BenchModel, workspace: Workspace, timeoutMs: number, now
           body: error ?? answer,
         });
       } catch (err) {
-        logError("bench.save-failed", err, { model: modelLabel(model) });
+        log("bench.save-failed", { model: modelLabel(model), ...errorFields(err) });
         run.note(`Couldn't save this result: ${errorMessage(err)}`, "danger");
       }
     },

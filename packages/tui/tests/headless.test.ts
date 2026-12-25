@@ -391,6 +391,16 @@ describe("settings the user never chose", () => {
     expect(stderr).toContain("http:// or https://");
     expect(stderr).toContain('"openrouter.ai/api/v1"');
   });
+
+  test("a hand-edited base URL holding a password is refused without repeating it", async () => {
+    for (const baseUrl of ["https://me:hunter2@proxy.example/v1", "me:hunter2@proxy.example/v1", "https://proxy.example/v1?key=hunter2"]) {
+      settings.baseUrl = baseUrl;
+      stdout = stderr = "";
+      expect(await runPrint(print("hi", { output: "json" }), deps(scriptedProvider([[text("never")]])))).toBe(1);
+      expect(stdout).toContain("The base URL");
+      expect(stdout + stderr).not.toContain("hunter2");
+    }
+  });
 });
 
 test("an unset key variable exits 1 without a request", async () => {

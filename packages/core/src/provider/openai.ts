@@ -11,7 +11,7 @@ import type {
 } from "./types.ts";
 import { errorMessage } from "../format.ts";
 import { keyFor } from "../platform/keys.ts";
-import { log, logContent, logError, registerSecret, since } from "../platform/logger.ts";
+import { errorFields, log, logContent, registerSecret, since } from "../platform/logger.ts";
 
 export interface OpenAIProviderOptions {
   baseUrl: string;
@@ -316,7 +316,7 @@ export function createOpenAIProvider(options: OpenAIProviderOptions): ChatProvid
           log("chat.aborted", { ...where, ms: since(started) });
           throw err;
         }
-        logError("chat.unreachable", err, { ...where, ms: since(started) });
+        log("chat.unreachable", { ...where, ms: since(started), ...errorFields(err) });
         throw new Error(`Couldn't reach ${baseUrl}. ${advice.unreachable}`);
       }
 
@@ -408,17 +408,34 @@ function listedPrice(raw: string | number | undefined): number | undefined {
   return Number.isFinite(price) && price >= 0 ? price : undefined;
 }
 
+/** How long a provider gets to list its models, which some answer slowly and a hung one never does. */
+export const LIST_TIMEOUT_MS = 20_000;
+
 /**
  * Fetch model metadata from an OpenAI-compatible `GET /models` endpoint. Only
  * `id` is part of the official schema; `name`, `context_length`, and
  * `pricing` are read when present (OpenRouter includes them, most other
  * providers don't) and simply omitted otherwise.
  */
-export async function listModelInfos(options: { baseUrl: string; apiKey: string }): Promise<ModelInfo[]> {
+export async function listModelInfos(options: { baseUrl: string; apiKey: string; timeoutMs?: number }): Promise<ModelInfo[]> {
+  const { timeoutMs = LIST_TIMEOUT_MS } = options;
   const baseUrl = options.baseUrl.replace(/\/+$/, "");
   registerRequestSecrets(baseUrl, options.apiKey);
+  // Covers the body too, which can stall after the headers came.
+  const signal = AbortSignal.timeout(timeoutMs);
+  try {
+    return await fetchModelInfos(baseUrl, options.apiKey, signal);
+  } catch (error) {
+    if (!signal.aborted) throw error;
+    log("models.failed", { host: hostOf(baseUrl), timeout: true });
+    throw new Error(`The provider didn't list its models within ${timeoutMs / 1000} seconds`);
+  }
+}
+
+async function fetchModelInfos(baseUrl: string, apiKey: string, signal: AbortSignal): Promise<ModelInfo[]> {
   const response = await fetch(`${baseUrl}/models`, {
-    headers: options.apiKey ? { Authorization: `Bearer ${options.apiKey}` } : {},
+    headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : {},
+    signal,
   });
 
   if (!response.ok) {

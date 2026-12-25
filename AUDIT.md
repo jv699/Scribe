@@ -73,6 +73,7 @@ The High findings came first, in five pull requests, tests included. All are in
 | 5 | Web | W1, W2 (with C8) | Fixed |
 | 6 | Shared conflict handling, terminal write safety | X4 (S6), X1, S7 | Fixed |
 | 7 | Chat and tools | C5, C6, C7, half of C4 | Fixed |
+| 8 | Settings and logging | M3, M6, M7, M8, M9 | Fixed |
 
 PRs 1 to 3 go in order, since they share core files. 4 and 5 can run side by side.
 A lower finding joins one of these only when a High fix needs it.
@@ -84,7 +85,6 @@ Suggested order for the rest:
 
 | Work | Findings |
 |---|---|
-| Settings and logging | M3, M6, M7, M8, M9 |
 | Terminal: testable `app.ts` first | T2, T1, T3-T8, X5, rest of S8 |
 | Web: leave registry and shared editor first | W3-W6, X3, M10 |
 | Structure | rest of C4, M4, M5 |
@@ -151,13 +151,13 @@ well as plans.
 |---|---|---|---|---|
 | M1 | **Terminal: a key pasted into `apiKeyEnv` in the config file is logged and printed.** Only the forms check the field. Plain `--debug` logs it whole, in the log documented as safe to attach to a bug report. **Fixed (PR 2):** a value that can't be a variable's name is dropped when the config loads and reported without being quoted: on the menu, or as print mode's refusal. The log names only variables that are set, which also covers keys no pattern recognizes. Left: a key of an unrecognized shape can still be shown on the user's own screen, as the name of a variable that isn't set. | High | S | Reproduced with a fake key; now tested through the real entry point |
 | M2 | **Web: the pasted key can be sent to another provider.** The tab doesn't record which address the key was for. If another device changes provider, this tab can send the old key and the chat to the new address. Typing a new address in the form also lists its models with the old key. **Fixed (PR 2):** each key is held with its address, and core asks for a key by address, so no request elsewhere can get it. The form's key field empties when the address changes. | High | S-M | Two-device case reproduced; now tested, and the form checked in a browser over fake storage |
-| M3 | **Terminal: saving Settings overwrites the whole config file,** dropping hand edits made since startup and replacing a broken file. (It is also emptied and then written, as S7's files were; it may be a link to a file kept elsewhere, which a rename would replace.) `/effort` and `/thinking` already change only their own key. Fix: use that path for Settings too. | Medium | S | Reproduced |
+| M3 | **Terminal: saving Settings overwrites the whole config file,** dropping hand edits made since startup and replacing a broken file. (It is also emptied and then written, as S7's files were; it may be a link to a file kept elsewhere, which a rename would replace.) `/effort` and `/thinking` already change only their own key. **Fixed (PR 8):** Settings writes only what was changed on its screen, and refuses a file broken by hand. Every config save is now crash-safe, and goes through a link to the file it points at. | Medium | S | Reproduced; now tested |
 | M4 | **`Settings` makes every host carry the terminal's folders,** which core only parses. Fix: core keeps the optional fields; the terminal extends them with its folders. | Medium | M | Read |
 | M5 | **ScribeBench has a second version of the chat's transcript model.** The two have begun to differ. Fix: a small recorder used by both, not the bench on `ChatController`. See decision D6. | Medium | M | Read |
-| M6 | **Web: opening a chat before choosing a provider contacts OpenAI,** which the privacy page doesn't mention. No key or campaign text is sent. Fix: list nothing until a provider is chosen. | Medium | S | Reproduced |
-| M7 | **Two ways to log an error, and the older one can log campaign text.** `logError` always writes the message; `errorFields` is careful. A failed bench save logs a folder named after the prompt. Fix: one careful function. | Medium | S | Bench case reproduced |
-| M8 | **Listing models has no time limit,** so a hung `/models` leaves a ScribeBench model stuck on "checking". | Low | S | Read |
-| M9 | **A password inside a base URL is accepted,** saved, and written to bench results. | Low | S | Reproduced |
+| M6 | **Web: opening a chat before choosing a provider contacts OpenAI,** which the privacy page doesn't mention. No key or campaign text is sent. **Fixed (PR 8):** nothing is listed until a provider is chosen. | Medium | S | Reproduced; now tested |
+| M7 | **Two ways to log an error, and the older one can log campaign text.** `logError` always writes the message; `errorFields` is careful. A failed bench save logs a folder named after the prompt. **Fixed (PR 8):** `logError` is gone, and `errorFields` is the one way to log an error. It now gives the system's code (`ENOENT`) too. The terminal's log of an uncaught error also held its stack, which opens with the message; it keeps only the frames, as the web's did. | Medium | S | Bench case reproduced; now tested |
+| M8 | **Listing models has no time limit,** so a hung `/models` leaves a ScribeBench model stuck on "checking". **Fixed (PR 8):** a listing gives up after 20 seconds, body included. | Low | S | Read; now tested |
+| M9 | **A password inside a base URL is accepted,** saved, and written to bench results. **Fixed (PR 8):** refused, as is anything after a `?` or `#`, and print mode no longer repeats such an address. Neither worked for chats: requests carry their own `Authorization`, and add their path at the end. | Low | S | Reproduced; now tested |
 | M10 | **Small ones:** the web chat header can name a model it isn't using; "Connected" survives a changed key; terminal wording is the default advice in core; two identical provider builders; quitting as a bench run ends can lose its result file. | Low | S | Read |
 
 ### Web app

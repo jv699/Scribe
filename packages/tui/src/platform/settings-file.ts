@@ -5,8 +5,8 @@
  * pure helpers live in core (`@scribe/core/store/settings.ts`).
  */
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { basename, dirname, join, resolve } from "node:path";
+import { mkdir, readlink, realpath } from "node:fs/promises";
 import { errorMessage } from "@scribe/core/format.ts";
 import { keyFor } from "@scribe/core/platform/keys.ts";
 import { keyVarProblem } from "@scribe/core/provider/check.ts";
@@ -22,6 +22,7 @@ import {
   type ThinkingMode,
 } from "@scribe/core/store/settings.ts";
 import { abbreviateHome, expandHome } from "./home.ts";
+import { makeNodeFs } from "./node-fs.ts";
 
 export { abbreviateHome, expandHome };
 
@@ -82,10 +83,10 @@ export async function loadSettings(configPath: string = defaultConfigPath()): Pr
 export async function loadSettingsWithStatus(
   configPath: string = defaultConfigPath(),
 ): Promise<LoadedSettings> {
-  const raw = await readConfig(configPath);
+  const file = await openConfig(configPath);
   let settings: Settings = { ...DEFAULT_SETTINGS };
-  if (raw !== null) {
-    const config = parseConfigObject(raw);
+  if (file.text !== null) {
+    const config = parseConfigObject(file.text);
     if (!config) {
       throw new Error(
         `${abbreviateHome(configPath)} isn't valid JSON. Fix it, or move it aside and Scribe will start with fresh settings.`,
@@ -102,18 +103,22 @@ export async function loadSettingsWithStatus(
 
   const keyProblems = dropBadKeyVars(settings, configPath);
 
-  if (raw === null) await writeConfig(settings, configPath);
+  if (file.text === null) await file.replace(settings);
   await ensureDirs(settings);
 
-  return { settings, status: raw === null ? "created" : "loaded", keyProblems };
+  return { settings, status: file.text === null ? "created" : "loaded", keyProblems };
+}
+
+/** Whether a key setting can't be a variable's name, and so may be a key. Whatever a variable is called, one that is set works. */
+function isBadKeyVar(setting: unknown): boolean {
+  const value = typeof setting === "string" ? setting.trim() : "";
+  return value !== "" && keyFor(value) === undefined && keyVarProblem(value) !== null;
 }
 
 function dropBadKeyVars(settings: Settings, configPath: string): KeyProblems {
   const problems: KeyProblems = {};
   for (const key of KEY_SETTINGS) {
-    const value = settings[key]?.trim();
-    // Whatever a variable is called, one that is set works.
-    if (!value || keyFor(value) !== undefined || !keyVarProblem(value)) continue;
+    if (!isBadKeyVar(settings[key])) continue;
     delete settings[key];
     problems[key] =
       `"${key}" in ${abbreviateHome(configPath)} doesn't look like an environment variable's name, and none by that name is set, so it was ignored. ` +
@@ -122,18 +127,45 @@ function dropBadKeyVars(settings: Settings, configPath: string): KeyProblems {
   return problems;
 }
 
+interface ConfigFile {
+  /** Null when there is no file. */
+  text: string | null;
+  /** Put `config` in the file's place: whole or not at all, and never over an edit made since it was opened. */
+  replace(config: object): Promise<void>;
+}
+
 /**
- * The config file's text, or null when there is none. Only a missing file is
- * a first run: defaults written over a config that exists but can't be read
- * would lose the user's settings.
+ * The config file, through a link at its name: one kept with the user's
+ * dotfiles stays there and stays linked. Only a missing file is a first run:
+ * defaults written over a config that exists but can't be read would lose the
+ * user's settings.
  */
-async function readConfig(configPath: string): Promise<string | null> {
+async function openConfig(configPath: string): Promise<ConfigFile> {
   try {
-    return await readFile(configPath, "utf8");
+    const target = await configTarget(configPath);
+    const fs = makeNodeFs(dirname(target));
+    const name = basename(target);
+    const file = await fs.readText(name);
+    return {
+      text: file?.text ?? null,
+      replace: async (config) => {
+        await fs.writeText(name, JSON.stringify(config, null, 2) + "\n", file ? { expected: file.version } : {});
+      },
+    };
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
-    if (code === "ENOENT") return null;
     throw new Error(`couldn't read ${abbreviateHome(configPath)} (${code ?? errorMessage(error)})`);
+  }
+}
+
+/** Where the config really is, or will be: a link may point at a file that isn't there yet. */
+async function configTarget(configPath: string): Promise<string> {
+  try {
+    return await realpath(configPath);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    const link = await readlink(configPath).catch(() => null);
+    return link === null ? configPath : resolve(dirname(configPath), link);
   }
 }
 
@@ -144,11 +176,6 @@ async function ensureDirs(settings: Settings): Promise<void> {
   }
 }
 
-async function writeConfig(settings: Settings, configPath: string): Promise<void> {
-  await mkdir(dirname(configPath), { recursive: true });
-  await writeFile(configPath, JSON.stringify(settings, null, 2) + "\n", "utf8");
-}
-
 /**
  * Runs config writes one at a time in call order, so two quick ones
  * (/thinking pressed twice, or /effort during a Settings save) can't land out
@@ -156,40 +183,58 @@ async function writeConfig(settings: Settings, configPath: string): Promise<void
  */
 const queueSave = makeSerial();
 
-/** Write `settings` to the config file, through the save queue. */
-export function saveSettings(settings: Settings, configPath: string = defaultConfigPath()): Promise<void> {
+/**
+ * Save the settings that differ between `next` and `saved`, what the file held
+ * as far as this run knows. Everything else stays as it is on disk, as in
+ * `saveConfigKeys`. With no file there (any more), `next` is written whole.
+ */
+export function saveSettings(next: Settings, saved: Settings, configPath: string = defaultConfigPath()): Promise<void> {
   return queueSave(async () => {
-    await ensureDirs(settings);
-    await writeConfig(settings, configPath);
+    await ensureDirs(next);
+    const changes: Record<string, unknown> = {};
+    for (const key of new Set([...Object.keys(saved), ...Object.keys(next)]) as Set<keyof Settings>) {
+      if (next[key] !== saved[key]) changes[key] = next[key];
+    }
+    await editConfig(configPath, (config) => {
+      if (config === null) return { ...next };
+      // Ignored when it was loaded, so the user sees a blank field: saving that takes the key out of the file.
+      for (const key of KEY_SETTINGS) if (isBadKeyVar(config[key])) delete config[key];
+      return withChanges(config, changes);
+    });
   });
 }
 
 /**
  * Change only the given keys in the file (`undefined` removes one), leaving
  * everything else as it is on disk: hand edits made while Scribe runs and keys
- * this version doesn't know survive, and no folders are created. A file that
- * isn't a JSON object — broken by hand since Scribe started — is refused
- * rather than replaced.
+ * this version doesn't know survive, and no folders are created.
  */
-function saveConfigKeys(
-  changes: { [K in keyof Settings]?: Settings[K] | undefined },
+function saveConfigKeys(changes: { [K in keyof Settings]?: Settings[K] | undefined }, configPath: string): Promise<void> {
+  return queueSave(() => editConfig(configPath, (config) => withChanges(config ?? {}, changes)));
+}
+
+function withChanges(config: Record<string, unknown>, changes: Record<string, unknown>): Record<string, unknown> {
+  const next = { ...config };
+  for (const [key, value] of Object.entries(changes)) {
+    if (value === undefined) delete next[key];
+    else next[key] = value;
+  }
+  return next;
+}
+
+/**
+ * Replace the file's object with `edit` of it (null when there is no file). A
+ * file that isn't a JSON object, broken by hand since Scribe started, is
+ * refused rather than replaced.
+ */
+async function editConfig(
   configPath: string,
+  edit: (config: Record<string, unknown> | null) => Record<string, unknown>,
 ): Promise<void> {
-  return queueSave(async () => {
-    const raw = await readConfig(configPath);
-    let config: Record<string, unknown> = {};
-    if (raw !== null) {
-      const parsed = parseConfigObject(raw);
-      if (!parsed) throw new Error(`${abbreviateHome(configPath)} isn't valid JSON; fix or remove it first`);
-      config = parsed;
-    }
-    for (const [key, value] of Object.entries(changes)) {
-      if (value === undefined) delete config[key];
-      else config[key] = value;
-    }
-    await mkdir(dirname(configPath), { recursive: true });
-    await writeFile(configPath, JSON.stringify(config, null, 2) + "\n", "utf8");
-  });
+  const file = await openConfig(configPath);
+  const config = file.text === null ? null : parseConfigObject(file.text);
+  if (file.text !== null && !config) throw new Error(`${abbreviateHome(configPath)} isn't valid JSON; fix or remove it first`);
+  await file.replace(edit(config));
 }
 
 /** Save only `reasoningEffort` (unset removes it); see `saveConfigKeys`. */

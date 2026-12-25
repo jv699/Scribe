@@ -3,6 +3,7 @@ import { checkProvider } from "@scribe/core/provider/check.ts";
 import { forgetAllKeys, installWebKeySource, OPENROUTER_KEY_REF, PASTED_KEY_REF, setKey } from "../src/model/keys.ts";
 import { createWebProvider, WEB_ADVICE } from "../src/model/provider.ts";
 import { WEB_DEFAULTS } from "../src/model/settings.ts";
+import { modelInfoFor } from "../src/ui/chat-shell.tsx";
 
 /** Words for the terminal app only: the web has no Settings screen and no environment. */
 const TERMINAL_WORDS = /settings|environment|export/i;
@@ -79,4 +80,22 @@ test("neither a chat nor a connection test sends a key to an address it wasn't g
   setKey(PASTED_KEY_REF, "own-key", baseUrl);
   await failure(baseUrl, PASTED_KEY_REF);
   expect(sent.at(-1)).toBe("Bearer own-key");
+});
+
+test("model info is asked of the chosen provider only, and of nobody before one is chosen", async () => {
+  const realFetch = globalThis.fetch;
+  const asked: string[] = [];
+  globalThis.fetch = (async (url: string) => {
+    asked.push(String(url));
+    return Response.json({ data: [{ id: "m", name: "Mine" }] });
+  }) as unknown as typeof fetch;
+  try {
+    expect(await modelInfoFor(WEB_DEFAULTS)).toBeUndefined();
+    expect(await modelInfoFor({ ...WEB_DEFAULTS, model: "m" })).toBeUndefined();
+    expect(asked).toEqual([]);
+    expect(await modelInfoFor({ ...WEB_DEFAULTS, baseUrl: "https://mine.example/v1", model: "m" })).toMatchObject({ name: "Mine" });
+    expect(asked).toEqual(["https://mine.example/v1/models"]);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
 });

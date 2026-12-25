@@ -1218,7 +1218,9 @@ describe("settings screen", () => {
     await keys.pressKeys(["TAB", "TAB"], 10); // -> ScribeBench -> Save
     keys.pressEnter();
     await wait();
-    expect(saved).toMatchObject({ showThinkingCampaign: false, showThinkingOneshot: true, showThinkingBench: true });
+    expect(saved).toMatchObject({ showThinkingCampaign: false, showThinkingOneshot: true });
+    // Never touched, so nothing to save.
+    expect(saved).not.toHaveProperty("showThinkingBench");
   });
 
   test("a click flips a toggle, and a flipped toggle is an unsaved edit", async () => {

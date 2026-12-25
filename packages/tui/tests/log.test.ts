@@ -5,8 +5,8 @@ import { join } from "node:path";
 import { runAgent, type AgentTool } from "@scribe/core/agent/loop.ts";
 import {
   configureLogging,
+  errorFields,
   log,
-  logError,
   loggingEnabled,
   logLevelFrom,
   registerSecret,
@@ -16,6 +16,8 @@ import {
 import { makeBehindTheNameClient } from "@scribe/core/names/behind-the-name.ts";
 import { apiKeyFrom, createOpenAIProvider } from "@scribe/core/provider/openai.ts";
 import type { ChatProvider } from "@scribe/core/provider/types.ts";
+import { startBench } from "@scribe/core/bench/run.ts";
+import { makeMemoryWorkspace } from "@scribe/core/testing/memory-fs.ts";
 import { installNodePlatform } from "../src/platform/index.ts";
 
 // The terminal app's keys and log, as src/index.ts installs them.
@@ -81,6 +83,30 @@ describe("log level", () => {
   });
 });
 
+test("a bench result that can't be saved is logged without the folder, which is named after the prompt", async () => {
+  capture();
+  const workspace = makeMemoryWorkspace();
+  const { bench } = workspace;
+  const writeText = bench.writeText.bind(bench);
+  bench.writeText = async (path, text, opts) => {
+    if (!path.endsWith("prompt.md")) throw Object.assign(new Error(`ENOSPC: no space left, open '${path}'`), { code: "ENOSPC" });
+    return writeText(path, text, opts);
+  };
+  const run = startBench({
+    workspace,
+    prompt: "The vampire heist",
+    models: [{ id: 1, baseUrl: "", apiKeyEnv: "", model: "m", check: "ready" }],
+    createProvider: () => ({
+      async *streamChat() {
+        yield { type: "text", delta: "ok" };
+      },
+    }),
+  });
+  await run.done;
+  expect(event("bench.save-failed")).toMatchObject({ errorName: "Error", code: "ENOSPC" });
+  expect(lines.join("")).not.toMatch(/vampire|heist/i);
+});
+
 describe("log file", () => {
   test("off writes nothing and makes no folder", async () => {
     expect(configureLogging({ level: "off", dir: join(dir, "logs") })).toBeNull();
@@ -94,13 +120,13 @@ describe("log file", () => {
     const file = configureLogging({ level: "debug", dir: logs, now: new Date(2026, 10, 24, 9) });
     expect(file).toBe(join(logs, "2026-11-24.log"));
     log("first", { n: 1 });
-    logError("second", new Error("boom"), { where: "here" });
+    log("second", { where: "here", ...errorFields(new TypeError("boom")) });
 
     const written = (await readFile(file!, "utf8")).trim().split("\n").map((l) => JSON.parse(l) as Record<string, unknown>);
     expect(written).toHaveLength(2);
     expect(written[0]).toMatchObject({ event: "first", n: 1 });
     expect(typeof written[0]!["time"]).toBe("string");
-    expect(written[1]).toMatchObject({ event: "second", where: "here", error: "boom", errorName: "Error" });
+    expect(written[1]).toMatchObject({ event: "second", where: "here", error: "boom", errorName: "TypeError" });
   });
 
   test("exactly seven days of dated logs are kept, today included, and nothing else is touched", async () => {
