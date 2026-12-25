@@ -11,9 +11,10 @@ import type { Screen } from "./screens/screen.ts";
 import { showsThinking, withThinking, type Settings } from "@scribe/core/store/settings.ts";
 import { loadSettingsWithStatus, saveReasoningEffort, saveSettings, saveThinking } from "./platform/settings-file.ts";
 import { createCampaign, listCampaigns, loadCampaign, type Campaign } from "@scribe/core/store/campaigns.ts";
-import { createProviderFromSettings, hostOf, listModelInfos, resolveProvider } from "@scribe/core/provider/openai.ts";
+import { apiKeyFrom, createProviderFromSettings, hostOf, listModelInfos, resolveProvider } from "@scribe/core/provider/openai.ts";
 import { errorMessage } from "@scribe/core/format.ts";
 import type { ChatProvider, ModelInfo } from "@scribe/core/provider/types.ts";
+import { setActivePlan } from "@scribe/core/agent/tools/shared.ts";
 import type { ActiveOneshot } from "@scribe/core/agent/tools/types.ts";
 import { makeAskChannel } from "@scribe/core/agent/ask.ts";
 import { DEFAULT_NAMES_KEY_ENV } from "@scribe/core/names/behind-the-name.ts";
@@ -63,6 +64,8 @@ if (cli.kind === "print") {
   process.on("uncaughtException", fatal("app.uncaught-error"));
   process.on("unhandledRejection", fatal("app.unhandled-rejection"));
   logStart(null);
+  // Only names are at stake, so the run goes on; the provider's problem stops it (`keyProblem`).
+  if (loaded.keyProblems.namesApiKeyEnv) console.error(loaded.keyProblems.namesApiKeyEnv);
   const piped = process.stdin.isTTY
     ? ""
     : await readPiped(Bun.stdin.stream(), cli.prompt === null ? null : PIPED_WAIT_MS, (text) =>
@@ -80,6 +83,7 @@ if (cli.kind === "print") {
     {
       settings,
       configStatus: loaded.status,
+      keyProblem: loaded.keyProblems.apiKeyEnv,
       // Writes keep their order, so the last one's callback means all of them are out.
       stdout: (text) => void (output = new Promise((resolve) => process.stdout.write(text, () => resolve(undefined)))),
       stderr: (text) => process.stderr.write(text),
@@ -102,11 +106,13 @@ renderer.setTerminalTitle("Scribe");
 
 logStart(`${renderer.width}x${renderer.height}`);
 
-/** What a bug report needs to know about this setup: names of key variables and whether they are set, never keys. */
+/** What a bug report needs to know about this setup: which key variables are set, never keys. */
 function logStart(terminal: string | null): void {
   if (!logFile) return;
-  const isSet = (name: string | undefined): boolean => !!name && !!process.env[name];
-  const namesKeyEnv = settings.namesApiKeyEnv ?? DEFAULT_NAMES_KEY_ENV;
+  const isSet = (name: string | undefined): boolean => !!apiKeyFrom(name);
+  // A setting that names nothing may be a key pasted there by mistake, of a kind
+  // `keyVarProblem` can't tell from a name, so only a variable that is set is named.
+  const nameOf = (name: string | undefined): string | null => (!name ? null : isSet(name) ? name : "(names no set variable)");
   const provider = resolveProvider(settings);
   log("app.start", {
     version: VERSION,
@@ -118,10 +124,10 @@ function logStart(terminal: string | null): void {
     host: hostOf(provider.baseUrl),
     model: provider.model,
     reasoningEffort: settings.reasoningEffort ?? null,
-    apiKeyEnv: settings.apiKeyEnv ?? null,
+    apiKeyEnv: nameOf(settings.apiKeyEnv),
     apiKeySet: isSet(settings.apiKeyEnv),
-    namesKeyEnv,
-    namesKeySet: isSet(namesKeyEnv),
+    namesKeyEnv: nameOf(settings.namesApiKeyEnv),
+    namesKeySet: isSet(settings.namesApiKeyEnv ?? DEFAULT_NAMES_KEY_ENV),
     campaignsDir: settings.campaignsDir,
     oneshotsDir: settings.oneshotsDir,
     sourcesDir: settings.sourcesDir,
@@ -187,8 +193,8 @@ function showScreen(screen: Screen): void {
 
 let introPlayed = false;
 
-/** Set by a failed navigation, shown once on the menu it falls back to. */
-let pendingError: string | undefined;
+/** Shown once, on the next menu: a failed navigation falls back to it, and a bad key setting is raised at startup. */
+let pendingError: string | undefined = loaded.keyProblems.apiKeyEnv ?? loaded.keyProblems.namesApiKeyEnv;
 
 // Report failures in the menu: console output is hidden behind the alt screen.
 function navigate(fn: () => Promise<unknown>): void {
@@ -304,13 +310,15 @@ function thinkingSetting(mode: ChatThinkingMode): ThinkingSetting {
   };
 }
 
+const DRAFTING_TABLE = "Drafting Table";
+
 async function showOneshotPlanner(): Promise<void> {
   const ask = makeAskChannel();
   const activeOneshot: ActiveOneshot = { current: null };
   const work = workspace();
   const screen = await makeChatScreen(renderer, {
     ...makeChatOptions(),
-    title: "Drafting Table",
+    title: DRAFTING_TABLE,
     showThinking: showsThinking(settings, "oneshot"),
     emptyHint:
       "Plan a one-shot or brainstorm an idea: describe what you have in mind and Scribe will help shape it.\n\n" +
@@ -322,9 +330,10 @@ async function showOneshotPlanner(): Promise<void> {
       ...oneshotCommands(work, activeOneshot, bunMarkdown),
       thinkingCommand(thinkingSetting("oneshot")),
     ],
+    onClear: () => setActivePlan(activeOneshot, null),
     onBack: () => navigate(showMainMenu),
   });
-  activeOneshot.onRead = (oneshot) => screen.setTitle(`Drafting Table • ${oneshot.displayName}`);
+  activeOneshot.onChange = (oneshot) => screen.setTitle(oneshot ? `${DRAFTING_TABLE} • ${oneshot.displayName}` : DRAFTING_TABLE);
   showScreen(screen);
 }
 

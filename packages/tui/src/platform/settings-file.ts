@@ -8,6 +8,8 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { errorMessage } from "@scribe/core/format.ts";
+import { keyFor } from "@scribe/core/platform/keys.ts";
+import { keyVarProblem } from "@scribe/core/provider/check.ts";
 import type { ReasoningEffort } from "@scribe/core/provider/types.ts";
 import {
   DIR_SETTINGS,
@@ -43,6 +45,18 @@ export function defaultConfigPath(): string {
 /** How the config file was found: `created` on a first run, when the defaults were just written. */
 export type ConfigStatus = "loaded" | "created";
 
+/** The settings that name a variable holding a key. */
+const KEY_SETTINGS = ["apiKeyEnv", "namesApiKeyEnv"] as const satisfies readonly (keyof Settings)[];
+
+/** What to tell the user about a key setting that had to be ignored. Never quotes it: it may be a key. */
+export type KeyProblems = { [K in (typeof KEY_SETTINGS)[number]]?: string };
+
+export interface LoadedSettings {
+  settings: Settings;
+  status: ConfigStatus;
+  keyProblems: KeyProblems;
+}
+
 /**
  * Load settings, creating the config file (and campaigns dir) with defaults
  * on first run. `configPath` is injectable for tests.
@@ -60,10 +74,13 @@ export async function loadSettings(configPath: string = defaultConfigPath()): Pr
  * starting on defaults hid the problem, and saving Settings then wrote the
  * defaults over the user's file. Scribe only writes valid JSON, so a broken
  * file was hand-edited, and whoever edited it can fix it.
+ *
+ * A key pasted where a variable's name goes is dropped here, before anything
+ * can log it, print it or send it back in an error (`keyProblems`).
  */
 export async function loadSettingsWithStatus(
   configPath: string = defaultConfigPath(),
-): Promise<{ settings: Settings; status: ConfigStatus }> {
+): Promise<LoadedSettings> {
   const raw = await readConfig(configPath);
   let settings: Settings = { ...DEFAULT_SETTINGS };
   if (raw !== null) {
@@ -82,10 +99,26 @@ export async function loadSettingsWithStatus(
     if (path) settings[key] = expandHome(path);
   }
 
+  const keyProblems = dropBadKeyVars(settings, configPath);
+
   if (raw === null) await writeConfig(settings, configPath);
   await ensureDirs(settings);
 
-  return { settings, status: raw === null ? "created" : "loaded" };
+  return { settings, status: raw === null ? "created" : "loaded", keyProblems };
+}
+
+function dropBadKeyVars(settings: Settings, configPath: string): KeyProblems {
+  const problems: KeyProblems = {};
+  for (const key of KEY_SETTINGS) {
+    const value = settings[key]?.trim();
+    // Whatever a variable is called, one that is set works.
+    if (!value || keyFor(value) !== undefined || !keyVarProblem(value)) continue;
+    delete settings[key];
+    problems[key] =
+      `"${key}" in ${abbreviateHome(configPath)} doesn't look like an environment variable's name, and none by that name is set, so it was ignored. ` +
+      "If it is a key, take it out of that file: put it in a variable, and give the variable's name instead.";
+  }
+  return problems;
 }
 
 /**

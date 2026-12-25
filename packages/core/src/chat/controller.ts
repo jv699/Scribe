@@ -68,6 +68,8 @@ export interface ChatControllerOptions {
   effort?: ChatEffort;
   showThinking?: boolean;
   modelInfo?: Promise<ModelInfo | undefined>;
+  /** The conversation was cleared: let go of whatever outside the chat belonged to it. */
+  onClear?: () => void;
   /** `/back`. The owner decides what leaving means and calls `dispose`. */
   onBack?: () => void;
   /** Omitted, the controller holds the draft. */
@@ -345,10 +347,18 @@ export class ChatController {
   /** The clear confirmation's Clear: the saved history goes too. */
   clearConversation(): void {
     this.dialog = null;
+    // A view may leave the prompt usable under the question. The turn would
+    // bring back what was cleared: its messages, and the plan it saves or opens.
+    if (this.busy) {
+      this.refuseBusy("clear");
+      this.changed();
+      return;
+    }
     this.messages.length = 0;
     this.items = [];
     this.live = null;
     this.thinking = false;
+    this.options.onClear?.();
     this.changed();
     void this.save().catch((error) => this.saveFailed(error));
   }

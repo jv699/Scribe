@@ -4,7 +4,7 @@
  * fields with the same words and both enforce "never store keys".
  */
 import { keyFor } from "../platform/keys.ts";
-import { resolveProvider, testConnection, type ProviderAdvice, type ProviderFields } from "./openai.ts";
+import { baseUrlOrDefault, resolveProvider, testConnection, type ProviderAdvice, type ProviderFields } from "./openai.ts";
 import type { ReasoningEffort } from "./types.ts";
 
 export type { ProviderFields };
@@ -13,6 +13,8 @@ export const CHECK_TIMEOUT_MS = 20_000;
 
 export const ENV_VAR_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const KEY_PREFIX = /^(sk|pk|gsk|xai|key)[-_]/i;
+/** As variables are usually named. XAI_API_KEY starts like a key, but keys of that kind aren't all capitals. */
+const CAPITALS_NAME = /^[A-Z][A-Z0-9_]*$/;
 
 /**
  * Whether the "env var" field holds a pasted key rather than a variable's
@@ -20,7 +22,7 @@ const KEY_PREFIX = /^(sk|pk|gsk|xai|key)[-_]/i;
  * always taken as a name.
  */
 export function looksLikeApiKey(value: string): boolean {
-  if (keyFor(value) !== undefined) return false;
+  if (keyFor(value) !== undefined || CAPITALS_NAME.test(value)) return false;
   if (KEY_PREFIX.test(value)) return true;
   return value.length >= 20 && /[a-z]/.test(value) && /\d/.test(value);
 }
@@ -43,10 +45,10 @@ export function keyVarProblem(apiKeyEnv: string): string | null {
   return null;
 }
 
-/** Why a named key variable can't supply a key (it isn't set), or null. Blank names no variable. */
-export function keyVarUnsetProblem(apiKeyEnv: string): string | null {
+/** Why a named key variable can't supply a key for `baseUrl` (it isn't set), or null. Blank names no variable. */
+export function keyVarUnsetProblem(apiKeyEnv: string, baseUrl?: string): string | null {
   const name = apiKeyEnv.trim();
-  if (name === "" || keyFor(name) !== undefined) return null;
+  if (name === "" || keyFor(name, baseUrl) !== undefined) return null;
   return `The environment variable ${name} is not set. Export it, then restart Scribe.`;
 }
 
@@ -72,7 +74,7 @@ export async function checkProvider(
 ): Promise<string | null> {
   const baseUrl = fields.baseUrl ?? "";
   const apiKeyEnv = fields.apiKeyEnv ?? "";
-  const problem = baseUrlProblem(baseUrl) ?? keyVarProblem(apiKeyEnv) ?? keyVarUnsetProblem(apiKeyEnv);
+  const problem = baseUrlProblem(baseUrl) ?? keyVarProblem(apiKeyEnv) ?? keyVarUnsetProblem(apiKeyEnv, baseUrlOrDefault(baseUrl));
   if (problem) return problem;
 
   // Aborting on timeout ends the request too, rather than leaving it open (and billed) behind the verdict.

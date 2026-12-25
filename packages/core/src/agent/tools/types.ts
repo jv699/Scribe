@@ -18,8 +18,11 @@ export type { AgentTool, ToolDefinition };
 
 export interface ActiveOneshot {
   current: SavedOneshot | null;
-  /** Called whenever a plan becomes active: read with read_oneshot or saved with save_session. */
-  onRead?: (oneshot: SavedOneshot) => void;
+  /**
+   * Called when a plan becomes active (read with read_oneshot, or saved with
+   * save_session), and with null when none is any more. See `setActivePlan`.
+   */
+  onChange?: (oneshot: SavedOneshot | null) => void;
 }
 
 /** Fields are optional so context-free tools can resolve without a campaign. */

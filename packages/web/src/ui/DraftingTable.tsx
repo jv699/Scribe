@@ -12,6 +12,7 @@
 import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { setActivePlan } from "@scribe/core/agent/tools/shared.ts";
 import type { ActiveOneshot } from "@scribe/core/agent/tools/types.ts";
 import { oneshotSetup } from "@scribe/core/chat-setup.ts";
 import { oneshotCommands } from "@scribe/core/commands.ts";
@@ -88,10 +89,10 @@ export function DraftingTable({ space, settings, updateSettings, modelProblem, c
   };
 
   const onActive = useCallback(
-    (plan: SavedOneshot) => {
+    (plan: SavedOneshot | null) => {
       setActive(plan);
       // A save makes a new plan active: list it.
-      void load();
+      if (plan) void load();
     },
     [load],
   );
@@ -177,7 +178,7 @@ function OneshotChat({
   space: OpenedSpace;
   onChat: Dispatch<SetStateAction<ChatController | null>>;
   title: string;
-  onActive: (plan: SavedOneshot) => void;
+  onActive: (plan: SavedOneshot | null) => void;
 }) {
   const { workspace } = space;
   return (
@@ -185,12 +186,13 @@ function OneshotChat({
       {...page}
       mode="oneshot"
       setup={({ settings, names, ask }) => {
-        const activeOneshot: ActiveOneshot = { current: null, onRead: onActive };
+        const activeOneshot: ActiveOneshot = { current: null, onChange: onActive };
         return {
           // No renderMarkdown: export_pdf, /pdf, and the prompt's PDF rules drop out.
           loadTurnContext: () => oneshotSetup(workspace, settings(), activeOneshot, { ask, names }),
           completions: oneshotCompletions(workspace),
           commands: oneshotCommands(workspace, activeOneshot),
+          onClear: () => setActivePlan(activeOneshot, null),
         };
       }}
       emptyHint="Describe what you have in mind and Scribe will help shape it. Type / for commands (/save keeps the plan in your account, /map draws it) and @ to bring in a saved plan."

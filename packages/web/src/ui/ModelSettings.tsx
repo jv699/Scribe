@@ -6,7 +6,7 @@ import { hostOf, listModelInfos } from "@scribe/core/provider/openai.ts";
 import { tokenPrices } from "@scribe/core/provider/pricing.ts";
 import type { ModelInfo } from "@scribe/core/provider/types.ts";
 import type { Settings } from "@scribe/core/store/settings.ts";
-import { forgetKey, hasKey, OPENROUTER_KEY_REF, PASTED_KEY_REF, setKey, useKeys, webKeySource } from "../model/keys.ts";
+import { forgetKey, hasKey, keyFieldFor, keyFieldUsedAt, OPENROUTER_KEY_REF, PASTED_KEY_REF, setKey, useKeys } from "../model/keys.ts";
 import { disconnectOpenRouter, OPENROUTER_BASE_URL, startOpenRouterConnect } from "../model/openrouter.ts";
 import { WEB_ADVICE } from "../model/provider.ts";
 import { providerProblem, updateWebSettings, usesOpenRouter, type WebSettingsPatch } from "../model/settings.ts";
@@ -260,8 +260,9 @@ function priceText(model: ModelInfo): string {
 function OtherProviderForm({ settings, onSave }: { settings: Settings; onSave(patch: WebSettingsPatch): Promise<boolean> }) {
   const theirs = !usesOpenRouter(settings) && !!settings.baseUrl;
   const [baseUrl, setBaseUrl] = useState(theirs ? (settings.baseUrl ?? "") : "");
-  // The key the form was last saved with is still in memory (never anywhere else): show it so Save keeps it.
-  const [apiKey, setApiKey] = useState(() => webKeySource.get(PASTED_KEY_REF) ?? "");
+  // The key this address was last saved with is still in memory (never anywhere else): show it so Save keeps it.
+  const [keyField, setKeyField] = useState(() => keyFieldFor({ key: "", baseUrl: "" }, baseUrl));
+  const apiKey = keyField.key;
   const [model, setModel] = useState(theirs ? (settings.model ?? "") : "");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -276,6 +277,7 @@ function OtherProviderForm({ settings, onSave }: { settings: Settings; onSave(pa
   const listModels = async () => {
     const url = baseUrl.trim();
     if (!url || baseUrlProblem(url)) return;
+    setKeyField((field) => keyFieldUsedAt(field, url));
     const signature = `${url}\n${apiKey}`;
     if (signature === listed.current) return;
     listed.current = signature;
@@ -305,8 +307,9 @@ function OtherProviderForm({ settings, onSave }: { settings: Settings; onSave(pa
     }
     setError(null);
     setBusy(true);
+    setKeyField((field) => keyFieldUsedAt(field, url));
     const key = apiKey.trim();
-    if (key) setKey(PASTED_KEY_REF, key);
+    if (key) setKey(PASTED_KEY_REF, key, url);
     else forgetKey(PASTED_KEY_REF);
     await onSave({ baseUrl: url, model: model.trim(), apiKeyEnv: key ? PASTED_KEY_REF : undefined });
     setBusy(false);
@@ -324,7 +327,11 @@ function OtherProviderForm({ settings, onSave }: { settings: Settings; onSave(pa
           id="provider-base-url"
           type="url"
           value={baseUrl}
-          onChange={(e) => setBaseUrl(e.target.value)}
+          onChange={(e) => {
+            const next = e.target.value;
+            setBaseUrl(next);
+            setKeyField((field) => keyFieldFor(field, next));
+          }}
           onBlur={() => void listModels()}
           placeholder="http://127.0.0.1:11434/v1"
           autoComplete="off"
@@ -336,12 +343,12 @@ function OtherProviderForm({ settings, onSave }: { settings: Settings; onSave(pa
           id="provider-api-key"
           type="password"
           value={apiKey}
-          onChange={(e) => setApiKey(e.target.value)}
+          onChange={(e) => setKeyField({ key: e.target.value, baseUrl })}
           onBlur={() => void listModels()}
           placeholder="Leave blank if the provider needs none"
           autoComplete="off"
         />
-        <p className="hint">Kept only in this tab, never saved: enter it again after a reload.</p>
+        <p className="hint">Kept only in this tab, never saved: enter it again after a reload, or for another base URL.</p>
       </div>
       <div className="field">
         <label htmlFor="provider-model">Model</label>

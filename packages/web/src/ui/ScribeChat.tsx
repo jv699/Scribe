@@ -38,7 +38,7 @@ export interface ChatParts {
   names: NameService;
 }
 
-export type ChatSetup = Pick<ChatControllerOptions, "loadTurnContext" | "chatLog" | "completions" | "commands">;
+export type ChatSetup = Pick<ChatControllerOptions, "loadTurnContext" | "chatLog" | "completions" | "commands" | "onClear">;
 
 export interface ScribeChatProps extends ChatPageProps {
   /** Which "show thinking" setting it follows. */

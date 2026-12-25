@@ -3,6 +3,12 @@ import { makeAskChannel, ASK_USER_TOOL_NAME } from "../src/agent/ask.ts";
 import { CALL_NOT_RUN, CALL_UNFINISHED, type AgentTool } from "../src/agent/loop.ts";
 import type { ChatEvent, ChatMessage, ChatOptions, ChatProvider } from "../src/provider/types.ts";
 import { ChatController, type ChatControllerOptions } from "../src/chat/controller.ts";
+import { toolsFor } from "../src/agent/agents.ts";
+import { setActivePlan } from "../src/agent/tools/shared.ts";
+import type { ActiveOneshot } from "../src/agent/tools/types.ts";
+import { oneshotCommands, SAVE_REQUEST } from "../src/commands.ts";
+import { listOneshots } from "../src/store/oneshots.ts";
+import { makeMemoryWorkspace } from "./helpers/memory-fs.ts";
 
 /** One scripted reply per request; a reply is a list of events, or an error to throw. */
 type Reply = ChatEvent[] | Error | ((options: ChatOptions | undefined) => AsyncIterable<ChatEvent>);
@@ -323,6 +329,63 @@ describe("commands", () => {
     await Bun.sleep(0);
     expect(chat.rows()).toEqual([]);
     expect(log.saved).toEqual([]);
+  });
+
+  test("/clear tells the chat's owner, but only once it is confirmed", async () => {
+    let cleared = 0;
+    const chat = await makeChat({ provider: scriptedProvider([]), onClear: () => cleared++ });
+    type(chat, "/clear");
+    chat.closeDialog();
+    expect(cleared).toBe(0);
+    type(chat, "/clear");
+    chat.clearConversation();
+    expect(cleared).toBe(1);
+  });
+
+  test("a turn sent under the open Clear question isn't cleared from under itself", async () => {
+    let cleared = 0;
+    const chat = await makeChat({ provider: scriptedProvider([[text("Hello.")]]), onClear: () => cleared++ });
+    type(chat, "/clear");
+    type(chat, "Hi");
+    chat.clearConversation();
+    expect(chat.dialog).toBeNull();
+    await Bun.sleep(5);
+    await settle(chat);
+    expect(cleared).toBe(0);
+    expect(chat.messages.map((m) => m.content)).toEqual(["Hi", "Hello."]);
+  });
+
+  test("after /clear, /save on the Drafting Table keeps the plan saved before it", async () => {
+    const workspace = makeMemoryWorkspace();
+    const active: ActiveOneshot = { current: null };
+    const save = (title: string) => [callTool(title, "save_session", JSON.stringify({ title, content: `The ${title} plan.` }))];
+    const provider = scriptedProvider([[text("An abbey.")], save("Abbey"), [text("Saved.")], [text("A heist.")], save("Heist"), [text("Saved.")]]);
+    const chat = await makeChat({
+      provider,
+      tools: toolsFor("oneshot", { workspace, activeOneshot: active }),
+      commands: oneshotCommands(workspace, active),
+      onClear: () => setActivePlan(active, null),
+    });
+    for (const line of ["Plan an abbey", "/save"]) {
+      type(chat, line);
+      await Bun.sleep(5);
+      await settle(chat);
+    }
+    expect(active.current?.slug).toBe("abbey");
+    type(chat, "/clear");
+    chat.clearConversation();
+    expect(active.current).toBeNull();
+    for (const line of ["Plan a heist", "/save"]) {
+      type(chat, line);
+      await Bun.sleep(5);
+      await settle(chat);
+    }
+    // Asked to save a new plan, not to update the abbey.
+    expect(provider.requests.at(-1)!.filter((m) => m.role === "user").at(-1)!.content).toBe(SAVE_REQUEST);
+    expect((await listOneshots(workspace.oneshots)).map((plan) => [plan.slug, plan.body.trim()]).sort()).toEqual([
+      ["abbey", "The Abbey plan."],
+      ["heist", "The Heist plan."],
+    ]);
   });
 
   test("a command that isn't allowed mid-turn is refused, once", async () => {

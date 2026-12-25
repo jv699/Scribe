@@ -772,6 +772,11 @@ describe("settings screen", () => {
   test("looksLikeApiKey tells keys from variable names", () => {
     expect(looksLikeApiKey("OPENROUTER_API_KEY")).toBe(false);
     expect(looksLikeApiKey("my_work_key")).toBe(false);
+    // Unset, and starting the way some keys do.
+    expect(looksLikeApiKey("XAI_API_KEY")).toBe(false);
+    expect(looksLikeApiKey("KEY_FOR_OPENROUTER_2")).toBe(false);
+    expect(looksLikeApiKey("AKIA0123456789")).toBe(false);
+    expect(looksLikeApiKey("xai-abcdef")).toBe(true);
     expect(looksLikeApiKey("gsk_abcdef")).toBe(true);
     expect(looksLikeApiKey("a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4")).toBe(true);
     // A name that resolves in the environment is a name, whatever it looks like.
