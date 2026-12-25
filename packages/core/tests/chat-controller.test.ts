@@ -266,6 +266,22 @@ describe("a turn", () => {
   });
 });
 
+test("text typed while a turn is prepared stays in the prompt", async () => {
+  for (const [typed, left] of [["plan", ""], ["plan\nand a map", "and a map"], ["another idea", "another idea"]] as const) {
+    let ready!: () => void;
+    const prepared = new Promise<void>((resolve) => (ready = resolve));
+    const chat = await makeChat({
+      provider: scriptedProvider([[text("ok")]]),
+      loadTurnContext: () => prepared.then(() => ({ tools: [tool("list_sessions")] })),
+    });
+    type(chat, "plan");
+    chat.setDraft(typed);
+    ready();
+    await settle(chat);
+    expect([chat.messages[0]?.content, chat.draft]).toEqual(["plan", left]);
+  }
+});
+
 describe("the queue", () => {
   test("messages sent mid-turn go out together when it ends", async () => {
     let release!: () => void;
@@ -574,6 +590,127 @@ describe("leaving mid-turn", () => {
     finish();
     await chat.stop();
     expect(log.saved.map((m) => m.content)).toEqual(["plan", "", "notes", "Done."]);
+  });
+
+  test("a model set mid-turn takes over once the turn has ended, for what was queued too", async () => {
+    let reply!: () => void;
+    const replying = new Promise<void>((resolve) => (reply = resolve));
+    const info = (name: string) => Promise.resolve({ id: name, name });
+    const first = scriptedProvider([() => (async function* () { yield text("old"); await replying; })()]);
+    const second = scriptedProvider([[text("new")]]);
+    const chat = await makeChat({ provider: first, model: "a", modelInfo: info("Model A") });
+    type(chat, "one");
+    await settle(chat, () => first.requests.length === 1);
+    type(chat, "two");
+    chat.setModel({ provider: second, model: "b", modelInfo: info("Model B") });
+    expect([chat.model, chat.modelInfo?.name]).toEqual(["a", "Model A"]);
+    reply();
+    await settle(chat);
+    expect([first.requests.length, second.requests.length]).toEqual([1, 1]);
+    expect(chat.messages.map((m) => m.content)).toEqual(["one", "old", "two", "new"]);
+    expect([chat.model, chat.modelInfo?.name]).toEqual(["b", "Model B"]);
+  });
+
+  test("is settled only when its saved conversation holds everything it shows", async () => {
+    const { store } = memoryLog();
+    let failing = false;
+    let reply!: () => void;
+    const replying = new Promise<void>((resolve) => (reply = resolve));
+    const slow: Reply = () => (async function* () { yield text("a plan"); await replying; })();
+    const chat = await makeChat({
+      provider: scriptedProvider([slow, [text("more")], [text("again")]]),
+      chatLog: { load: store.load, save: async (messages) => (failing ? Promise.reject(new Error("offline")) : store.save(messages)) },
+    });
+    expect(chat.settled).toBe(true);
+    type(chat, "plan");
+    expect(chat.settled).toBe(false);
+    reply();
+    await settle(chat);
+    expect(chat.settled).toBe(true);
+    chat.setDraft("half a thought");
+    expect(chat.settled).toBe(false);
+    chat.setDraft("");
+    failing = true;
+    type(chat, "more");
+    await settle(chat);
+    expect(chat.settled).toBe(false);
+    failing = false;
+    type(chat, "again");
+    await settle(chat);
+    expect(chat.settled).toBe(true);
+  });
+
+  describe("a conversation that can't go on", () => {
+    const ENDED = "Your sign-in ended.";
+
+    test("stays as it was, with what was typed, and sends and saves nothing more", async () => {
+      const { log, store } = memoryLog([{ role: "user", content: "hi" }]);
+      const provider = scriptedProvider([[text("never")]]);
+      const chat = await makeChat({ provider, chatLog: store });
+      expect(chat.unsaved).toBe(false);
+      chat.setDraft("half a thought");
+      expect(chat.unsaved).toBe(true);
+      let seen = 0;
+      chat.subscribe(() => seen++);
+      chat.end(ENDED);
+      expect(seen).toBeGreaterThan(0);
+      expect(chat.ended).toBe(ENDED);
+      chat.send();
+      expect(chat.draft).toBe("half a thought");
+      expect(chat.messages.map((m) => m.content)).toEqual(["hi"]);
+      expect(chat.rows().at(-1)).toEqual({ kind: "notice", text: ENDED, tone: "danger" });
+      await chat.stop();
+      expect([provider.requests.length, log.saves]).toEqual([0, 0]);
+    });
+
+    test("stops the turn in flight, keeping the reply so far and what was queued", async () => {
+      const { log, store } = memoryLog();
+      const streaming: Reply = (options) =>
+        (async function* () {
+          yield text("Once upon a");
+          await new Promise((_, reject) => options?.signal?.addEventListener("abort", () => reject(options.signal?.reason)));
+        })();
+      const provider = scriptedProvider([streaming, [text("never")]]);
+      const chat = await makeChat({ provider, chatLog: store });
+      type(chat, "a story");
+      await settle(chat, () => chat.messages.at(-1)?.content === "Once upon a");
+      type(chat, "and a dragon");
+      chat.end(ENDED);
+      await settle(chat);
+      expect(chat.messages.map((m) => m.content)).toEqual(["a story", "Once upon a"]);
+      expect(chat.draft).toBe("and a dragon");
+      expect(chat.rows().filter((row) => row.kind === "activity" && row.activity.endedAt === undefined)).toEqual([]);
+      expect(chat.unsaved).toBe(true);
+      expect([provider.requests.length, log.saves]).toEqual([1, 0]);
+    });
+
+    test("a turn still being prepared sends nothing, and gives the message back", async () => {
+      const provider = scriptedProvider([[text("never")]]);
+      let ready!: () => void;
+      const prepared = new Promise<void>((resolve) => (ready = resolve));
+      const chat = await makeChat({ provider, loadTurnContext: () => prepared.then(() => ({ tools: [tool("list_sessions")] })) });
+      type(chat, "plan");
+      chat.end(ENDED);
+      ready();
+      await settle(chat);
+      expect(chat.draft).toBe("plan");
+      expect(provider.requests.length).toBe(0);
+    });
+
+    test("an open question keeps its place, and answering it goes no further", async () => {
+      const ask = makeAskChannel();
+      const provider = scriptedProvider([[callTool("q", ASK_USER_TOOL_NAME, JSON.stringify({ question: "Which?", options: [{ label: "A" }, { label: "B" }] }))], [text("never")]]);
+      const chat = await makeChat({ provider, ask, tools: toolsFor("planning", { ask }) });
+      type(chat, "plan");
+      await settle(chat, () => chat.question !== null);
+      type(chat, "also this");
+      chat.end(ENDED);
+      expect([chat.queued, chat.draft]).toEqual([[], "also this"]);
+      expect([chat.question?.question, chat.unsaved]).toEqual(["Which?", true]);
+      chat.answer({ question: "Which?", answers: ["A"] });
+      await settle(chat);
+      expect(provider.requests.length).toBe(1);
+    });
   });
 
   describe("a conversation changed somewhere else", () => {

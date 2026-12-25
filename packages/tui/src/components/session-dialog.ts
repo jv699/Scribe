@@ -10,7 +10,8 @@ import { makeFormDialog } from "./form-dialog.ts";
 import { makeButton, makeButtonRow, makeTextField } from "./ui.ts";
 
 export interface SessionDialogOptions {
-  onSubmit: (title: string) => void;
+  /** Create it. The form closes once this resolves; a rejection is shown in it, and the title stays. */
+  onSubmit: (title: string) => Promise<void>;
   onCancel: () => void;
 }
 
@@ -24,24 +25,22 @@ export function makeSessionDialog(renderer: CliRenderer, options: SessionDialogO
   const dialog = makeFormDialog(renderer, {
     width: 44,
     focusChain: () => focusChain,
-    onEscape: cancel,
+    onCancel: options.onCancel,
   });
 
   const title = new TextRenderable(renderer, { content: "New Session", fg: theme.accent, marginBottom: 1 });
 
   const titleInput = makeTextField(renderer, { placeholder: "Arrival at Saltmarsh", maxLength: 60, marginBottom: 1 });
 
-  const hint = new TextRenderable(renderer, { content: "", fg: theme.danger, height: 1 });
-
   const createButton = makeButton(renderer, { label: "Create", variant: "primary", onClick: submit });
-  const cancelButton = makeButton(renderer, { label: "Cancel", onClick: cancel });
+  const cancelButton = makeButton(renderer, { label: "Cancel", onClick: dialog.cancel });
 
   const buttonRow = makeButtonRow(renderer, [createButton, cancelButton]);
 
   dialog.content.add(title);
   dialog.content.add(new TextRenderable(renderer, { content: "Title", fg: theme.textMuted }));
   dialog.content.add(titleInput);
-  dialog.content.add(hint);
+  dialog.content.add(dialog.hint);
   dialog.content.add(buttonRow);
 
   const focusChain: Renderable[] = [titleInput, createButton, cancelButton];
@@ -49,22 +48,15 @@ export function makeSessionDialog(renderer: CliRenderer, options: SessionDialogO
   function submit(): void {
     const sessionTitle = titleInput.value.trim();
     if (sessionTitle === "") {
-      hint.content = "Title is required";
+      dialog.hint.content = "Title is required";
       titleInput.focus();
       return;
     }
-    options.onSubmit(sessionTitle);
-    dialog.close();
-  }
-
-  function cancel(): void {
-    options.onCancel();
-    dialog.close();
+    dialog.submit(() => options.onSubmit(sessionTitle));
   }
 
   function open(nextSessionNumber: number): void {
     titleInput.value = "";
-    hint.content = "";
     title.content = `New Session ${nextSessionNumber}`;
     dialog.open();
     titleInput.focus();

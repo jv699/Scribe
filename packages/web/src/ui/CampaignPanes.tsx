@@ -4,6 +4,9 @@
  * explicit saves, a save refused because the file changed elsewhere says so
  * and offers to reload (never saves over it), and unsaved edits are reported
  * through `dirtyRef` so `CampaignView` can ask before anything leaves them.
+ * A field takes no text while its form saves: the save has already read it, and
+ * a form that closes or fills in again afterward would drop what was typed.
+ * (`readOnly` rather than `disabled`, which would take the focus away.)
  * What counts as an edit is core's `campaign-edits.ts`; the wording of refused
  * saves and questions is in `campaign/panes.ts`.
  */
@@ -244,12 +247,13 @@ export function CharactersPane({ space, campaign, dirtyRef }: CampaignPaneProps)
         <form onSubmit={(e) => void save(e)}>
           <div className="field">
             <label htmlFor="character-name">Name</label>
-            <input id="character-name" autoFocus value={editing.draft.name} onChange={setField("name")} placeholder="Character name" />
+            <input id="character-name" autoFocus readOnly={busy} value={editing.draft.name} onChange={setField("name")} placeholder="Character name" />
           </div>
           <div className="field">
             <label htmlFor="character-class">Class</label>
             <input
               id="character-class"
+              readOnly={busy}
               value={editing.draft.className}
               onChange={setField("className")}
               placeholder="Class, playbook, or role (optional)"
@@ -260,6 +264,7 @@ export function CharactersPane({ space, campaign, dirtyRef }: CampaignPaneProps)
             <textarea
               id="character-description"
               rows={8}
+              readOnly={busy}
               value={editing.draft.description}
               onChange={setField("description")}
               placeholder="Personality, history, relationships, and useful planning hooks"
@@ -395,6 +400,7 @@ function StoryView({ space, campaign, dirtyRef, onCampaignChange }: CampaignPane
               className="story-editor"
               autoFocus
               rows={16}
+              readOnly={busy}
               value={editing.text}
               onChange={(e) => setEditing({ ...editing, text: e.target.value })}
               placeholder="Record the campaign's history in markdown"
@@ -522,16 +528,17 @@ function SettingsView({ space, campaign, dirtyRef, onCampaignChange }: CampaignP
       <form onSubmit={(e) => void save(e)}>
         <div className="field">
           <label htmlFor="campaign-name">Name</label>
-          <input id="campaign-name" value={draft.name} onChange={setField("name")} placeholder="Campaign name" />
+          <input id="campaign-name" readOnly={busy} value={draft.name} onChange={setField("name")} placeholder="Campaign name" />
         </div>
         <div className="field">
           <label htmlFor="campaign-system">Game system</label>
-          <input id="campaign-system" value={draft.system} onChange={setField("system")} placeholder="D&D 5e, Shadowdark, Mothership…" />
+          <input id="campaign-system" readOnly={busy} value={draft.system} onChange={setField("system")} placeholder="D&D 5e, Shadowdark, Mothership…" />
         </div>
         <div className="field">
           <label htmlFor="campaign-short">Short description</label>
           <input
             id="campaign-short"
+            readOnly={busy}
             value={draft.shortDescription}
             onChange={setField("shortDescription")}
             placeholder="A one-line campaign premise"
@@ -542,6 +549,7 @@ function SettingsView({ space, campaign, dirtyRef, onCampaignChange }: CampaignP
           <textarea
             id="campaign-background"
             rows={6}
+            readOnly={busy}
             value={draft.description}
             onChange={setField("description")}
             placeholder="Setting, premise, factions, and starting situation"
@@ -552,6 +560,7 @@ function SettingsView({ space, campaign, dirtyRef, onCampaignChange }: CampaignP
           <textarea
             id="campaign-preferences"
             rows={6}
+            readOnly={busy}
             value={draft.planningPreferences}
             onChange={setField("planningPreferences")}
             placeholder="Tone, house rules, boundaries, and planning preferences"
@@ -561,6 +570,7 @@ function SettingsView({ space, campaign, dirtyRef, onCampaignChange }: CampaignP
         <CoverField
           dir={campaign.dir}
           value={draft.cover}
+          disabled={busy}
           onChange={(cover) => {
             setDraft((current) => ({ ...current, cover }));
             setNotice(null);
@@ -582,7 +592,17 @@ function SettingsView({ space, campaign, dirtyRef, onCampaignChange }: CampaignP
 }
 
 /** The campaign's cover: a place and a sky, each shown as the picture picking it would give. */
-function CoverField({ dir, value, onChange }: { dir: string; value: string; onChange: (cover: string) => void }) {
+function CoverField({
+  dir,
+  value,
+  disabled,
+  onChange,
+}: {
+  dir: string;
+  value: string;
+  disabled: boolean;
+  onChange: (cover: string) => void;
+}) {
   const cover = campaignCover({ dir, cover: value });
   const choice = (group: string, name: string, next: typeof cover) => (
     <label key={name} className="cover-choice">
@@ -598,11 +618,11 @@ function CoverField({ dir, value, onChange }: { dir: string; value: string; onCh
   );
   return (
     <div className="field cover-field">
-      <fieldset>
+      <fieldset disabled={disabled}>
         <legend>Cover</legend>
         {PLACES.map((place) => choice("cover-place", place, { ...cover, place }))}
       </fieldset>
-      <fieldset>
+      <fieldset disabled={disabled}>
         <legend>Cover colors</legend>
         {SKY_NAMES.map((sky) => choice("cover-sky", sky, { ...cover, sky }))}
       </fieldset>

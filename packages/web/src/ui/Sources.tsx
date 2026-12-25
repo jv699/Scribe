@@ -40,7 +40,7 @@ export function Sources({
   const mounted = useRef(true);
   const loads = useRef(0);
 
-  useLeaveCheck(leaveRef, () => uploadLeaveQuestions(run.current !== null));
+  useLeaveCheck(leaveRef, { questions: () => uploadLeaveQuestions(run.current !== null), unsaved: () => false });
 
   // Leaving the page stops the upload: the file being read is dropped, the rest never start.
   useEffect(() => {

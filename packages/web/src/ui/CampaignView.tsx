@@ -64,6 +64,7 @@ export function CampaignView({
   modelProblem,
   chatRef,
   leaveRef,
+  ended,
   onOpenModel,
   onBack,
 }: CampaignViewProps) {
@@ -91,8 +92,19 @@ export function CampaignView({
     [],
   );
 
-  // Leaving the campaign loses the shown view's unsaved edits and stops a turn in flight.
-  useLeaveCheck(leaveRef, () => leaveQuestions({ unsaved: unsaved(), stopsChat: true, chatBusy: chatRef.current?.isBusy ?? false }));
+  /** What a move would lose: the shown view's unsaved edits and, when it `stopsChat`, a turn in flight. */
+  const questionsFor = (stopsChat: boolean) =>
+    leaveQuestions({
+      unsaved: unsaved(),
+      stopsChat,
+      chatBusy: chatRef.current?.isBusy ?? false,
+      chatLost: ended && (chatRef.current?.unsaved ?? false),
+    });
+  // The chat counts while it is hidden behind a view, too.
+  useLeaveCheck(leaveRef, {
+    questions: () => questionsFor(true),
+    unsaved: () => unsaved() !== null || (chatRef.current?.unsaved ?? false),
+  });
 
   const load = useCallback(async () => {
     try {
@@ -151,8 +163,7 @@ export function CampaignView({
    * campaign), a turn in flight.
    */
   const guard = (stopsChat: boolean, go: () => void) => {
-    const questions = leaveQuestions({ unsaved: unsaved(), stopsChat, chatBusy: chatRef.current?.isBusy ?? false });
-    for (const question of questions) if (!window.confirm(question)) return;
+    for (const question of questionsFor(stopsChat)) if (!window.confirm(question)) return;
     go();
   };
 
@@ -284,12 +295,14 @@ export function CampaignView({
               settings={settings}
               updateSettings={updateSettings}
               chatRef={chatRef}
+              ended={ended}
               onChat={setChat}
               modelProblem={modelProblem}
               onOpenModel={onOpenModel}
               onBack={back}
               onDelete={() => void remove(open)}
-              deleteDisabled={deleting !== null}
+              // Once the sign-in has ended a delete can only fail, having closed the chat.
+              deleteDisabled={deleting !== null || ended}
             />
           )}
         </div>
@@ -383,7 +396,7 @@ function NewSessionForm({ onCreate, onCancel }: { onCreate: (title: string) => P
     <form onSubmit={(e) => void submit(e)} className="new-session">
       <div className="field">
         <label htmlFor={id}>Session title</label>
-        <input id={id} autoFocus value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Into the Abbey" />
+        <input id={id} autoFocus readOnly={busy} value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Into the Abbey" />
       </div>
       {error && <p className="error">{error}</p>}
       <div className="buttons">

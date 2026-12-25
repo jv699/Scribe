@@ -37,6 +37,24 @@ export function loopbackRedirect(origin: URL): string {
 }
 
 /**
+ * Tells this browser's other tabs that an account signed out. The sign-in
+ * library tells them its session ended, but not why: an expired sign-in may
+ * leave a page up for its text to be copied, and a sign-out must not.
+ */
+export interface SignOuts {
+  announce(did: string): void;
+}
+
+/** Calls `onSignOut` with the account's DID when another tab signs out. */
+export function makeSignOuts(onSignOut: (did: string) => void): SignOuts {
+  const channel = new BroadcastChannel("scribe:signed-out");
+  channel.onmessage = ({ data }: MessageEvent<unknown>) => {
+    if (typeof data === "string") onSignOut(data);
+  };
+  return { announce: (did) => channel.postMessage(did) };
+}
+
+/**
  * `onSessionLost` gets the account's DID whenever its session ends: expired,
  * revoked, or signed out (in this tab or another one).
  */

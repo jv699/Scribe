@@ -39,7 +39,7 @@ export interface DraftingTableProps extends ChatPageProps {
   leaveRef: { current: LeaveCheck | null };
 }
 
-export function DraftingTable({ space, settings, updateSettings, modelProblem, chatRef, leaveRef, onOpenModel, onBack }: DraftingTableProps) {
+export function DraftingTable({ space, settings, updateSettings, modelProblem, chatRef, leaveRef, ended, onOpenModel, onBack }: DraftingTableProps) {
   const fs = space.workspace.oneshots;
   const closeDrawer = useCloseDrawer();
   const [plans, setPlans] = useState<SavedOneshot[] | null>(null);
@@ -62,7 +62,7 @@ export function DraftingTable({ space, settings, updateSettings, modelProblem, c
       }),
     [],
   );
-  useLeaveCheck(leaveRef, leaveQuestions);
+  useLeaveCheck(leaveRef, { questions: leaveQuestions, unsaved: () => chatNow.current?.unsaved ?? false });
 
   const load = useCallback(async () => {
     try {
@@ -161,6 +161,7 @@ export function DraftingTable({ space, settings, updateSettings, modelProblem, c
             settings={settings}
             updateSettings={updateSettings}
             chatRef={chatRef}
+            ended={ended}
             onChat={setChat}
             modelProblem={modelProblem}
             title={active ? `${TITLE} • ${active.displayName}` : TITLE}

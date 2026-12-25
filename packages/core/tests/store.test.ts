@@ -96,13 +96,13 @@ describe("dates are the user's calendar day", () => {
 });
 
 describe("a campaign whose folders couldn't be made", () => {
-  test("is still listed, keeps its name, and takes a session", async () => {
+  test("is created all the same, so nobody tries again and gets two, and takes a session", async () => {
     const memory = makeMemoryFs();
     // A store whose folder writes fail, as a network request can on the web.
     const fs = { ...memory, makeDir: async () => Promise.reject(new Error("network down")) };
     const input = { name: "Sunken Abbey", system: "Shadowdark", description: "" };
 
-    await expect(createCampaign(fs, input)).rejects.toThrow("network down");
+    expect((await createCampaign(fs, input)).dir).toBe("Sunken Abbey");
     const [campaign] = await listCampaigns(memory);
     expect(campaign?.name).toBe("Sunken Abbey");
     expect(campaign?.dir).toBe("Sunken Abbey");

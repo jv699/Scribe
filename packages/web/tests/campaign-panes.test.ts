@@ -1,4 +1,4 @@
-import { LEAVE_MID_TURN } from "../src/chat/leave.ts";
+import { LEAVE_ENDED_CHAT, LEAVE_MID_TURN } from "../src/chat/leave.ts";
 import { describe, expect, test } from "bun:test";
 import { ConflictError } from "@scribe/core/platform/fs.ts";
 import {
@@ -70,6 +70,14 @@ describe("leaving a view or the chat", () => {
 
   test("showing a view over a busy chat doesn't ask: the chat keeps running, hidden", () => {
     expect(leaveQuestions({ unsaved: null, stopsChat: false, chatBusy: true })).toEqual([]);
+  });
+
+  test("once the sign-in has ended, replacing a chat says what goes with it, never that it is kept", () => {
+    expect(leaveQuestions({ unsaved: "Characters", stopsChat: true, chatBusy: true, chatLost: true })).toEqual([
+      discardQuestion("Characters"),
+      LEAVE_ENDED_CHAT,
+    ]);
+    expect(leaveQuestions({ unsaved: null, stopsChat: false, chatBusy: true, chatLost: true })).toEqual([]);
   });
 });
 

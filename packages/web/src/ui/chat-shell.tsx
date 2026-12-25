@@ -53,7 +53,7 @@ export function useLeaveCheck(leaveRef: { current: LeaveCheck | null }, check: L
   const latest = useRef(check);
   latest.current = check;
   useEffect(() => {
-    const current: LeaveCheck = () => latest.current();
+    const current: LeaveCheck = { questions: () => latest.current.questions(), unsaved: () => latest.current.unsaved() };
     leaveRef.current = current;
     return () => {
       if (leaveRef.current === current) leaveRef.current = null;

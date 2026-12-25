@@ -14,7 +14,7 @@ import { showConfirmDialog } from "../components/confirm-dialog.ts";
 import { showEffortDialog } from "../components/effort-dialog.ts";
 import { makeAskWidget, type AskWidget } from "../components/ask-widget.ts";
 import { makeAutocomplete } from "../components/autocomplete.ts";
-import { ChatController, type ChatControllerOptions, type ChatItem, type ChatState } from "@scribe/core/chat/controller.ts";
+import { ChatController, type ChatControllerOptions, type ChatItem, type ChatModel, type ChatState } from "@scribe/core/chat/controller.ts";
 import { formatDollars, formatTokenCount } from "@scribe/core/format.ts";
 import type { ChatMessage } from "@scribe/core/provider/types.ts";
 import type { AskAnswer } from "@scribe/core/agent/ask.ts";
@@ -28,8 +28,6 @@ const MIN_MODEL_WIDTH = 16;
 
 /** What the conversation runs on is the controller's; the rest is how this screen shows it. */
 export interface ChatScreenOptions extends Omit<ChatControllerOptions, "draft" | "finishAfterLeaving" | "now" | "onBack"> {
-  /** Shown on the right of the title bar, until `modelInfo` gives its name. */
-  model?: string;
   /** Left of the title bar. Defaults to "Drafting Table". */
   title?: string;
   /** Shown in place of the transcript while the conversation is empty. */
@@ -45,6 +43,10 @@ export interface ChatScreenOptions extends Omit<ChatControllerOptions, "draft" |
 
 export interface ChatScreen extends Screen {
   setTitle(title: string): void;
+  /** Answer with another model once any turn in flight has ended. */
+  setModel(model: ChatModel): void;
+  /** Whether making this chat again from its saved conversation would lose nothing (`ChatController.settled`). */
+  readonly settled: boolean;
 }
 
 /**
@@ -109,7 +111,7 @@ export async function makeChatScreen(renderer: CliRenderer, options: ChatScreenO
   function updateModelHeader(): void {
     if (!options.model) return;
     const { modelInfo, lastUsage, effort, cost } = chat;
-    const parts = [modelInfo?.name ?? options.model];
+    const parts = [modelInfo?.name ?? chat.model ?? ""];
     if (effort) parts.push(`${effort} effort`);
     if (lastUsage) {
       const contextLength = modelInfo?.contextLength;
@@ -283,7 +285,7 @@ export async function makeChatScreen(renderer: CliRenderer, options: ChatScreenO
       modalOpen = false;
       if (disposed) return;
       chat.closeDialog();
-      prompt.input.focus();
+      focusPrompt();
     };
     if (dialog.kind === "confirm-clear") {
       showConfirmDialog(renderer, {
@@ -443,6 +445,10 @@ export async function makeChatScreen(renderer: CliRenderer, options: ChatScreenO
     focus: () => (askWidget ? askWidget.focus() : prompt.input.focus()),
     handleInterrupt,
     dispose,
+    setModel: (model) => chat.setModel(model),
+    get settled() {
+      return chat.settled;
+    },
     setTitle: (title) => {
       if (disposed) return;
       titleContent = title;
