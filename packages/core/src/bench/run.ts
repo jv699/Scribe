@@ -46,6 +46,8 @@ export type RunStatus =
   | "tool"
   | "writing"
   | "done"
+  /** It answered, but the answer stops before its end. */
+  | "cut-off"
   | "failed"
   | "cancelled"
   | "rate-limited"
@@ -90,7 +92,7 @@ export interface BenchRun {
   readonly cost: number | undefined;
   readonly toolCalls: number;
   readonly error: string | null;
-  /** The final reply; empty until the run is done. */
+  /** The final reply, whole or cut off; empty until the run has one. */
   readonly answer: string;
   /** Called after every change, including each streamed delta. */
   subscribe(listener: () => void): () => void;
@@ -340,7 +342,7 @@ function makeRun(model: BenchModel, workspace: Workspace, timeoutMs: number, now
           [{ role: "user", content: prompt }],
         );
         answer = result.answer;
-        settle("done");
+        settle(result.cutOff ? "cut-off" : "done");
       } catch (err) {
         dropUnfinishedAssistant(messages);
         if (timedOut) {
@@ -370,7 +372,7 @@ function makeRun(model: BenchModel, workspace: Workspace, timeoutMs: number, now
           completionTokens,
           ...(prices ? { cost } : {}),
           toolCalls,
-          body: run.status === "done" ? answer : (error ?? ""),
+          body: error ?? answer,
         });
       } catch (err) {
         logError("bench.save-failed", err, { model: modelLabel(model) });

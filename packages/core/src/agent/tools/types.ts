@@ -6,7 +6,6 @@
  */
 import type { ToolDefinition } from "../../provider/types.ts";
 import type { Campaign } from "../../store/campaigns.ts";
-import type { Session } from "../../store/sessions.ts";
 import type { SavedOneshot } from "../../store/oneshots.ts";
 import type { AskChannel } from "../ask.ts";
 import type { NameService } from "../../names/index.ts";
@@ -40,7 +39,6 @@ export interface ToolContext {
    */
   workspace?: Workspace;
   campaign?: Campaign;
-  session?: Session;
   /** What the prompt already showed of the notes. Omitted, nothing: `resolveTools` starts one. */
   seenNotes?: SeenNotes;
   activeOneshot?: ActiveOneshot;

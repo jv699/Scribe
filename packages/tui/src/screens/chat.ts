@@ -120,8 +120,8 @@ export async function makeChatScreen(renderer: CliRenderer, options: ChatScreenO
           ? `${formatTokenCount(lastUsage.totalTokens)}/${formatTokenCount(contextLength)} ctx (${Math.min(100, Math.round((lastUsage.totalTokens / contextLength) * 100))}%)`
           : `${formatTokenCount(lastUsage.totalTokens)} tokens`,
       );
-      if (cost > 0) parts.push(formatDollars(cost));
     }
+    if (cost > 0) parts.push(formatDollars(cost));
     const content = parts.join("  |  ");
     if (content === modelContent) return;
     modelContent = content;

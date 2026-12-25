@@ -15,6 +15,7 @@ import { bunMarkdown } from "./platform/markdown.ts";
 import { nodeWorkspace } from "./platform/node-workspace.ts";
 import type { ScribeFs, Workspace } from "@scribe/core/platform/fs.ts";
 import { baseUrlProblem, keyVarUnsetProblem } from "@scribe/core/provider/check.ts";
+import { cutOffNote, type CutOff } from "@scribe/core/provider/finish.ts";
 import { createProviderFromSettings, resolveProvider } from "@scribe/core/provider/openai.ts";
 import type { ChatLogStore } from "@scribe/core/chat/controller.ts";
 import type { ChatMessage, ChatProvider, UsageInfo } from "@scribe/core/provider/types.ts";
@@ -68,6 +69,8 @@ export interface PrintResult {
   status: PrintStatus;
   /** The agent's final reply; empty unless status is "done". */
   answer: string;
+  /** Why the answer stops before its end, when it does. */
+  cutOff?: CutOff;
   error?: string;
   model: string;
   agent: "oneshot" | "planning";
@@ -153,17 +156,15 @@ export async function runPrint(request: PrintRequest, deps: PrintDeps): Promise<
         // Mirrored like the chat screen, so a failed run still records how far it got.
         onMessage: (message) => {
           messages.push(message);
-          const last = result.tools.at(-1);
-          if (message.role === "tool" && last) last.failed = isToolFailure(message.content);
         },
         onTool: (name) => {
           toolStarted = performance.now();
           result.tools.push({ name, ms: 0, failed: false });
           if (deps.progress && request.output === "text") deps.stderr(`· ${toolLabel(name)}\n`);
         },
-        onToolEnd: () => {
+        onToolEnd: ({ failed }) => {
           const last = result.tools.at(-1);
-          if (last) last.ms = since(toolStarted);
+          if (last) Object.assign(last, { ms: since(toolStarted), failed });
         },
         onUsage: (usage) => {
           result.usage.promptTokens += usage.promptTokens;
@@ -174,6 +175,10 @@ export async function runPrint(request: PrintRequest, deps: PrintDeps): Promise<
       messages.slice(),
     );
     result.answer = run.answer;
+    if (run.cutOff) {
+      result.cutOff = run.cutOff;
+      if (request.output === "text") deps.stderr(`${cutOffNote(run.cutOff)}\n`);
+    }
   } catch (error) {
     dropUnfinishedAssistant(messages);
     status = error instanceof AgentLimitError ? "limit" : "failed";
@@ -239,10 +244,6 @@ export async function readPiped(
   let text = "";
   for (let chunk = first; !chunk.done; chunk = await reader.read()) text += decoder.decode(chunk.value, { stream: true });
   return text + decoder.decode();
-}
-
-function isToolFailure(content: string): boolean {
-  return content.startsWith("Tool error:") || content.startsWith("Unknown tool:");
 }
 
 async function resolveTarget(request: PrintRequest, settings: Settings, workspace: Workspace): Promise<Target> {

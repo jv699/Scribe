@@ -103,7 +103,8 @@ export function formatAskResult(answer: AskAnswer): string {
 export const ASK_DECLINED = "The user dismissed the question without answering.";
 
 export function parseAskResult(content: string): { question: string; answer: string } | null {
-  const match = /^Asked: ([^\n]*)\nAnswer: ([\s\S]*)$/.exec(content);
+  // The question can have line breaks of its own; the answer starts at the first line that says so.
+  const match = /^Asked: ([\s\S]*?)\nAnswer: ([\s\S]*)$/.exec(content);
   if (!match) return null;
   return { question: match[1]!, answer: match[2]! };
 }

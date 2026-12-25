@@ -139,6 +139,21 @@ describe("bench runs", () => {
     expect(await textOf(results, `${folder}/a.md`)).toContain("Answer A");
   });
 
+  test("a cut-off answer has its own status, and is saved as far as it goes", async () => {
+    const provider: ChatProvider = {
+      async *streamChat() {
+        yield { type: "text", delta: "Act one: the" };
+        yield { type: "finish", reason: "length" };
+      },
+    };
+    const bench = startBench({ workspace, prompt: "hi", models: [model("a")], createProvider: () => provider });
+    await bench.done;
+    expect(bench.runs[0]).toMatchObject({ status: "cut-off", answer: "Act one: the", error: null });
+    const saved = await textOf(results, `${bench.folder()}/a.md`);
+    expect(saved).toContain("status: cut-off");
+    expect(saved).toContain("Act one: the");
+  });
+
   test("the timeline shows the reply only after the Thought row it followed", async () => {
     const bench = startBench({ workspace, prompt: "hi", models: [model("a")], createProvider: () => replying("Hello") });
     await bench.done;

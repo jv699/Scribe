@@ -215,6 +215,23 @@ describe("chat screen", () => {
     expect(frame.includes("Scribe:")).toBe(false);
   });
 
+  test("a reply that was cut off says so below itself", async () => {
+    await open({
+      async *streamChat() {
+        yield { type: "text", delta: "Act one: the" };
+        yield { type: "finish", reason: "length" };
+      },
+    });
+    await keys.typeText("plan", 5);
+    keys.pressEnter();
+    await wait();
+    await renderOnce();
+    const lines = captureCharFrame().split("\n");
+    const reply = lines.findIndex((line) => line.includes("Act one: the"));
+    expect(reply).toBeGreaterThan(0);
+    expect(lines.findIndex((line) => line.includes("Cut off: the reply reached"))).toBe(reply + 2);
+  });
+
   test("multi-line input: Shift+Enter adds a line, Enter sends it", async () => {
     // Modifiers need the kitty-keyboard mock to round-trip.
     const kitty = createMockKeys(renderer, { kittyKeyboard: true });

@@ -9,6 +9,7 @@ import { ASK_USER_TOOL_NAME, parseAskResult, type AskQuestion } from "@scribe/co
 import { toolCallIds } from "@scribe/core/agent/loop.ts";
 import type { CompletionItem } from "@scribe/core/completions.ts";
 import { formatDollars, formatTokenCount } from "@scribe/core/format.ts";
+import { cutOffNote, type CutOff } from "@scribe/core/provider/finish.ts";
 import { REASONING_EFFORTS, type ReasoningEffort } from "@scribe/core/provider/types.ts";
 import type { ChatController, ChatItem } from "@scribe/core/chat/controller.ts";
 import { activeCompletion, applyCompletion, type ActiveCompletion } from "@scribe/core/chat/completion.ts";
@@ -147,8 +148,8 @@ function modelLine(chat: ChatController, model: string): string {
         ? `${formatTokenCount(usage.totalTokens)}/${formatTokenCount(context)} ctx (${Math.min(100, Math.round((usage.totalTokens / context) * 100))}%)`
         : `${formatTokenCount(usage.totalTokens)} tokens`,
     );
-    if (chat.cost > 0) parts.push(formatDollars(chat.cost));
   }
+  if (chat.cost > 0) parts.push(formatDollars(chat.cost));
   return parts.join("  |  ");
 }
 
@@ -247,7 +248,7 @@ function Row({
   }
   const message = row.message;
   if (message.role === "user") return <UserRow content={message.content} />;
-  if (message.role === "assistant") return <AssistantRow content={message.content} streaming={streaming} />;
+  if (message.role === "assistant") return <AssistantRow content={message.content} cutOff={message.cutOff} streaming={streaming} />;
   if (message.role === "tool" && message.tool_call_id && askIds.has(message.tool_call_id)) return <AnswerRow content={message.content} />;
   return null;
 }
@@ -266,13 +267,22 @@ export const MARKDOWN_COMPONENTS: Components = {
 };
 
 /** A reply, and once it is all there, what can be done with it. Copying takes the markdown the model wrote. */
-const AssistantRow = memo(function AssistantRow({ content, streaming }: { content: string; streaming: boolean }) {
+const AssistantRow = memo(function AssistantRow({
+  content,
+  cutOff,
+  streaming,
+}: {
+  content: string;
+  cutOff: CutOff | undefined;
+  streaming: boolean;
+}) {
   if (content.trim() === "") return null;
   return (
     <div className="msg assistant">
       <Markdown remarkPlugins={[remarkGfm]} components={MARKDOWN_COMPONENTS}>
         {content}
       </Markdown>
+      {cutOff && <p className="error">{cutOffNote(cutOff)}</p>}
       {!streaming && (
         <div className="msg-actions">
           <CopyButton text={content} label="Copy reply as markdown" />

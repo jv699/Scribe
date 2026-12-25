@@ -41,6 +41,7 @@ const STATUS_WORDS: Record<RunStatus, string> = {
   tool: "using a tool",
   writing: "writing",
   done: "done",
+  "cut-off": "cut off",
   failed: "failed",
   cancelled: "cancelled",
   "rate-limited": "rate limited",
@@ -53,7 +54,7 @@ export function statusWord(status: RunStatus): string {
 
 export function statusColor(status: RunStatus): string {
   if (status === "done") return theme.success;
-  if (status === "failed" || status === "rate-limited" || status === "timed-out") return theme.danger;
+  if (status === "failed" || status === "cut-off" || status === "rate-limited" || status === "timed-out") return theme.danger;
   if (status === "cancelled" || status === "queued") return theme.textMuted;
   return theme.accent;
 }

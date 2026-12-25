@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { makeAskChannel, ASK_USER_TOOL_NAME } from "../src/agent/ask.ts";
 import { CALL_NOT_RUN, CALL_UNFINISHED, type AgentTool } from "../src/agent/loop.ts";
-import type { ChatEvent, ChatMessage, ChatOptions, ChatProvider } from "../src/provider/types.ts";
+import type { ChatEvent, ChatMessage, ChatOptions, ChatProvider, ModelInfo } from "../src/provider/types.ts";
 import { ChatController, type ChatControllerOptions } from "../src/chat/controller.ts";
 import { toolsFor } from "../src/agent/agents.ts";
 import { setActivePlan } from "../src/agent/tools/shared.ts";
@@ -263,6 +263,55 @@ describe("a turn", () => {
     await settle(chat);
     expect(chat.lastUsage).toEqual(usage);
     expect(chat.cost).toBeCloseTo(0.002, 6);
+
+    // What was spent stays spent; the context starts over.
+    chat.clearConversation();
+    expect(chat.lastUsage).toBeNull();
+    expect(chat.cost).toBeCloseTo(0.002, 6);
+  });
+
+  test("a reply that ends before its model's prices are known is costed when they are, whatever model is in use by then", async () => {
+    const usage = { promptTokens: 1000, completionTokens: 500, totalTokens: 1500 };
+    const reply = (): Reply => [text("x"), { type: "usage", usage }];
+    let priced!: (info: ModelInfo) => void;
+    const chat = await makeChat({
+      provider: scriptedProvider([reply(), reply()]),
+      modelInfo: new Promise((resolve) => (priced = resolve)),
+    });
+    for (const message of ["one", "two"]) {
+      type(chat, message);
+      await settle(chat);
+    }
+    expect(chat.cost).toBe(0);
+    const free = { id: "free", pricing: { promptPerToken: 0, completionPerToken: 0 } };
+    chat.setModel({ provider: scriptedProvider([reply()]), model: "free", modelInfo: Promise.resolve(free) });
+    type(chat, "three");
+    await settle(chat);
+    priced({ id: "m", pricing: { promptPerToken: 0.000001, completionPerToken: 0.000002 } });
+    await Bun.sleep(0);
+    expect(chat.cost).toBeCloseTo(0.004, 6);
+    expect(chat.modelInfo).toEqual(free);
+  });
+
+  test("an empty reply says so, and is neither kept nor saved", async () => {
+    const { log, store } = memoryLog();
+    const provider = scriptedProvider([[text("\n"), { type: "finish", reason: "stop" }], [text("Here.")]]);
+    const chat = await makeChat({ provider, chatLog: store });
+    type(chat, "plan it");
+    await settle(chat);
+    expect(chat.rows().at(-1)).toMatchObject({ kind: "notice", text: expect.stringContaining("empty reply"), tone: "danger" });
+    expect(log.saved).toEqual([{ role: "user", content: "plan it" }]);
+    type(chat, "again");
+    await settle(chat);
+    expect(provider.requests[1]!.map((m) => m.role)).toEqual(["user", "user"]);
+  });
+
+  test("a reply that was cut off is saved as one", async () => {
+    const { log, store } = memoryLog();
+    const chat = await makeChat({ provider: scriptedProvider([[text("Act one: the"), { type: "finish", reason: "length" }]]), chatLog: store });
+    type(chat, "plan it");
+    await settle(chat);
+    expect(log.saved.at(-1)).toEqual({ role: "assistant", content: "Act one: the", cutOff: "length" });
   });
 });
 

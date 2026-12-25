@@ -72,6 +72,7 @@ The High findings came first, in five pull requests, tests included. All are in
 | 4 | Terminal | X2, C3 | Fixed |
 | 5 | Web | W1, W2 (with C8) | Fixed |
 | 6 | Shared conflict handling, terminal write safety | X4 (S6), X1, S7 | Fixed |
+| 7 | Chat and tools | C5, C6, C7, half of C4 | Fixed |
 
 PRs 1 to 3 go in order, since they share core files. 4 and 5 can run side by side.
 A lower finding joins one of these only when a High fix needs it.
@@ -83,11 +84,10 @@ Suggested order for the rest:
 
 | Work | Findings |
 |---|---|
-| Chat and tools | C2, C5, C6, C7 |
 | Settings and logging | M3, M6, M7, M8, M9 |
 | Terminal: testable `app.ts` first | T2, T1, T3-T8, X5, rest of S8 |
 | Web: leave registry and shared editor first | W3-W6, X3, M10 |
-| Structure | C4, M4, M5 |
+| Structure | rest of C4, M4, M5 |
 | Docs, unused exports, and checks that keep the rules | N1-N3, rest of S9 |
 
 ### Cross-app comparison
@@ -136,10 +136,10 @@ with a scripted model.
 | C1 | **After `/clear`, `/save` writes the new plan over the old one.** The active plan lives beside the controller, and nothing resets it on a clear. Plan an abbey, save, clear, plan a heist, save: `abbey.md` holds the heist, with no copy of the abbey. Both apps. **Fixed (PR 2):** the controller reports a clear (`onClear`), and both Drafting Tables drop the active plan and its title through `setActivePlan`. | High | S | Reproduced; now tested, and checked in both apps with a scripted model |
 | C2 | **Web: confirming Clear after sending a message brings the history back.** The prompt stays usable under the Clear question. When the turn ends, the old conversation is saved again and the screen shows nothing. **Fixed (PR 2):** the controller refuses to clear while a turn runs. It joined C1 because a turn finishing after a clear could make its plan the active one again. | Medium | S | Controller reproduced, now tested; web screen read |
 | C3 | **Terminal: reopening a session before its turn finishes can lose the result.** The reopened chat never learns the old turn saved, so its next save replaces the reply. **Fixed (PR 3 and PR 4):** PR 3 has that save refused. Now a session chat left while Scribe is working or waiting on an answer is kept (`tui/src/screens/session-chats.ts`) and is what the session opens on, as D4 says. | High | M | Reproduced; now tested, and checked in the real app with a scripted model |
-| C4 | **The controller has a second way to run a turn that no app uses.** The plain path (no tools) runs only in tests, so turn changes are made twice. Fixed prompt options have one user, the terminal Drafting Table, which therefore misses edited instructions until reopened. Fix: one way in, `loadTurnContext`. | Medium | M | Read |
-| C5 | **An empty or cut-off reply counts as finished.** Nothing reads `finish_reason`. An empty reply shows nothing, is saved, and is sent with every later request; a cut-off one looks complete, and ScribeBench marks it done. Fix: a typed error for an empty reply, and a mark on a cut-off one. | Medium | M | Reproduced; that some providers refuse empty messages is assumed |
-| C6 | **Whether a tool failed is read from its text,** in `loop.ts` and `headless.ts`, and `export_pdf` hides its failures from it. Fix: pass the outcome from the loop. | Low | S | Read |
-| C7 | **Small ones:** the answer to a question with a line break is missing from the transcript; context use stays after `/clear`; replies that finish before prices load are never counted in the cost; `ToolContext.session` is read by no tool. | Low | S | First three reproduced |
+| C4 | **The controller has a second way to run a turn that no app uses.** The plain path (no tools) runs only in tests, so turn changes are made twice. **This half is fixed (PR 7):** every turn runs the agent loop. Left: fixed prompt options have one user, the terminal Drafting Table, which therefore misses edited instructions until reopened. Fix: one way in, `loadTurnContext`. | Medium | M | Read |
+| C5 | **An empty or cut-off reply counts as finished.** Nothing reads `finish_reason`. An empty reply shows nothing, is saved, and is sent with every later request; a cut-off one looks complete, and ScribeBench marks it done. **Fixed (PR 7):** the reason a reply ended is read. An empty one is an error that says why, isn't kept, and one in an older conversation is no longer sent. A cut-off one is marked, on screen in both apps, in the saved conversation, in print mode and in ScribeBench (D7). A tool call the reply was cut off in isn't run, and the model is told. | Medium | M | Reproduced, now tested; that some providers refuse empty messages is assumed |
+| C6 | **Whether a tool failed is read from its text,** in `loop.ts` and `headless.ts`, and `export_pdf` hides its failures from it. **Fixed (PR 7):** the loop passes the outcome (`onToolEnd`), and `export_pdf` throws like any other tool. | Low | S | Read; now tested |
+| C7 | **Small ones:** the answer to a question with a line break is missing from the transcript; context use stays after `/clear`; replies that finish before prices load are never counted in the cost; `ToolContext.session` is read by no tool. **Fixed (PR 7),** all four; a cost is now shown even before the context use is known. | Low | S | First three reproduced, now tested |
 | C8 | **Text typed just after sending is dropped.** The prompt is emptied when the turn starts, not when Enter is pressed, so what is typed while the turn is prepared goes too. Both apps. Found while fixing W2. **Fixed (PR 5):** only what was sent is taken out. | High by the scale, small in practice | S | Reproduced; now tested |
 
 This review found S2 and S5 independently, and reproduced S5 for session notes as
@@ -214,7 +214,7 @@ as recommended. The others are open.
 - **D6 (M5).** Share the transcript recorder after the fixes (recommended), or
   wait until transcripts next change.
 - **D7 (C5).** In ScribeBench, a cut-off reply gets its own status (recommended),
-  or counts as done with a mark.
+  or counts as done with a mark. Built as recommended in PR 7, to be confirmed there.
 - **D8 (W1). Decided.** When the sign-in expires with unsaved text: keep the page up for
   copying (recommended), but clear it at once after a sign-out in another tab,
   since that may be a shared computer.

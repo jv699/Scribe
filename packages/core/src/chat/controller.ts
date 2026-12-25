@@ -64,7 +64,6 @@ export interface ChatModel {
 
 export interface ChatControllerOptions extends ChatModel {
   systemPrompt?: string;
-  /** Non-empty tools run the agent loop; otherwise plain streaming. */
   tools?: AgentTool[];
   /** Reload mutable context just before each turn. */
   loadTurnContext?: () => Promise<ChatTurnContext>;
@@ -133,8 +132,11 @@ export class ChatController {
   showThinking: boolean;
   modelInfo: ModelInfo | undefined;
   private using: ChatModel;
+  /** Replies of the model in use that ended before its prices were known; null once they are. */
+  private uncosted: UsageInfo[] | null = null;
   /** Set mid-turn: a turn ends on the model it began with. */
   private nextModel: ChatModel | null = null;
+  /** The latest request's, which says how full the context is; null for a conversation nothing was asked in yet. */
   lastUsage: UsageInfo | null = null;
   cost = 0;
   /**
@@ -203,9 +205,16 @@ export class ChatController {
 
   private loadModelInfo(): void {
     const { using } = this;
+    const waiting: UsageInfo[] = [];
+    this.uncosted = using.modelInfo ? waiting : null;
     void using.modelInfo?.then((info) => {
-      if (this.disposed || this.using !== using) return;
-      this.modelInfo = info;
+      if (this.disposed) return;
+      // Even when another model has taken over since: these are this one's.
+      for (const usage of waiting) this.addCost(info, usage);
+      if (this.using === using) {
+        this.modelInfo = info;
+        this.uncosted = null;
+      }
       this.changed();
     });
   }
@@ -243,6 +252,7 @@ export class ChatController {
     this.messages.splice(0, this.messages.length, ...saved);
     this.items = saved.map((message) => ({ kind: "message", message }));
     this.logged = JSON.stringify(saved);
+    this.lastUsage = null;
     this.changedElsewhere = false;
     this.changed();
   }
@@ -462,6 +472,7 @@ export class ChatController {
     }
     this.messages.length = 0;
     this.items = [];
+    this.lastUsage = null;
     this.live = null;
     this.thinking = false;
     this.options.onClear?.();
@@ -610,9 +621,14 @@ export class ChatController {
 
   private recordUsage(usage: UsageInfo): void {
     this.lastUsage = usage;
-    const prices = tokenPrices(this.modelInfo);
-    if (prices) this.cost += usageCost(prices, usage);
+    if (this.uncosted) this.uncosted.push(usage);
+    else this.addCost(this.modelInfo, usage);
     this.changed();
+  }
+
+  private addCost(info: ModelInfo | undefined, usage: UsageInfo): void {
+    const prices = tokenPrices(info);
+    if (prices) this.cost += usageCost(prices, usage);
   }
 
   private setState(state: ChatState): void {
@@ -668,61 +684,42 @@ export class ChatController {
     // Only what was sent goes: the prompt can be typed in while the turn is prepared.
     if (origin === "prompt") this.setDraft(this.draft.startsWith(sent) ? this.draft.slice(sent.length).trimStart() : this.draft);
     this.pushMessage({ role: "user", content: text });
-    const tools = turnContext.tools ?? this.options.tools;
+    const tools = turnContext.tools ?? this.options.tools ?? [];
     const systemPrompt = turnContext.systemPrompt ?? this.options.systemPrompt;
-    const agentTools = tools && tools.length > 0 ? tools : null;
     const reasoningEffort = this.options.effort?.get();
-    if (!agentTools) this.pushMessage({ role: "assistant", content: "" });
     this.changed();
 
     const abort = new AbortController();
     this.abort = abort;
     let failed = false;
     try {
-      if (agentTools) {
-        const result = await runAgent(
-          {
-            provider: this.using.provider,
-            ...(systemPrompt !== undefined ? { systemPrompt } : {}),
-            tools: agentTools,
-            signal: abort.signal,
-            ...(reasoningEffort ? { reasoningEffort } : {}),
-            onText: (delta) => this.appendStreamed(delta),
-            onReasoning: (delta) => this.appendReasoning(delta),
-            // Same objects as the result's, so nothing is rebuilt at the end.
-            onMessage: (message) => {
-              this.pushMessage(message);
-              this.changed();
-              if (message.role === "assistant") this.beginThinking();
-            },
-            onToolCallDelta: () => this.beginWriting(),
-            onTool: (name) => {
-              // The question and its answer row already stand for ask_user.
-              if (name === ASK_USER_TOOL_NAME) this.endActivity();
-              else this.beginActivity(toolLabel(name), toolPastLabel(name));
-            },
-            onToolEnd: () => this.endActivity(),
-            onUsage: (usage) => this.recordUsage(usage),
-          },
-          this.messages.slice(),
-        );
-        this.messages.splice(0, this.messages.length, ...result.messages.filter((m) => m.role !== "system"));
-      } else {
-        const context: ChatMessage[] =
-          systemPrompt && systemPrompt.trim() !== "" ? [{ role: "system", content: systemPrompt }, ...this.messages] : this.messages;
-        this.beginThinking();
-        for await (const event of this.using.provider.streamChat(context, {
+      const result = await runAgent(
+        {
+          provider: this.using.provider,
+          ...(systemPrompt !== undefined ? { systemPrompt } : {}),
+          tools,
           signal: abort.signal,
           ...(reasoningEffort ? { reasoningEffort } : {}),
-        })) {
-          if (event.type === "text") this.appendStreamed(event.delta);
-          else if (event.type === "reasoning") {
-            const last = this.messages[this.messages.length - 1];
-            if (last?.role === "assistant") last.reasoning = (last.reasoning ?? "") + event.delta;
-            this.appendReasoning(event.delta);
-          } else if (event.type === "usage") this.recordUsage(event.usage);
-        }
-      }
+          onText: (delta) => this.appendStreamed(delta),
+          onReasoning: (delta) => this.appendReasoning(delta),
+          // Same objects as the result's, so nothing is rebuilt at the end.
+          onMessage: (message) => {
+            this.pushMessage(message);
+            this.changed();
+            if (message.role === "assistant") this.beginThinking();
+          },
+          onToolCallDelta: () => this.beginWriting(),
+          onTool: (name) => {
+            // The question and its answer row already stand for ask_user.
+            if (name === ASK_USER_TOOL_NAME) this.endActivity();
+            else this.beginActivity(toolLabel(name), toolPastLabel(name));
+          },
+          onToolEnd: () => this.endActivity(),
+          onUsage: (usage) => this.recordUsage(usage),
+        },
+        this.messages.slice(),
+      );
+      this.messages.splice(0, this.messages.length, ...result.messages.filter((m) => m.role !== "system"));
       log("chat.turn-end", { outcome: "done", ms: since(started), messages: this.messages.length });
     } catch (error) {
       failed = true;

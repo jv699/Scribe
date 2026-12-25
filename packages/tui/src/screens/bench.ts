@@ -73,7 +73,7 @@ function runMark(run: BenchRun): string {
   if (!isSettled(run.status)) return "…";
   if (run.status === "done") return "✓";
   if (run.status === "cancelled") return "–";
-  if (run.status === "rate-limited") return "!";
+  if (run.status === "rate-limited" || run.status === "cut-off") return "!";
   return "✗";
 }
 

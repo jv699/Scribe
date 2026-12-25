@@ -12,6 +12,7 @@ import { makeAccentPanel } from "./ui.ts";
 import { makeShimmerText, type ShimmerText } from "./shimmer-text.ts";
 import { ASK_USER_TOOL_NAME, parseAskResult } from "@scribe/core/agent/ask.ts";
 import { toolCallIds } from "@scribe/core/agent/loop.ts";
+import { cutOffNote } from "@scribe/core/provider/finish.ts";
 import type { ChatMessage } from "@scribe/core/provider/types.ts";
 
 export interface TranscriptOptions {
@@ -218,6 +219,8 @@ export function makeTranscript(renderer: CliRenderer, options: TranscriptOptions
   function makeMessageEntry(msg: ChatMessage): Entry {
     if (msg.role === "tool") return makeAskEntry(msg);
 
+    // Known only once the reply has ended.
+    const cutOff = new TextRenderable(renderer, { content: "", fg: theme.danger, marginTop: 1, visible: false });
     const md = new MarkdownRenderable(renderer, {
       content: msg.content,
       width: "100%",
@@ -230,14 +233,17 @@ export function makeTranscript(renderer: CliRenderer, options: TranscriptOptions
     });
     const update = (): void => {
       md.content = msg.content;
+      if (msg.cutOff) cutOff.content = cutOffNote(msg.cutOff);
+      cutOff.visible = msg.cutOff !== undefined;
     };
     if (msg.role === "user") {
       const { node: panelNode, panel } = makeAccentPanel(renderer);
       panel.add(md);
       return { kind: "message", msg, node: panelNode, update };
     }
-    const rowNode = new BoxRenderable(renderer, { width: "100%", flexShrink: 0, marginTop: 1 });
+    const rowNode = new BoxRenderable(renderer, { width: "100%", flexShrink: 0, marginTop: 1, flexDirection: "column" });
     rowNode.add(md);
+    rowNode.add(cutOff);
     return { kind: "message", msg, node: rowNode, update };
   }
 
