@@ -108,6 +108,26 @@ async function copyWithAttributes(from: string, to: string): Promise<void> {
   await copyFile(from, to, constants.COPYFILE_FICLONE_FORCE).catch(() => copyFile(from, to));
 }
 
+/** How long to wait before each new try at a file another program is holding: about a second in all. */
+const HELD_DELAYS_MS = [10, 40, 150, 300, 500];
+
+/**
+ * Runs `replace`, again after a pause while it fails because another program
+ * has the file open. Windows refuses to rename over such a file, and virus
+ * scanners, indexers and sync clients open one for a moment after each change.
+ */
+export async function retryWhileHeld(replace: () => Promise<void>, delays: readonly number[] = HELD_DELAYS_MS): Promise<void> {
+  for (const delay of delays) {
+    try {
+      return await replace();
+    } catch (error) {
+      if (!["EPERM", "EACCES", "EBUSY"].includes(errorCode(error) ?? "")) throw error;
+      await new Promise((resolve) => setTimeout(resolve, delay));
+    }
+  }
+  return replace();
+}
+
 export interface NodeFs extends ScribeFs {
   /** The folder this store is rooted at. */
   readonly root: string;
@@ -209,7 +229,8 @@ export function makeNodeFs(root: string, options: NodeFsOptions = {}): NodeFs {
 
     const { expected } = opts;
     if (expected !== undefined) await assertVersion(target, name, expected);
-    const temporary = join(dir, `.${name}.${process.pid}-${randomUUID()}.tmp`);
+    // Not named after the file, whose own name may be as long as the disk allows.
+    const temporary = join(dir, `.scribe-${randomUUID()}.tmp`);
     let file: FileHandle | undefined;
     try {
       if (expected !== undefined) await copyWithAttributes(target, temporary);
@@ -220,10 +241,13 @@ export function makeNodeFs(root: string, options: NodeFsOptions = {}): NodeFs {
       await file.sync();
       await file.close();
       file = undefined;
-      // Again, now that nothing slow is left to do: another process may have written meanwhile.
-      if (expected !== undefined) await assertVersion(target, name, expected);
-      // rename replaces a destination symlink instead of following it.
-      await rename(temporary, target);
+      const replace = async (): Promise<void> => {
+        // Again, now that nothing slow is left to do: another process may have written meanwhile.
+        if (expected !== undefined) await assertVersion(target, name, expected);
+        // rename replaces a destination symlink instead of following it.
+        await rename(temporary, target);
+      };
+      await (process.platform === "win32" ? retryWhileHeld(replace) : replace());
       return versionOf(bytes);
     } finally {
       await file?.close();

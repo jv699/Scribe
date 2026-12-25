@@ -1,11 +1,11 @@
-import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { chmod, lstat, mkdir, mkdtemp, open, readFile, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { ConflictError, UnsafePathError } from "@scribe/core/platform/fs.ts";
 import { describeScribeFsContract } from "@scribe/core/testing/fs-contract.ts";
-import { makeNodeFs, type NodeFs } from "../src/platform/node-fs.ts";
+import { makeNodeFs, retryWhileHeld, type NodeFs } from "../src/platform/node-fs.ts";
 
 describeScribeFsContract("node", async () => {
   const dir = await mkdtemp(join(tmpdir(), "scribe-nodefs-contract-"));
@@ -69,6 +69,32 @@ describe("node ScribeFs", () => {
     expect(await readdir(root)).toEqual(["log.jsonl"]);
     await fs.writeText("log.jsonl", "tried again", { expected: version });
     expect(await readFile(join(root, "log.jsonl"), "utf8")).toBe("tried again");
+  });
+
+  test("a file whose name is as long as the disk allows can be saved again", async () => {
+    const name = `${"a".repeat(252)}.md`;
+    const version = await fs.writeText(name, "one", { expected: null });
+    await fs.writeText(name, "two", { expected: version });
+    await fs.writeText(name, "three");
+    expect((await fs.readText(name))?.text).toBe("three");
+  });
+
+  test("a file held by another program is tried again for a while, and any other failure isn't", async () => {
+    const failing = (code: string, times: number) => {
+      const replace = mock(async () => {
+        if (replace.mock.calls.length <= times) throw Object.assign(new Error(code), { code });
+      });
+      return replace;
+    };
+    const freed = failing("EPERM", 2);
+    await retryWhileHeld(freed, [0, 0, 0]);
+    expect(freed).toHaveBeenCalledTimes(3);
+    const held = failing("EBUSY", 9);
+    await expect(retryWhileHeld(held, [0, 0, 0])).rejects.toThrow("EBUSY");
+    expect(held).toHaveBeenCalledTimes(4);
+    const full = failing("ENOSPC", 9);
+    await expect(retryWhileHeld(full, [0, 0, 0])).rejects.toThrow("ENOSPC");
+    expect(full).toHaveBeenCalledTimes(1);
   });
 
   test("of two saves over one version at once, one wins and the other is told, whichever store each came through", async () => {
