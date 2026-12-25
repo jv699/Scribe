@@ -25,7 +25,7 @@ import {
   storyDirty,
 } from "@scribe/core/campaign-edits.ts";
 import { errorMessage, plural } from "@scribe/core/format.ts";
-import { replaceStorySoFar, updateCampaignDetails, type Campaign, type CampaignDetails } from "@scribe/core/store/campaigns.ts";
+import { replaceStorySoFar, rereadCampaign, updateCampaignDetails, type Campaign, type CampaignDetails } from "@scribe/core/store/campaigns.ts";
 import {
   createCharacter,
   listCharacters,
@@ -39,7 +39,6 @@ import {
   PANE_LABELS,
   discardQuestion,
   reloadCampaign,
-  rereadCampaign,
   saveFailure,
   type SaveFailure,
 } from "../campaign/panes.ts";
@@ -96,7 +95,7 @@ function FreshCampaign({ space, campaign, onCampaignChange, children }: Omit<Cam
   const [state, setState] = useState<"loading" | "ready" | string>("loading");
   useEffect(() => {
     let live = true;
-    rereadCampaign(space, campaign).then(
+    rereadCampaign(space.workspace.campaigns, campaign).then(
       (found) => {
         if (!live) return;
         if (found) onCampaignChange();

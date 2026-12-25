@@ -7,6 +7,8 @@ export interface ConfirmDialogOptions {
   title: string;
   body?: string;
   confirmLabel: string;
+  /** Default "Cancel". */
+  cancelLabel?: string;
   onConfirm: () => void;
   onClose?: () => void;
   /** Defaults to false so Cancel holds initial focus. */
@@ -32,7 +34,7 @@ export function showConfirmDialog(renderer: CliRenderer, options: ConfirmDialogO
     );
   }
 
-  const addCancel = (): void => void dialog.addButton("Cancel", "ghost", () => dialog.close());
+  const addCancel = (): void => void dialog.addButton(options.cancelLabel ?? "Cancel", "ghost", () => dialog.close());
   const addConfirm = (): void =>
     void dialog.addButton(options.confirmLabel, "primary", () => {
       options.onConfirm();

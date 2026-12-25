@@ -116,7 +116,7 @@ export function describeScribeFsContract(backend: string, make: () => Promise<Co
       expect(await fs.readText("doc.md")).toBeNull();
     });
 
-    test("an in-place write can shrink a file", async () => {
+    test("a check-and-write can shrink a file", async () => {
       const version = await fs.writeText("doc.md", "a long original body");
       await fs.writeText("doc.md", "short", { expected: version });
       expect((await fs.readText("doc.md"))?.text).toBe("short");

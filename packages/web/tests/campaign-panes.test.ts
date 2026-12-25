@@ -1,10 +1,11 @@
 import { LEAVE_ENDED_CHAT, LEAVE_MID_TURN } from "../src/chat/leave.ts";
 import { describe, expect, test } from "bun:test";
-import { ConflictError } from "@scribe/core/platform/fs.ts";
+import { ConflictError, isConflict } from "@scribe/core/platform/fs.ts";
 import {
   createCampaign,
   loadCampaign,
   replaceStorySoFar,
+  rereadCampaign,
   updateCampaignDetails,
   type Campaign,
 } from "@scribe/core/store/campaigns.ts";
@@ -14,11 +15,9 @@ import {
   CAMPAIGN_GONE,
   deleteSessionQuestion,
   discardQuestion,
-  isConflict,
   leaveQuestions,
   relistOnReload,
   reloadCampaign,
-  rereadCampaign,
   saveFailure,
 } from "../src/campaign/panes.ts";
 import { openChatLog } from "@scribe/core/store/chat-log.ts";
@@ -82,15 +81,8 @@ describe("leaving a view or the chat", () => {
 });
 
 describe("refused saves", () => {
-  test("a store's stale-copy refusal and a backend conflict are both conflicts", () => {
-    expect(isConflict(new ConflictError("x changed"))).toBe(true);
-    expect(isConflict(new Error("The story changed on disk; reload before saving."))).toBe(true);
-    expect(isConflict(new Error("Character changed on disk; reload before removing."))).toBe(true);
-    expect(isConflict(new Error("Campaign folder is unavailable."))).toBe(false);
-  });
-
   test("a conflict says nothing was saved, offers a reload, and warns it replaces the draft", () => {
-    const failure = saveFailure(new Error("Campaign details changed on disk; reload before saving."), "The campaign settings");
+    const failure = saveFailure(new ConflictError("changed"), "The campaign settings");
     expect(failure.conflict).toBe(true);
     expect(failure.message).toStartWith("The campaign settings changed somewhere else");
     expect(failure.message).toContain("nothing was saved");
@@ -98,7 +90,7 @@ describe("refused saves", () => {
   });
 
   test("a refused removal says so, with no draft to warn about", () => {
-    const failure = saveFailure(new Error("Character changed on disk; reload before removing."), "This character", {
+    const failure = saveFailure(new ConflictError("changed"), "This character", {
       action: "removed",
       replacesEdits: false,
     });
@@ -161,11 +153,11 @@ describe("conflicts end to end on the Space backend", () => {
   });
 
   test("re-reading updates the same campaign object the page holds", async () => {
-    const { space, fs, campaign } = await openCampaign();
+    const { fs, campaign } = await openCampaign();
     const elsewhere = (await loadCampaign(fs, campaign.dir))!;
     await replaceStorySoFar(fs, elsewhere, "Appended by the agent.", "");
     expect(campaign.storySoFar).toBe("");
-    expect(await rereadCampaign(space, campaign)).toBe(true);
+    expect(await rereadCampaign(fs, campaign)).toBe(true);
     expect(campaign.storySoFar).toBe("Appended by the agent.");
   });
 
@@ -180,9 +172,9 @@ describe("conflicts end to end on the Space backend", () => {
     await storyFromElsewhere(fake, campaign, "x".repeat(INLINE_TEXT_LIMIT));
     const space = await openSpaceWorkspace(fake);
     fake.failNext("getBlob", new Error("network down"));
-    await expect(rereadCampaign(space, campaign)).rejects.toThrow("couldn't be downloaded");
+    await expect(rereadCampaign(space.workspace.campaigns, campaign)).rejects.toThrow("network down");
     expect(campaign.name).toBe("Curse of Strahd");
-    expect(await rereadCampaign(space, campaign)).toBe(true);
+    expect(await rereadCampaign(space.workspace.campaigns, campaign)).toBe(true);
   });
 
   test("a reloaded conversation is the one saved now, not the one this page last listed", async () => {

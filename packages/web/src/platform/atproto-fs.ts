@@ -30,6 +30,7 @@ import {
   type WriteOptions,
 } from "@scribe/core/platform/fs.ts";
 import { log } from "@scribe/core/platform/logger.ts";
+import { makeSerial } from "@scribe/core/serial.ts";
 import { memoryBlobCache, type BlobCache } from "./blob-cache.ts";
 import { INLINE_TEXT_LIMIT } from "./nsid.ts";
 import { RecordExistsError, RecordMissingError, type FileRecord, type RecordWrite, type SpaceRecords, type StoredRecord } from "./records.ts";
@@ -110,12 +111,7 @@ export async function openSpaceWorkspace(records: SpaceRecords, options: SpaceWo
   let index = await loadIndex(records);
 
   /** Mutations run one at a time, in call order; a failed one doesn't stop the next. */
-  let tail: Promise<unknown> = Promise.resolve();
-  function serial<T>(task: () => Promise<T>): Promise<T> {
-    const run = tail.then(task, task);
-    tail = run.catch(() => undefined);
-    return run;
-  }
+  const serial = makeSerial();
 
   /** A blob fetch in flight, by record CID, so two reads of one blob download it once. */
   const fetching = new Map<string, Promise<Uint8Array>>();

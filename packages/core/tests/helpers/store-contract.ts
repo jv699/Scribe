@@ -15,6 +15,7 @@ import {
   listCampaigns,
   loadCampaign,
   replaceStorySoFar,
+  rereadCampaign,
   updateCampaignDetails,
 } from "../../src/store/campaigns.ts";
 import { loadInstructions, loadOneshotInstructions, loadPromptOverride } from "../../src/store/instructions.ts";
@@ -305,13 +306,21 @@ export function describeStoreContract(backend: string, make: () => Promise<Store
         const campaign = await createCampaign(fs, input);
         const stale = { name: campaign.name, system: campaign.system, shortDescription: "", description: campaign.description, planningPreferences: "" };
         await replaceStorySoFar(fs, campaign, "A newer event.", "");
-        await expect(replaceStorySoFar(fs, campaign, "Stale replacement.", "")).rejects.toThrow(
-          "The story changed on disk; reload before saving.",
-        );
+        await expect(replaceStorySoFar(fs, campaign, "Stale replacement.", "")).rejects.toBeInstanceOf(ConflictError);
         await updateCampaignDetails(fs, campaign, { ...stale, description: "A newer background." }, stale);
-        await expect(updateCampaignDetails(fs, campaign, stale, stale)).rejects.toThrow(
-          "Campaign details changed on disk; reload before saving.",
-        );
+        await expect(updateCampaignDetails(fs, campaign, stale, stale)).rejects.toBeInstanceOf(ConflictError);
+      });
+
+      test("an open campaign is read again into the same object, and a missing one says so", async () => {
+        const campaign = await createCampaign(fs, input);
+        const elsewhere = (await loadCampaign(fs, campaign.dir))!;
+        await replaceStorySoFar(fs, elsewhere, "They reached Vallaki.", "");
+        expect(campaign.storySoFar).toBe("");
+        expect(await rereadCampaign(fs, campaign)).toBe(true);
+        expect(campaign.storySoFar).toBe("They reached Vallaki.");
+        await fs.remove(`${campaign.dir}/campaign.md`);
+        expect(await rereadCampaign(fs, campaign)).toBe(false);
+        expect(campaign.storySoFar).toBe("They reached Vallaki.");
       });
 
       test("a cover is kept in the frontmatter, and left alone by an edit that doesn't mention it", async () => {
@@ -332,7 +341,7 @@ export function describeStoreContract(backend: string, make: () => Promise<Store
         const now = { ...details, system: "OSE" };
         await expect(
           updateCampaignDetails(fs, campaign, { ...now, cover: "city moss" }, { ...now, cover: "" }),
-        ).rejects.toThrow("Campaign details changed on disk; reload before saving.");
+        ).rejects.toBeInstanceOf(ConflictError);
         await updateCampaignDetails(fs, campaign, { ...now, cover: "" }, { ...now, cover: "sea dusk" });
         expect(await textOf(fs, path)).not.toContain("cover:");
       });
@@ -419,10 +428,10 @@ export function describeStoreContract(backend: string, make: () => Promise<Store
         const campaign = await createCampaign(fs, { name: "Company", system: "5e", description: "" });
         const character = await createCharacter(fs, campaign, { name: "Mara", className: "Rogue", description: "Old" });
         await fs.writeText(character.path, serializeFrontmatter({ name: "Mara", class: "Rogue" }, "External edit\n"));
-        await expect(updateCharacter(fs, campaign, character, { name: "Mara", className: "Rogue", description: "Mine" })).rejects.toThrow(
-          "Character changed on disk; reload before saving.",
+        await expect(updateCharacter(fs, campaign, character, { name: "Mara", className: "Rogue", description: "Mine" })).rejects.toBeInstanceOf(
+          ConflictError,
         );
-        await expect(trashCharacter(fs, campaign, character)).rejects.toThrow("Character changed on disk; reload before removing.");
+        await expect(trashCharacter(fs, campaign, character)).rejects.toBeInstanceOf(ConflictError);
         expect(await textOf(fs, character.path)).toContain("External edit");
       });
 
