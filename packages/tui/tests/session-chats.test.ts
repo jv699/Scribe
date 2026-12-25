@@ -227,6 +227,24 @@ describe("a session chat left while Scribe is working", () => {
     expect(await frame()).toContain("thanks");
   });
 
+  test("a question's text, and a typed answer, can be selected with the mouse", async () => {
+    reply = async function* () {
+      yield question;
+    };
+    await say("plan");
+    const drag = async (label: string): Promise<string | undefined> => {
+      const lines = (await frame()).split("\n");
+      const y = lines.findLastIndex((line) => line.includes(label));
+      const x = lines[y]!.indexOf(label);
+      await createMockMouse(renderer).drag(x, y, x + label.length, y);
+      return renderer.getSelection()?.getSelectedText();
+    };
+    expect(await drag("Which road?")).toContain("Which road");
+    keys.pressKey("3");
+    await keys.typeText("The river", 1);
+    expect(await drag("The river")).toContain("The rive");
+  });
+
   test("shows again when it was left from behind a campaign view", async () => {
     await say("plan");
     expect(await click("Characters")).not.toContain("The road");

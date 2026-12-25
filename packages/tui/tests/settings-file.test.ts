@@ -76,8 +76,11 @@ describe("settings", () => {
     expect(settings.campaignsDir).toBe(join(file, "Scribe"));
     expect(Object.keys(folderProblems)).toEqual(["campaignsDir", "sourcesDir"]);
     expect(folderProblems.campaignsDir).toContain(join(file, "Scribe"));
-    // Saving one is still refused.
-    await expect(saveSettings(settings, settings, configPath)).rejects.toThrow();
+    // It doesn't keep another setting from being saved, but choosing such a folder is refused.
+    await saveSettings({ ...settings, model: "new" }, settings, configPath);
+    expect(JSON.parse(await readFile(configPath, "utf8")).model).toBe("new");
+    await expect(saveSettings({ ...settings, oneshotsDir: file }, settings, configPath)).rejects.toThrow("Couldn't open or create the folder");
+    expect(JSON.parse(await readFile(configPath, "utf8")).oneshotsDir).toBe(join(dir, "one"));
   });
 
   test("says whether this was a first run", async () => {

@@ -185,8 +185,12 @@ const FOLDER_SETTINGS = ["campaignsDir", "oneshotsDir", "sourcesDir"] as const;
 /** Why a folder the settings name can't be used, for each that can't. */
 export type FolderProblems = Partial<Record<(typeof FOLDER_SETTINGS)[number], string>>;
 
-async function ensureDirs(settings: Settings): Promise<void> {
-  for (const key of FOLDER_SETTINGS) await mkdir(settings[key], { recursive: true });
+/** Makes them, refusing a changed one that can't be made. One that was there before mustn't keep other settings from being saved. */
+async function ensureDirs(next: Settings, saved: Settings): Promise<void> {
+  for (const key of FOLDER_SETTINGS) {
+    const problem = await folderProblem(next[key]);
+    if (problem && next[key] !== saved[key]) throw new Error(problem);
+  }
 }
 
 /** Makes the folder if it isn't there; null once it is, else what to tell the user. */
@@ -214,7 +218,7 @@ const queueSave = makeSerial();
  */
 export function saveSettings(next: Settings, saved: Settings, configPath: string = defaultConfigPath()): Promise<void> {
   return queueSave(async () => {
-    await ensureDirs(next);
+    await ensureDirs(next, saved);
     const changes: Record<string, unknown> = {};
     for (const key of new Set([...Object.keys(saved), ...Object.keys(next)]) as Set<keyof Settings>) {
       if (next[key] !== saved[key]) changes[key] = next[key];

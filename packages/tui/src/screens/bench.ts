@@ -120,6 +120,8 @@ export async function makeBenchScreen(renderer: CliRenderer, options: BenchScree
   let modalOpen = false;
   /** Between Run and its question: new PDFs are being read, which can take a while. */
   let preparing = false;
+  /** The owner has been asked to leave, and disposes this once the next screen is ready. */
+  let leaving = false;
   let nextId = 1;
   const newModel = (): BenchModel => ({
     id: nextId++,
@@ -362,7 +364,8 @@ export async function makeBenchScreen(renderer: CliRenderer, options: BenchScree
       preparing = false;
       refreshAll();
     }
-    if (disposed) return;
+    // A question asked now would stay on top of the next screen.
+    if (disposed || leaving) return;
     showConfirmDialog(renderer, {
       width: 68,
       title: `Run ${plural(ready.length, "model")} on this prompt?`,
@@ -442,6 +445,7 @@ export async function makeBenchScreen(renderer: CliRenderer, options: BenchScree
     // Nothing is running yet, so there is nothing to ask.
     if (preparing && !disposed && key.name === "escape") {
       key.preventDefault();
+      leaving = true;
       options.onBack();
       return;
     }

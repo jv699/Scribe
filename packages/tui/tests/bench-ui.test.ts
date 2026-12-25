@@ -326,6 +326,8 @@ describe("ScribeBench screen", () => {
     await wait(50);
     await renderOnce();
     expect(captureCharFrame()).not.toContain("Getting ready");
+    // The next screen may still be loading: nothing may be asked over it.
+    expect(captureCharFrame()).not.toContain("on this prompt?");
   });
 
   test("leaving mid-run asks first, then cancels what is running", async () => {

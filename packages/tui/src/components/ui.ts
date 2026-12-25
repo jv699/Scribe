@@ -154,8 +154,9 @@ const BUTTON_COLORS = {
  */
 export function ownFocus(ctx: RenderContext, event: MouseEvent): void {
   event.preventDefault();
-  // The rest of what a click does by default.
-  ctx.clearSelection();
+  // The rest of what a click does by default: drop an older text selection. One
+  // being dragged was started by this very press, before its handler ran.
+  if (!ctx.getSelection()?.isDragging) ctx.clearSelection();
 }
 
 export function makeButton(ctx: RenderContext, options: ButtonOptions): BoxRenderable {
