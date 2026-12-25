@@ -1,11 +1,31 @@
 /**
  * Editing a campaign in either app's views (Characters, Story So Far, campaign
  * settings), with no UI: what a form starts from, what a save sends, what
- * counts as an unsaved edit, and what must be filled in. Edits that differ
+ * counts as an unsaved edit, what must be filled in, and what a save refused
+ * because of someone else's change says. Edits that differ
  * only in surrounding whitespace are no edits: that is all a save would change.
  */
 import type { Campaign, CampaignDetails } from "./store/campaigns.ts";
 import type { Character, CharacterInput } from "./store/characters.ts";
+
+export interface ConflictWording {
+  /** Default "saved". */
+  action?: "saved" | "removed";
+  /** Reloading puts the current version in place of what was typed (default true): say so. */
+  replacesEdits?: boolean;
+}
+
+/**
+ * What to say when the store refuses a save or a removal with a
+ * `ConflictError`: nothing was written, and the way on is to reload. `what`
+ * names the thing, capitalized ("The story", "This character").
+ */
+export function conflictMessage(what: string, { action = "saved", replacesEdits = true }: ConflictWording = {}): string {
+  return (
+    `${what} changed somewhere else (another window, tab or device, or Scribe in a chat) since you opened it, so nothing was ${action}. ` +
+    `Reload to see it as it is now.${replacesEdits ? " Reloading replaces your edits here, so copy anything you want to keep first." : ""}`
+  );
+}
 
 // Characters
 

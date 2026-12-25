@@ -1,11 +1,11 @@
-import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { chmod, lstat, mkdir, mkdtemp, open, readFile, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { ConflictError, UnsafePathError } from "@scribe/core/platform/fs.ts";
 import { describeScribeFsContract } from "@scribe/core/testing/fs-contract.ts";
-import { makeNodeFs, type NodeFs } from "../src/platform/node-fs.ts";
+import { makeNodeFs, retryWhileHeld, type NodeFs } from "../src/platform/node-fs.ts";
 
 describeScribeFsContract("node", async () => {
   const dir = await mkdtemp(join(tmpdir(), "scribe-nodefs-contract-"));
@@ -46,29 +46,77 @@ describe("node ScribeFs", () => {
     await rm(dir, { recursive: true, force: true });
   });
 
-  test("a check-and-write that fails part way leaves the file as it was, so it can be tried again", async () => {
+  test("a check-and-write that fails part way never touches the file, and can be tried again", async () => {
     const version = await fs.writeText("log.jsonl", "what was there", { expected: null });
     const handle = await open(join(root, "log.jsonl"));
     const prototype = Object.getPrototypeOf(handle) as typeof handle;
     await handle.close();
-    const real = prototype.write as (...args: unknown[]) => Promise<unknown>;
-    let writes = 0;
+    const real = prototype.writeFile as (...args: unknown[]) => Promise<unknown>;
+    let during = "";
     // The disk fills after five bytes.
-    const write = spyOn(prototype, "write").mockImplementation(function (this: unknown, ...args: unknown[]) {
-      writes++;
-      if (writes === 1) return real.call(this, args[0], 0, 5, 0);
-      if (writes === 2) return Promise.reject(new Error("ENOSPC: no space left on device"));
-      return real.apply(this, args);
+    const write = spyOn(prototype, "writeFile").mockImplementation(async function (this: unknown, bytes: unknown) {
+      await real.call(this, (bytes as Buffer).subarray(0, 5));
+      during = await readFile(join(root, "log.jsonl"), "utf8");
+      throw new Error("ENOSPC: no space left on device");
     } as never);
     try {
       await expect(fs.writeText("log.jsonl", "something longer than before", { expected: version })).rejects.toThrow("ENOSPC");
     } finally {
       write.mockRestore();
     }
-    expect(writes).toBe(3);
+    expect(during).toBe("what was there");
     expect(await fs.readText("log.jsonl")).toEqual({ text: "what was there", version });
+    expect(await readdir(root)).toEqual(["log.jsonl"]);
     await fs.writeText("log.jsonl", "tried again", { expected: version });
     expect(await readFile(join(root, "log.jsonl"), "utf8")).toBe("tried again");
+  });
+
+  test("a file whose name is as long as the disk allows can be saved again", async () => {
+    const name = `${"a".repeat(252)}.md`;
+    const version = await fs.writeText(name, "one", { expected: null });
+    await fs.writeText(name, "two", { expected: version });
+    await fs.writeText(name, "three");
+    expect((await fs.readText(name))?.text).toBe("three");
+  });
+
+  test("a file held by another program is tried again for a while, and any other failure isn't", async () => {
+    const failing = (code: string, times: number) => {
+      const replace = mock(async () => {
+        if (replace.mock.calls.length <= times) throw Object.assign(new Error(code), { code });
+      });
+      return replace;
+    };
+    const freed = failing("EPERM", 2);
+    await retryWhileHeld(freed, [0, 0, 0]);
+    expect(freed).toHaveBeenCalledTimes(3);
+    const held = failing("EBUSY", 9);
+    await expect(retryWhileHeld(held, [0, 0, 0])).rejects.toThrow("EBUSY");
+    expect(held).toHaveBeenCalledTimes(4);
+    const full = failing("ENOSPC", 9);
+    await expect(retryWhileHeld(full, [0, 0, 0])).rejects.toThrow("ENOSPC");
+    expect(full).toHaveBeenCalledTimes(1);
+  });
+
+  test("of two saves over one version at once, one wins and the other is told, whichever store each came through", async () => {
+    const other = makeNodeFs(root);
+    for (let i = 0; i < 20; i++) {
+      const version = await fs.writeText("doc.md", `start ${i}`);
+      const saves = await Promise.allSettled([
+        fs.writeText("doc.md", "mine ".repeat(2000), { expected: version }),
+        other.writeText("doc.md", "theirs ".repeat(1000), { expected: version }),
+      ]);
+      expect(saves.map((save) => save.status)).toEqual(["fulfilled", "rejected"]);
+      expect((saves[1] as PromiseRejectedResult).reason).toBeInstanceOf(ConflictError);
+      expect((await fs.readText("doc.md"))?.text).toBe("mine ".repeat(2000));
+    }
+  });
+
+  test("a save at the same time as a move doesn't bring the moved file back", async () => {
+    const version = await fs.writeText("001-a.md", "notes");
+    const moved = fs.move("001-a.md", ".scribe/trash/001-a.md");
+    await expect(fs.writeText("001-a.md", "late", { expected: version })).rejects.toBeInstanceOf(ConflictError);
+    await moved;
+    expect(await fs.readText("001-a.md")).toBeNull();
   });
 
   describe("a symlink at a file's name", () => {
@@ -98,7 +146,7 @@ describe("node ScribeFs", () => {
       expect(await readFile(outside, "utf8")).toBe("must stay untouched");
     });
 
-    test("swapped in after a read, refuses the in-place write", async () => {
+    test("swapped in after a read, refuses the check-and-write", async () => {
       await rm(join(root, "linked.md"));
       const version = await fs.writeText("doc.md", "original");
       await rm(join(root, "doc.md"));
@@ -237,7 +285,7 @@ describe("node ScribeFs", () => {
     expect(await readFile(join(dir, "not", "yet", "x.md"), "utf8")).toBe("now");
   });
 
-  test("a FIFO can't hang a read, is listed as other, and isn't rewritten in place", async () => {
+  test("a FIFO can't hang a read, is listed as other, and isn't replaced", async () => {
     const fifo = join(root, "pipe.md");
     if (spawnSync("mkfifo", [fifo]).status !== 0) return; // No mkfifo here.
     await expect(fs.readText("pipe.md")).rejects.toBeInstanceOf(UnsafePathError);
@@ -246,14 +294,26 @@ describe("node ScribeFs", () => {
     expect((await stat(fifo)).isFIFO()).toBe(true);
   });
 
-  test("an in-place write keeps the file itself: its permissions and identity", async () => {
+  test("a check-and-write keeps the file's permissions, and refuses a read-only file", async () => {
     const version = await fs.writeText("doc.md", "original");
     await chmod(join(root, "doc.md"), 0o600);
-    const before = await stat(join(root, "doc.md"));
+    const edited = await fs.writeText("doc.md", "edited", { expected: version });
+    expect((await stat(join(root, "doc.md"))).mode & 0o777).toBe(0o600);
+
+    if (process.getuid?.() === 0) return; // Root may write anything.
+    await chmod(join(root, "doc.md"), 0o400);
+    await expect(fs.writeText("doc.md", "again", { expected: edited })).rejects.toThrow("EACCES");
+    expect((await fs.readText("doc.md"))?.text).toBe("edited");
+    expect(await readdir(root)).toEqual(["doc.md"]);
+  });
+
+  test("on a Mac, a check-and-write keeps the file's Finder tags", async () => {
+    if (process.platform !== "darwin") return;
+    const tags = "com.apple.metadata:_kMDItemUserTags";
+    const version = await fs.writeText("doc.md", "original");
+    spawnSync("xattr", ["-w", tags, "Red", join(root, "doc.md")]);
     await fs.writeText("doc.md", "edited", { expected: version });
-    const after = await stat(join(root, "doc.md"));
-    expect(after.ino).toBe(before.ino);
-    expect(after.mode & 0o777).toBe(0o600);
+    expect(spawnSync("xattr", ["-p", tags, join(root, "doc.md")]).stdout.toString().trim()).toBe("Red");
   });
 
   test("an unconditional write leaves no temporary file behind, even when it fails", async () => {

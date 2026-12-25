@@ -1,14 +1,15 @@
 /**
  * The campaign workspace's views (Characters, Story So Far, campaign
- * settings) with no DOM: how a refused save is worded, what to ask before
- * leaving, and re-reading the campaign. The React panes in
- * `ui/CampaignPanes.tsx` render these. What counts as an edit is core's
- * (`campaign-edits.ts`), shared with the terminal app.
+ * settings) with no DOM: what a refused save shows, what to ask before
+ * leaving, and reloading the campaign. The React panes in
+ * `ui/CampaignPanes.tsx` render these. What counts as an edit, and what a
+ * conflict says, are core's (`campaign-edits.ts`), shared with the terminal app.
  */
 import type { ChatLogStore } from "@scribe/core/chat/controller.ts";
+import { conflictMessage, type ConflictWording } from "@scribe/core/campaign-edits.ts";
 import { errorMessage } from "@scribe/core/format.ts";
-import { ConflictError } from "@scribe/core/platform/fs.ts";
-import { loadCampaign, type Campaign } from "@scribe/core/store/campaigns.ts";
+import { isConflict } from "@scribe/core/platform/fs.ts";
+import { rereadCampaign, type Campaign } from "@scribe/core/store/campaigns.ts";
 import type { Session } from "@scribe/core/store/sessions.ts";
 import { LEAVE_ENDED_CHAT, LEAVE_MID_TURN } from "../chat/leave.ts";
 import type { OpenedSpace } from "../storage.ts";
@@ -64,64 +65,17 @@ export interface SaveFailure {
 }
 
 /**
- * The store refuses a stale save two ways: the backend's `ConflictError`
- * (the file changed or went between read and write), and the store's own
- * "changed on disk; reload before …" check against what the view started
- * from.
- */
-export function isConflict(error: unknown): boolean {
-  return error instanceof ConflictError || /changed on disk; reload before/i.test(errorMessage(error));
-}
-
-export interface SaveFailureOptions {
-  /** Default "saved". */
-  action?: "saved" | "removed";
-  /** Reloading puts the current version in place of the draft (default true): say so. */
-  replacesEdits?: boolean;
-}
-
-/**
  * A refused save or removal, worded for the person. `what` names the thing,
  * capitalized ("The story", "This character", "The campaign settings").
  * Anything else — the store's "use ### headings" guidance above all — is
  * shown as the store worded it.
  */
-export function saveFailure(error: unknown, what: string, options: SaveFailureOptions = {}): SaveFailure {
-  const action = options.action ?? "saved";
-  if (isConflict(error)) {
-    const replaces = options.replacesEdits ?? true;
-    return {
-      conflict: true,
-      message:
-        `${what} changed somewhere else (another tab or device, or Scribe in a chat) since you opened it, so nothing was ${action}. ` +
-        `Reload to see it as it is now.${replaces ? " Reloading replaces your edits here, so copy anything you want to keep first." : ""}`,
-    };
-  }
-  return { conflict: false, message: `Not ${action}: ${errorMessage(error)}` };
+export function saveFailure(error: unknown, what: string, wording: ConflictWording = {}): SaveFailure {
+  if (isConflict(error)) return { conflict: true, message: conflictMessage(what, wording) };
+  return { conflict: false, message: `Not ${wording.action ?? "saved"}: ${errorMessage(error)}` };
 }
 
 // Re-reading
-
-/**
- * Re-read the campaign from the Space's index (no network) into the same
- * object, which the rest of the page holds; false when it is gone, and an
- * error when it is there but can't be read. Views
- * call it when they open, so a story the agent appended to since the
- * campaign list loaded isn't edited from a stale copy.
- */
-export async function rereadCampaign(space: OpenedSpace, campaign: Campaign): Promise<boolean> {
-  const { campaigns } = space.workspace;
-  const fresh = await loadCampaign(campaigns, campaign.dir);
-  if (!fresh) {
-    // A long campaign file is a download, which can fail with the campaign still there.
-    if ((await campaigns.list(campaign.dir)).some((entry) => entry.name === "campaign.md")) {
-      throw new Error("its file couldn't be downloaded.");
-    }
-    return false;
-  }
-  Object.assign(campaign, fresh);
-  return true;
-}
 
 /**
  * List the Space again as a page opens, for what other devices did since.
@@ -158,5 +112,5 @@ export const CAMPAIGN_GONE = "This campaign isn't in your account any more. Go b
 /** After a conflict: list the Space again (other devices' changes), then re-read the campaign. */
 export async function reloadCampaign(space: OpenedSpace, campaign: Campaign): Promise<void> {
   await space.refresh();
-  if (!(await rereadCampaign(space, campaign))) throw new Error(CAMPAIGN_GONE);
+  if (!(await rereadCampaign(space.workspace.campaigns, campaign))) throw new Error(CAMPAIGN_GONE);
 }

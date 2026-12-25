@@ -143,16 +143,27 @@ export async function assertCampaignFolder(fs: ScribeFs, campaign: Pick<Campaign
  * campaign file kept in a synced or dotfiles folder). Updates don't follow it:
  * they refuse a linked `campaign.md`.
  */
+async function readCampaign(fs: ScribeFs, dir: string): Promise<Campaign | null> {
+  const read = await fs.readText(joinPath(dir, CAMPAIGN_FILE), { followLink: true });
+  return read && campaignFromMarkdown(dir, read.text);
+}
+
+/** The campaign in a folder, or null when there is none there that can be read. */
 export async function loadCampaign(fs: ScribeFs, dir: string): Promise<Campaign | null> {
-  let content: string;
-  try {
-    const read = await fs.readText(joinPath(dir, CAMPAIGN_FILE), { followLink: true });
-    if (!read) return null;
-    content = read.text;
-  } catch {
-    return null;
-  }
-  return campaignFromMarkdown(dir, content);
+  return readCampaign(fs, dir).catch(() => null);
+}
+
+/**
+ * Read an open campaign again into the same object, which the rest of the app
+ * holds. False when it is gone, and an error when it is there but can't be
+ * read. An editor does this as it opens, so nothing is edited from a copy that
+ * the agent, a hand edit or another device has since left behind.
+ */
+export async function rereadCampaign(fs: ScribeFs, campaign: Campaign): Promise<boolean> {
+  const fresh = await readCampaign(fs, campaign.dir);
+  if (!fresh) return false;
+  Object.assign(campaign, fresh);
+  return true;
 }
 
 /** Returns campaigns oldest first. */
@@ -219,7 +230,7 @@ export interface CampaignDetails {
   cover?: string;
 }
 
-/** Replace user-editable campaign details while preserving all unrelated sections. */
+/** Replace user-editable campaign details while preserving all unrelated sections, if they are still as `expected` (a `ConflictError` otherwise). */
 export async function updateCampaignDetails(
   fs: ScribeFs,
   campaign: Campaign,
@@ -242,7 +253,7 @@ export async function updateCampaignDetails(
         current.planningPreferences !== expected.planningPreferences ||
         (expected.cover !== undefined && current.cover !== expected.cover))
     ) {
-      throw new Error("Campaign details changed on disk; reload before saving.");
+      throw new ConflictError("Campaign details changed on disk; reload before saving.");
     }
     nextBody = replaceSection(body, DESCRIPTION_HEADING, details.shortDescription, BACKGROUND_HEADING);
     nextBody = replaceSection(nextBody, BACKGROUND_HEADING, details.description);
@@ -255,7 +266,7 @@ export async function updateCampaignDetails(
   Object.assign(campaign, details);
 }
 
-/** Replace the running story without affecting the background or other sections. */
+/** Replace the running story without affecting other sections, if it is still as `expected` (a `ConflictError` otherwise). */
 export async function replaceStorySoFar(
   fs: ScribeFs,
   campaign: Campaign,
@@ -268,7 +279,7 @@ export async function replaceStorySoFar(
   await updateFrontmatterFile(fs, filePath, (data, body) => {
     const current = extractSection(body, STORY_HEADING);
     if (expected !== undefined && current !== expected) {
-      throw new Error("The story changed on disk; reload before saving.");
+      throw new ConflictError("The story changed on disk; reload before saving.");
     }
     nextBody = replaceSection(body, STORY_HEADING, story);
     return { data, body: nextBody };

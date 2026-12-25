@@ -22,19 +22,21 @@ import {
   characterProblem,
   cleanCharacter,
   cleanDetails,
+  conflictMessage,
   detailsDirty,
   detailsProblem,
   storyDirty,
 } from "@scribe/core/campaign-edits.ts";
-import { plural } from "@scribe/core/format.ts";
+import { errorMessage, plural } from "@scribe/core/format.ts";
 import { createMarkdownSyntaxStyle } from "../markdown-style.ts";
 import {
   type Campaign,
   type CampaignDetails,
   replaceStorySoFar,
+  rereadCampaign,
   updateCampaignDetails,
 } from "@scribe/core/store/campaigns.ts";
-import type { ScribeFs } from "@scribe/core/platform/fs.ts";
+import { isConflict, type ScribeFs } from "@scribe/core/platform/fs.ts";
 import {
   createCharacter,
   listCharacters,
@@ -66,6 +68,15 @@ interface PaneOptions {
   onBack: () => void;
   onInputFocus: () => void;
   onCampaignChange?: () => void;
+}
+
+/** What is said of a campaign whose folder or file went away while it was open. */
+export const CAMPAIGN_GONE = "This campaign isn't there any more. Go back to the campaign list.";
+
+/** Read the campaign again after a conflict, and tell the workspace. */
+async function reloadCampaign(options: PaneOptions): Promise<void> {
+  if (!(await rereadCampaign(options.campaigns, options.campaign))) throw new Error(CAMPAIGN_GONE);
+  options.onCampaignChange?.();
 }
 
 function paneRoot(renderer: CliRenderer): BoxRenderable {
@@ -167,8 +178,35 @@ function makeEditorLifecycle(renderer: CliRenderer, options: EditorLifecycleOpti
   };
   renderer.keyInput.on("keypress", onKeypress);
 
+  /**
+   * Ask before showing what the store holds now in place of what is here.
+   * `message` says why; a reload that fails is `failed`'s to show.
+   */
+  function offerReload(message: string, reload: () => Promise<void>, failed: (message: string) => void): void {
+    if (disposed || modalOpen) return;
+    modalOpen = true;
+    showConfirmDialog(renderer, {
+      title: "Changed somewhere else",
+      body: message,
+      confirmLabel: "Reload",
+      cancelLabel: "Not now",
+      onConfirm: () => {
+        saving = true;
+        void reload()
+          .catch((error: unknown) => {
+            if (!disposed) failed(`Couldn't reload: ${errorMessage(error)}`);
+          })
+          .finally(() => {
+            saving = false;
+          });
+      },
+      onClose: closeModal,
+    });
+  }
+
   return {
     requestLeave,
+    offerReload,
     beginModal(): boolean {
       if (disposed || modalOpen) return false;
       modalOpen = true;
@@ -232,7 +270,8 @@ export async function makeCharactersPane(
     return editing !== undefined && baseline !== null && characterDirty(draft(), baseline);
   }
 
-  function renderList(selectedPath?: string): void {
+  /** `note` is a line under the list: what a reload found, or why a removal failed. */
+  function renderList(selectedPath?: string, note?: { text: string; tone: "muted" | "danger" }): void {
     editing = undefined;
     baseline = null;
     nameInput = null;
@@ -280,6 +319,10 @@ export async function makeCharactersPane(
     let selected: Character | undefined;
     const editButton = makeButton(renderer, { label: "Edit", onClick: () => selected && renderEditor(selected) });
     const removeButton = makeButton(renderer, { label: "Remove", onClick: () => selected && confirmRemove(selected) });
+    if (note) {
+      const fg = note.tone === "danger" ? theme.danger : theme.textMuted;
+      box.add(new TextRenderable(renderer, { content: note.text, fg, marginBottom: 1, flexShrink: 0 }));
+    }
     box.add(makeButtonRow(renderer, [editButton, removeButton]));
     focusChain = [menu, editButton, removeButton];
     menu.on(RenderableEvents.FOCUSED, options.onInputFocus);
@@ -302,7 +345,7 @@ export async function makeCharactersPane(
     if (options.isActive()) menu.focus();
   }
 
-  function renderEditor(character: Character | null): void {
+  function renderEditor(character: Character | null, note = ""): void {
     editing = character;
     baseline = characterDraft(character);
     const box = new BoxRenderable(renderer, { width: "100%", height: "100%", flexDirection: "column" });
@@ -321,7 +364,7 @@ export async function makeCharactersPane(
       8,
     );
     box.add(descriptionInput);
-    const status = new TextRenderable(renderer, { content: "", fg: theme.danger, height: 1 });
+    const status = new TextRenderable(renderer, { content: note, fg: theme.textMuted, height: 1 });
     box.add(status);
     const saveButton = makeButton(renderer, {
       label: "Save",
@@ -358,10 +401,35 @@ export async function makeCharactersPane(
       renderList(saved.path);
     } catch (error) {
       status.fg = theme.danger;
-      status.content = error instanceof Error ? error.message : "Failed to save character";
+      if (!isConflict(error)) {
+        status.content = errorMessage(error);
+        return;
+      }
+      status.content = "Not saved: changed somewhere else.";
+      const failed = (message: string): void => void (status.content = message);
+      if (editing) {
+        lifecycle.offerReload(conflictMessage("This character"), () => reloadCharacter(editing!.path), failed);
+      } else {
+        // Someone else's new character took the file's name. There is nothing here to replace.
+        const message = conflictMessage("The party's characters", { replacesEdits: false });
+        lifecycle.offerReload(message, async () => {
+          characters = await listCharacters(options.campaigns, options.campaign);
+          status.fg = theme.textMuted;
+          status.content = "Reloaded. Save again to add the character.";
+        }, failed);
+      }
     } finally {
       lifecycle.finishSaving();
     }
+  }
+
+  /** Open the character as its file is now, or go back to the list when it has gone. */
+  async function reloadCharacter(path: string): Promise<void> {
+    characters = await listCharacters(options.campaigns, options.campaign);
+    if (lifecycle.disposed) return;
+    const fresh = characters.find((character) => character.path === path);
+    if (fresh) renderEditor(fresh, "This is the character as it is now.");
+    else renderList(undefined, { text: "That character was removed somewhere else.", tone: "muted" });
   }
 
   function confirmRemove(character: Character): void {
@@ -377,11 +445,21 @@ export async function makeCharactersPane(
             if (!lifecycle.disposed) renderList();
           })
           .catch((error: unknown) => {
-            if (!lifecycle.disposed) {
-              renderList(character.path);
-              const message = error instanceof Error ? error.message : "Failed to remove character";
-              root.add(new TextRenderable(renderer, { content: message, fg: theme.danger }));
+            if (lifecycle.disposed) return;
+            const failed = (text: string): void => renderList(character.path, { text, tone: "danger" });
+            if (!isConflict(error)) {
+              failed(errorMessage(error));
+              return;
             }
+            failed("Not removed: changed somewhere else.");
+            lifecycle.offerReload(
+              conflictMessage("This character", { action: "removed", replacesEdits: false }),
+              async () => {
+                characters = await listCharacters(options.campaigns, options.campaign);
+                if (!lifecycle.disposed) renderList(character.path, { text: "These are the characters as they are now.", tone: "muted" });
+              },
+              failed,
+            );
           });
       },
       onClose: lifecycle.closeModal,
@@ -504,7 +582,20 @@ export function makeStoryPane(renderer: CliRenderer, options: PaneOptions): Camp
       renderStory();
     } catch (error) {
       status.fg = theme.danger;
-      status.content = error instanceof Error ? error.message : "Failed to save story";
+      if (!isConflict(error)) {
+        status.content = errorMessage(error);
+        return;
+      }
+      status.content = "Not saved: changed somewhere else.";
+      lifecycle.offerReload(
+        conflictMessage("The story"),
+        async () => {
+          await reloadCampaign(options);
+          baseline = options.campaign.storySoFar;
+          if (!lifecycle.disposed) renderStory();
+        },
+        (message) => void (status.content = message),
+      );
     } finally {
       lifecycle.finishSaving();
     }
@@ -630,10 +721,34 @@ export function makeCampaignSettingsPane(renderer: CliRenderer, options: PaneOpt
       status.content = "Saved";
     } catch (error) {
       status.fg = theme.danger;
-      status.content = error instanceof Error ? error.message : "Failed to save campaign";
+      if (!isConflict(error)) {
+        status.content = errorMessage(error);
+        return;
+      }
+      status.content = "Not saved: changed somewhere else.";
+      lifecycle.offerReload(
+        conflictMessage("The campaign settings"),
+        async () => {
+          await reloadCampaign(options);
+          baseline = editedDetails(options.campaign);
+          if (lifecycle.disposed) return;
+          resetDraft();
+          status.fg = theme.textMuted;
+          status.content = "These are the settings as they are now.";
+        },
+        (message) => void (status.content = message),
+      );
     } finally {
       lifecycle.finishSaving();
     }
+  }
+
+  function resetDraft(): void {
+    nameInput.value = baseline.name;
+    systemInput.value = baseline.system;
+    shortInput.value = baseline.shortDescription;
+    backgroundInput.setText(baseline.description);
+    preferencesInput.setText(baseline.planningPreferences);
   }
 
   function focus(): void {
@@ -643,13 +758,7 @@ export function makeCampaignSettingsPane(renderer: CliRenderer, options: PaneOpt
     isActive: options.isActive,
     onBack: options.onBack,
     isDirty: dirty,
-    resetDraft: () => {
-      nameInput.value = baseline.name;
-      systemInput.value = baseline.system;
-      shortInput.value = baseline.shortDescription;
-      backgroundInput.setText(baseline.description);
-      preferencesInput.setText(baseline.planningPreferences);
-    },
+    resetDraft,
     discardTitle: "Discard campaign changes?",
     focus,
     focusChain: () => focusChain,

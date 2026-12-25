@@ -1,4 +1,4 @@
-import { baseName, dirName, joinPath, type ScribeFs } from "../platform/fs.ts";
+import { baseName, ConflictError, dirName, joinPath, type ScribeFs } from "../platform/fs.ts";
 import { assertCampaignFolder, type Campaign } from "./campaigns.ts";
 import { freeName, moveToTrash, readMarkdownFiles } from "./files.ts";
 import { parseFrontmatter, serializeFrontmatter } from "./frontmatter.ts";
@@ -40,10 +40,10 @@ async function assertCharacterPath(fs: ScribeFs, campaign: Campaign, path: strin
   await assertCampaignFolder(fs, campaign);
 }
 
-/** The file as it is now, refusing one that changed since `character` was read. */
+/** The file as it is now, or a `ConflictError` when it changed since `character` was read. */
 async function readUnchanged(fs: ScribeFs, character: Character, action: string): Promise<{ text: string; version: string }> {
   const current = await fs.readText(character.path);
-  if (current?.version !== character.revision) throw new Error(`Character changed on disk; reload before ${action}.`);
+  if (current?.version !== character.revision) throw new ConflictError(`Character changed on disk; reload before ${action}.`);
   return current;
 }
 

@@ -13,13 +13,14 @@ import { makeQuitGuard } from "../components/confirm-dialog.ts";
 import { enableSelectMouse, styleSelectFocus } from "../components/ui.ts";
 import { errorMessage, truncate } from "@scribe/core/format.ts";
 import { createSession, listSessions, type Session } from "@scribe/core/store/sessions.ts";
-import type { Campaign } from "@scribe/core/store/campaigns.ts";
+import { rereadCampaign, type Campaign } from "@scribe/core/store/campaigns.ts";
 import type { ScribeFs } from "@scribe/core/platform/fs.ts";
 import { theme } from "../theme.ts";
 import type { ChatScreen } from "./chat.ts";
 import type { SessionChats } from "./session-chats.ts";
 import type { ChatState } from "@scribe/core/chat/controller.ts";
 import {
+  CAMPAIGN_GONE,
   makeCampaignSettingsPane,
   makeCharactersPane,
   makeStoryPane,
@@ -404,13 +405,25 @@ export async function makeCampaignWorkspaceScreen(
         campaignSystem.content = campaign.system || "System not set";
       },
     };
-    // Yield even for synchronous panes so the clicked menu finishes handling
-    // focus before the newly mounted editor takes it.
-    const view = await (destination === "characters"
-      ? makeCharactersPane(renderer, paneOptions)
-      : destination === "story"
-        ? makeStoryPane(renderer, paneOptions)
-        : makeCampaignSettingsPane(renderer, paneOptions));
+    let view: CampaignPane;
+    try {
+      // The file may have changed since the campaign was opened: by hand, by the
+      // agent, in another window. (Reading it also lets the clicked menu finish
+      // handling focus before the newly mounted editor takes it.)
+      if (!(await rereadCampaign(options.campaigns, campaign))) throw new Error(CAMPAIGN_GONE);
+      if (disposed || request !== activation) return;
+      paneOptions.onCampaignChange();
+      view = await (destination === "characters"
+        ? makeCharactersPane(renderer, paneOptions)
+        : destination === "story"
+          ? makeStoryPane(renderer, paneOptions)
+          : makeCampaignSettingsPane(renderer, paneOptions));
+    } catch (error) {
+      if (disposed || request !== activation) return;
+      showAuxiliary(placeholder(errorMessage(error), "error"));
+      focusSidebar("destinations");
+      return;
+    }
 
     if (disposed || request !== activation) {
       view.dispose();

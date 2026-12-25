@@ -21,7 +21,7 @@ import {
 import { sessionChatLog, sessionSetup } from "@scribe/core/chat-setup.ts";
 import { campaignCompletions } from "@scribe/core/completions.ts";
 import { errorMessage } from "@scribe/core/format.ts";
-import type { Campaign } from "@scribe/core/store/campaigns.ts";
+import { rereadCampaign, type Campaign } from "@scribe/core/store/campaigns.ts";
 import { createSession, listSessions, trashSession, type Session } from "@scribe/core/store/sessions.ts";
 import {
   CAMPAIGN_GONE,
@@ -30,7 +30,6 @@ import {
   PANE_LABELS,
   refreshProblem,
   relistOnReload,
-  rereadCampaign,
   type PaneName,
 } from "../campaign/panes.ts";
 import type { ChatController } from "@scribe/core/chat/controller.ts";
@@ -123,7 +122,7 @@ export function CampaignView({
       // What other devices did since the account was last listed, before a conversation opens from an old copy.
       let problem = await refreshProblem(space);
       try {
-        if (!(await rereadCampaign(space, campaign))) {
+        if (!(await rereadCampaign(fs, campaign))) {
           setError(CAMPAIGN_GONE);
           return;
         }

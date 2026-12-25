@@ -11,6 +11,7 @@ import { errorMessage } from "@scribe/core/format.ts";
 import { keyFor } from "@scribe/core/platform/keys.ts";
 import { keyVarProblem } from "@scribe/core/provider/check.ts";
 import type { ReasoningEffort } from "@scribe/core/provider/types.ts";
+import { makeSerial } from "@scribe/core/serial.ts";
 import {
   DIR_SETTINGS,
   parseConfigObject,
@@ -148,20 +149,12 @@ async function writeConfig(settings: Settings, configPath: string): Promise<void
   await writeFile(configPath, JSON.stringify(settings, null, 2) + "\n", "utf8");
 }
 
-/** The write in flight, if any: saves queue behind it. */
-let lastSave: Promise<void> = Promise.resolve();
-
 /**
  * Runs config writes one at a time in call order, so two quick ones
  * (/thinking pressed twice, or /effort during a Settings save) can't land out
- * of order and leave the file holding the older value. A failed write doesn't
- * block the next one.
+ * of order and leave the file holding the older value.
  */
-function queueSave(write: () => Promise<void>): Promise<void> {
-  const save = lastSave.catch(() => {}).then(write);
-  lastSave = save;
-  return save;
-}
+const queueSave = makeSerial();
 
 /** Write `settings` to the config file, through the save queue. */
 export function saveSettings(settings: Settings, configPath: string = defaultConfigPath()): Promise<void> {
