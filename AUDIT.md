@@ -197,9 +197,8 @@ The review found X1, X2 and C3 independently.
 
 ### Decisions
 
-Decided 2026-12-23, each as recommended: D1, D2, D4, D8, D11. Decided 2026-12-25: D7, as
-recommended, and D3,
-as recommended. The others are open.
+Decided 2026-12-23, each as recommended: D1, D2, D4, D8, D11. Decided 2026-12-25, as
+recommended: D3, D7. The others are open.
 
 - **D1 (S1). Decided.** When a conversation changed elsewhere: refuse every save until it
   is reloaded, with a Reload action (recommended), or keep both copies.
