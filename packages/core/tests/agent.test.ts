@@ -252,6 +252,19 @@ describe("agent loop", () => {
     await expect(ask([{ type: "reasoning", delta: "Hmm" }, { type: "finish", reason: "length" }])).rejects.toThrow("length limit");
   });
 
+  test("an empty reply after tools ran says their work is kept, and doesn't ask for the message again", async () => {
+    let turn = 0;
+    const provider: ChatProvider = {
+      async *streamChat() {
+        if (++turn === 1) yield toolCallDelta(0, "c1", "echo", '{"word":"one"}');
+      },
+    };
+    const error = await runAgent({ provider, tools: [echoTool] }, [{ role: "user", content: "save it" }]).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(EmptyReplyError);
+    expect((error as Error).message).toContain("What it did before that is kept");
+    expect((error as Error).message).not.toMatch(/send your message again/i);
+  });
+
   test("a call the reply was cut off in isn't run, and the model is told why; the whole ones before it are", async () => {
     let turn = 0;
     const provider: ChatProvider = {

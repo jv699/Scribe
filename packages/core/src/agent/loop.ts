@@ -112,7 +112,7 @@ export async function runAgent(
       ...(usage ? { usage } : {}),
     });
     const cutOff = cutOffFrom(finish);
-    if (toolCalls.length === 0 && content.trim() === "") throw new EmptyReplyError(cutOff);
+    if (toolCalls.length === 0 && content.trim() === "") throw new EmptyReplyError(cutOff, turns > 0);
     // Assign because a mirroring caller may already hold the streamed content.
     assistant.content = content;
     if (reasoning !== "") assistant.reasoning = reasoning;

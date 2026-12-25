@@ -22,9 +22,18 @@ export function cutOffNote(cutOff: CutOff): string {
 
 /** The model ended its turn with no text and no tool call, so there is no answer to show, save or send back. */
 export class EmptyReplyError extends Error {
-  constructor(cutOff?: CutOff) {
+  /** `afterTools`: tools already ran for this message, so sending it again could do their work twice. */
+  constructor(cutOff?: CutOff, afterTools = false) {
     super(
-      cutOff === "length"
+      afterTools
+        ? `${
+            cutOff === "length"
+              ? "The model reached its length limit before it wrote a closing reply."
+              : cutOff === "filter"
+                ? "The provider's content filter stopped the closing reply."
+                : "The model stopped without a closing reply."
+          } What it did before that is kept, so check it before asking for the same thing again.`
+        : cutOff === "length"
         ? "The model reached its length limit before it wrote any reply. A lower reasoning effort or a smaller request may leave it room."
         : cutOff === "filter"
           ? "The provider's content filter stopped the reply before any of it arrived."
