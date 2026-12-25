@@ -2,20 +2,23 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { createMockMouse, type createMockKeys, type TestRenderer } from "@opentui/core/testing";
 import { setupRenderer, wait } from "./helpers/renderer.ts";
 import { RGBA, TextareaRenderable, TextRenderable, type KeyEvent } from "@opentui/core";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { makeButton } from "../src/components/ui.ts";
+import { makeAutocomplete } from "../src/components/autocomplete.ts";
 import { makeCombobox } from "../src/components/combobox.ts";
 import { makePrompt } from "../src/components/prompt.ts";
 import { theme } from "../src/theme.ts";
 import { makeCampaignDialog } from "../src/components/campaign-dialog.ts";
-import { makeMainMenuScreen, type MainMenuView } from "../src/screens/main-menu.ts";
+import { makeMainMenuScreen } from "../src/screens/main-menu.ts";
 import { makeCampaignWorkspaceScreen, sessionChatTitle } from "../src/screens/campaign-workspace.ts";
 import { makeSessionChats } from "../src/screens/session-chats.ts";
 import { makeChatScreen } from "../src/screens/chat.ts";
-import type { Screen } from "../src/screens/screen.ts";
+import { startApp, type App, type AppOptions } from "../src/app.ts";
+import type { LoadedSettings } from "../src/platform/settings-file.ts";
+import type { Settings } from "@scribe/core/store/settings.ts";
 import type { ChatProvider } from "@scribe/core/provider/types.ts";
 import { createCampaign, listCampaigns, loadCampaign, type Campaign } from "@scribe/core/store/campaigns.ts";
 import { createSession, setSessionStatus } from "@scribe/core/store/sessions.ts";
@@ -29,6 +32,9 @@ import { makeNodeFs, type NodeFs } from "../src/platform/node-fs.ts";
  * resolves to a single module instance (see CLAUDE.md gotchas).
  */
 
+/** This test's scratch folder; nothing outside it is touched. */
+let home: string;
+let settings: Settings;
 let campaignsDir: string;
 /** The campaigns store, rooted at `campaignsDir`. */
 let fs: NodeFs;
@@ -37,36 +43,9 @@ let keys: ReturnType<typeof createMockKeys>;
 let captureCharFrame: () => string;
 let cellAt: Awaited<ReturnType<typeof setupRenderer>>["cellAt"];
 let renderOnce: () => Promise<void>;
-let currentScreen: Screen | null = null;
-let campaignDialog: { layer: Parameters<TestRenderer["root"]["add"]>[0]; open: () => void };
-
-function showScreen(screen: Screen): void {
-  if (currentScreen) {
-    currentScreen.dispose?.();
-    renderer.root.remove(currentScreen.node);
-    currentScreen.node.destroyRecursively();
-  }
-  currentScreen = screen;
-  renderer.root.add(screen.node);
-  screen.focus?.();
-}
-
-async function showMainMenu(initialView: MainMenuView = "root"): Promise<void> {
-  const campaigns = await listCampaigns(fs);
-  showScreen(
-    makeMainMenuScreen(renderer, {
-      campaigns,
-      initialView,
-      playIntro: false,
-      onCreateCampaign: () => campaignDialog.open(),
-      onSelectCampaign: (c) => void showCampaignWorkspace(c),
-      onSettings: () => {},
-      onOneshotPlanner: () => {},
-      onBench: () => {},
-      onQuit: () => {},
-    }),
-  );
-}
+let app: App;
+/** What the app was told to do once it had quit. */
+let exits: number;
 
 const provider: ChatProvider = {
   async *streamChat() {
@@ -74,57 +53,45 @@ const provider: ChatProvider = {
   },
 };
 
-async function showCampaignWorkspace(campaign: Campaign): Promise<void> {
-  const fresh = (await loadCampaign(fs, campaign.dir)) ?? campaign;
-  showScreen(
-    await makeCampaignWorkspaceScreen(renderer, {
-      campaigns: fs,
-      campaign: fresh,
-      onBack: () => void showMainMenu("campaigns"),
-      sessionChats: makeSessionChats(renderer),
-      makeSessionChat: (session, host) =>
-        makeChatScreen(renderer, {
-          provider,
-          title: `Session ${String(session.number).padStart(3, "0")} — ${session.title}`,
-          isInputActive: host.isInputActive,
-          onInputFocus: host.onInputFocus,
-          onBack: host.onBack,
-        }),
-    }),
-  );
+/** The app itself, on scratch folders and a provider that costs nothing. */
+async function start(overrides: Partial<LoadedSettings> = {}, options: Partial<AppOptions> = {}): Promise<App> {
+  return startApp(renderer, {
+    loaded: { settings, status: "loaded", keyProblems: {}, folderProblems: {}, ...overrides },
+    configDir: join(home, "config"),
+    playIntro: false,
+    onExit: () => exits++,
+    chatModel: () => ({ provider, model: "test-model", modelInfo: Promise.resolve(undefined) }),
+    ...options,
+  });
 }
 
-
 beforeEach(async () => {
-  // `currentScreen` spans tests, but each test owns a fresh renderer. Never
-  // ask the new renderer to remove a node belonging to the previous one.
-  currentScreen = null;
-  campaignsDir = await mkdtemp(join(tmpdir(), "scribe-ui-test-"));
+  exits = 0;
+  home = await mkdtemp(join(tmpdir(), "scribe-ui-test-"));
+  campaignsDir = join(home, "Scribe");
+  await mkdir(campaignsDir);
+  settings = {
+    campaignsDir,
+    oneshotsDir: join(home, "One-Shots"),
+    sourcesDir: join(home, "Sources"),
+    benchDir: join(home, "Bench"),
+    model: "test-model",
+  };
   fs = makeNodeFs(campaignsDir);
   ({ renderer, keys, captureCharFrame, cellAt, renderOnce } = await setupRenderer({ width: 100, height: 30 }));
-
-  campaignDialog = makeCampaignDialog(renderer, {
-    onSubmit: async (input) => {
-      const campaign = await createCampaign(fs, input);
-      void showCampaignWorkspace(campaign);
-    },
-    onCancel: () => currentScreen?.focus?.(),
-  });
-  renderer.root.add(campaignDialog.layer);
-  await showMainMenu();
+  app = await start();
 });
 
 afterEach(async () => {
-  currentScreen?.dispose?.();
-  currentScreen = null;
+  app.screen?.dispose?.();
   renderer.destroy();
-  await rm(campaignsDir, { recursive: true, force: true });
+  await rm(home, { recursive: true, force: true });
 });
 
 describe("campaign workspace flow", () => {
   test.each(["Characters", "Story So Far", "Settings"])("clicking back into %s restores editor keyboard navigation", async (destination) => {
     const campaign = await createCampaign(fs, { name: "Focus", system: "5e", description: "" });
-    await showCampaignWorkspace(campaign);
+    await app.openCampaign(campaign);
     await renderOnce();
     const lines = captureCharFrame().split("\n");
     const y = lines.findIndex((line) => line.includes(destination));
@@ -186,7 +153,7 @@ describe("campaign workspace flow", () => {
 
   test("a rejected story heading leaves the draft available to correct and save", async () => {
     const campaign = await createCampaign(fs, { name: "History", system: "", description: "" });
-    await showCampaignWorkspace(campaign);
+    await app.openCampaign(campaign);
     await renderOnce();
     const lines = captureCharFrame().split("\n");
     const y = lines.findIndex((line) => line.includes("Story So Far"));
@@ -215,7 +182,7 @@ describe("campaign workspace flow", () => {
 
   test("repeatedly discarding campaign settings restores multiline fields each time", async () => {
     const campaign = await createCampaign(fs, { name: "Discard", system: "5e", description: "Original background" });
-    await showCampaignWorkspace(campaign);
+    await app.openCampaign(campaign);
     await renderOnce();
     const lines = captureCharFrame().split("\n");
     const y = lines.findIndex((line) => line.includes("Settings"));
@@ -325,7 +292,7 @@ describe("campaign workspace flow", () => {
 
     const opened: number[] = [];
     const fresh = (await loadCampaign(fs, campaign.dir)) ?? campaign;
-    showScreen(
+    app.show(
       await makeCampaignWorkspaceScreen(renderer, {
         campaigns: fs,
         campaign: fresh,
@@ -384,7 +351,7 @@ describe("campaign workspace flow", () => {
     const disposedSessions: number[] = [];
     let fastLoads = 0;
 
-    showScreen(
+    app.show(
       await makeCampaignWorkspaceScreen(renderer, {
         campaigns: fs,
         campaign,
@@ -435,7 +402,7 @@ describe("campaign workspace flow", () => {
       system: "Shadowdark",
       description: "A dangerous frontier.",
     });
-    await showCampaignWorkspace(campaign);
+    await app.openCampaign(campaign);
     await renderOnce();
 
     // The session list contains only + New Session. Down crosses into the
@@ -507,7 +474,7 @@ describe("campaign workspace flow", () => {
       description: "",
     });
     await createSession(fs, campaign, "The Gate");
-    showScreen(
+    app.show(
       await makeCampaignWorkspaceScreen(renderer, {
         campaigns: fs,
         campaign,
@@ -579,7 +546,7 @@ describe("campaign workspace flow", () => {
       system: "",
       description: "",
     });
-    await showCampaignWorkspace(campaign);
+    await app.openCampaign(campaign);
     keys.pressKey("ARROW_DOWN");
     keys.pressEnter();
     await wait(60);
@@ -614,7 +581,7 @@ describe("campaign workspace focus and quitting", () => {
       if (node instanceof SelectRenderable) found.push(node);
       for (const child of node.getChildren()) visit(child as Renderable);
     };
-    if (currentScreen) visit(currentScreen.node as Renderable);
+    if (app.screen) visit(app.screen.node as Renderable);
     return found;
   }
 
@@ -622,7 +589,7 @@ describe("campaign workspace focus and quitting", () => {
     const campaign = await createCampaign(fs, { name: "Bars", system: "", description: "" });
     await createSession(fs, campaign, "First");
     await createSession(fs, campaign, "Second");
-    await showCampaignWorkspace(campaign);
+    await app.openCampaign(campaign);
     keys.pressKey("ESCAPE");
     await wait(30);
     keys.pressKey("ESCAPE");
@@ -644,7 +611,7 @@ describe("campaign workspace focus and quitting", () => {
 
   test("Ctrl+C with an unsaved character asks first; a second Ctrl+C quits", async () => {
     const campaign = await createCampaign(fs, { name: "Quitter", system: "", description: "" });
-    await showCampaignWorkspace(campaign);
+    await app.openCampaign(campaign);
     keys.pressKey("ARROW_DOWN");
     keys.pressEnter();
     await wait(60);
@@ -654,7 +621,7 @@ describe("campaign workspace focus and quitting", () => {
     const quit = (): void => {
       quits++;
     };
-    expect(currentScreen?.handleInterrupt?.(quit)).toBe("handled");
+    expect(app.screen?.handleInterrupt?.(quit)).toBe("handled");
     await renderOnce();
     expect(captureCharFrame()).toContain("Quit without saving?");
 
@@ -666,17 +633,17 @@ describe("campaign workspace focus and quitting", () => {
     expect(captureCharFrame()).toContain("Unsaved Hero");
     expect(quits).toBe(0);
 
-    expect(currentScreen?.handleInterrupt?.(quit)).toBe("handled");
-    expect(currentScreen?.handleInterrupt?.(quit)).toBe("quit");
+    expect(app.screen?.handleInterrupt?.(quit)).toBe("handled");
+    expect(app.screen?.handleInterrupt?.(quit)).toBe("quit");
   });
 
   test("Ctrl+C with nothing unsaved in a campaign view quits at once", async () => {
     const campaign = await createCampaign(fs, { name: "Clean", system: "", description: "" });
-    await showCampaignWorkspace(campaign);
+    await app.openCampaign(campaign);
     keys.pressKey("ARROW_DOWN");
     keys.pressEnter();
     await wait(60);
-    expect(currentScreen?.handleInterrupt?.(() => {})).toBe("quit");
+    expect(app.screen?.handleInterrupt?.(() => {})).toBe("quit");
   });
 });
 
@@ -703,7 +670,7 @@ describe("campaign workspace failures", () => {
     // A file where the sessions folder should be: no session can be written.
     await rm(join(campaignsDir, campaign.dir, "sessions"), { recursive: true });
     await writeFile(join(campaignsDir, campaign.dir, "sessions"), "not a folder");
-    await showCampaignWorkspace(campaign);
+    await app.openCampaign(campaign);
 
     keys.pressEnter(); // + New Session
     await wait(60);
@@ -739,7 +706,7 @@ describe("select mouse support", () => {
   test("clicking a main-menu row runs that row's action", async () => {
     let settings = 0;
     let quits = 0;
-    showScreen(
+    app.show(
       makeMainMenuScreen(renderer, {
         campaigns: [],
         playIntro: false,
@@ -767,7 +734,7 @@ describe("select mouse support", () => {
 
   test("the Campaigns entry opens the campaign list with keyboard and mouse", async () => {
     let creates = 0;
-    showScreen(
+    app.show(
       makeMainMenuScreen(renderer, {
         campaigns: [],
         playIntro: false,
@@ -815,7 +782,7 @@ describe("two-stage main menu", () => {
       name: i === 0 ? `The ${"Very ".repeat(30)}Long Campaign` : `Campaign ${i + 1}`,
       system: "",
     })) as unknown as Campaign[];
-    showScreen(
+    app.show(
       makeMainMenuScreen(renderer, {
         campaigns,
         initialView: "campaigns",
@@ -843,13 +810,13 @@ describe("two-stage main menu", () => {
   });
 
   test("an empty campaign list says so, and campaign rows show their system", async () => {
-    await showMainMenu("campaigns");
+    await app.showMenu("campaigns");
     await renderOnce();
     expect(captureCharFrame()).toContain("No campaigns yet");
 
     await createCampaign(fs, { name: "Curse of Strahd", system: "D&D 5e", description: "" });
     await createCampaign(fs, { name: "Dolmenwood", system: "", description: "" });
-    await showMainMenu("campaigns");
+    await app.showMenu("campaigns");
     await renderOnce();
     const frame = captureCharFrame();
     expect(frame).not.toContain("No campaigns yet");
@@ -858,7 +825,7 @@ describe("two-stage main menu", () => {
   });
 
   test("Enter in the new campaign form moves to the next field instead of creating", async () => {
-    await showMainMenu("campaigns");
+    await app.showMenu("campaigns");
     keys.pressEnter(); // Create Campaign
     await wait(60);
     await keys.typeText("Strahd", 3);
@@ -881,7 +848,7 @@ describe("two-stage main menu", () => {
   });
 
   test("a short campaign list keeps the logo", async () => {
-    await showMainMenu("campaigns");
+    await app.showMenu("campaigns");
     await renderOnce();
     expect(captureCharFrame()).toContain("▄████▄");
   });
@@ -890,7 +857,7 @@ describe("two-stage main menu", () => {
     const first = await createCampaign(fs, { name: "First Campaign", system: "5e", description: "" });
     const second = await createCampaign(fs, { name: "Second Campaign", system: "5e", description: "" });
     const selected: Campaign[] = [];
-    showScreen(makeMainMenuScreen(renderer, {
+    app.show(makeMainMenuScreen(renderer, {
       campaigns: [first, second],
       initialView: "campaigns",
       playIntro: false,
@@ -939,7 +906,7 @@ describe("two-stage main menu", () => {
     expect(rootOrder.every((row, index) => index === 0 || row > rootOrder[index - 1]!)).toBe(true);
     expect(rootLines.find((line) => line.includes("Campaigns"))).toContain("▶ Campaigns");
 
-    await showMainMenu("campaigns");
+    await app.showMenu("campaigns");
     await renderOnce();
     expect(captureCharFrame().includes("Create Campaign")).toBe(true);
 
@@ -949,7 +916,7 @@ describe("two-stage main menu", () => {
     expect(captureCharFrame().includes("Drafting Table")).toBe(true);
     expect(captureCharFrame().includes("Create Campaign")).toBe(false);
 
-    await showMainMenu("campaigns");
+    await app.showMenu("campaigns");
     await renderOnce();
     keys.pressKey("ESCAPE");
     await wait(100);
@@ -959,7 +926,7 @@ describe("two-stage main menu", () => {
   });
 
   test("cancelling campaign creation stays in the campaign stage", async () => {
-    await showMainMenu("campaigns");
+    await app.showMenu("campaigns");
     await renderOnce();
     keys.pressEnter();
     await wait(100);
@@ -978,7 +945,9 @@ describe("two-stage main menu", () => {
 describe("New Campaign", () => {
   /** Fill the form in, then press Create. */
   async function fillIn(name: string, background: string): Promise<void> {
-    campaignDialog.open();
+    await app.showMenu("campaigns");
+    keys.pressEnter(); // Create Campaign
+    await wait(20);
     await keys.typeText(name);
     await keys.pressKeys(["TAB", "TAB"], 10);
     await keys.typeText(background);
@@ -1074,6 +1043,46 @@ describe("makeButton", () => {
   });
 });
 
+describe("clicking a button", () => {
+  async function clickOn(label: string): Promise<void> {
+    await renderOnce();
+    const lines = captureCharFrame().split("\n");
+    const y = lines.findIndex((line) => line.includes(label));
+    await createMockMouse(renderer).click(lines[y]!.indexOf(label), y);
+  }
+
+  function place(button: ReturnType<typeof makeButton>): void {
+    const top = new BoxRenderable(renderer, { position: "absolute", top: 0, left: 0 });
+    top.add(button);
+    renderer.root.add(top);
+  }
+
+  test("leaves the keyboard with the question it opened", async () => {
+    let clicks = 0;
+    let deleted = 0;
+    const button = makeButton(renderer, {
+      label: "Delete it",
+      onClick: () => {
+        clicks++;
+        showConfirmDialog(renderer, { title: "Really?", confirmLabel: "Yes", onConfirm: () => deleted++ });
+      },
+    });
+    place(button);
+    await clickOn("Delete it");
+    expect(button.focused).toBe(false);
+    await keys.pressKeys(["TAB"], 10); // Cancel -> Yes
+    keys.pressEnter();
+    expect([clicks, deleted]).toEqual([1, 1]);
+  });
+
+  test("focuses the button when the click moved the focus nowhere", async () => {
+    const button = makeButton(renderer, { label: "Go now", onClick: () => {} });
+    place(button);
+    await clickOn("Go now");
+    expect(button.focused).toBe(true);
+  });
+});
+
 describe("prompt hint", () => {
   test("a prompt too narrow for the full hint shows the short one instead of wrapping", async () => {
     const narrow = new BoxRenderable(renderer, { width: 44 });
@@ -1132,6 +1141,43 @@ describe("combobox", () => {
   });
 });
 
+describe("suggestion lists", () => {
+  test("a long name takes one row in the @ list and in a field's, with every other row still there", async () => {
+    const names = [`The ${"Very ".repeat(30)}Long Name`, "Second", "Third"];
+    const box = new BoxRenderable(renderer, { position: "absolute", top: 12, left: 0, width: 60 });
+    const prompt = makePrompt(renderer, { onSubmit: () => {} });
+    box.add(prompt.node);
+    renderer.root.add(box);
+    const autocomplete = makeAutocomplete(renderer, {
+      input: prompt.input,
+      anchor: prompt.node,
+      sources: [{ trigger: "@", items: () => names.map((label) => ({ label, description: `about ${label}`, insert: label })) }],
+    });
+    prompt.input.focus();
+    await keys.typeText("@", 1);
+    await wait(20);
+    const rowsOf = async (): Promise<number[]> => {
+      await renderOnce();
+      await renderOnce();
+      const lines = captureCharFrame().split("\n");
+      return ["The Very", "Second", "Third"].map((name) => lines.findIndex((line) => line.slice(0, 60).includes(name)));
+    };
+    const [first, second, third] = await rowsOf();
+    expect(first).toBeGreaterThan(0);
+    expect([second, third]).toEqual([first! + 1, first! + 2]);
+    autocomplete.dispose();
+    box.destroyRecursively();
+
+    const combobox = makeCombobox(renderer, { loadItems: () => names.map((value) => ({ value, description: `about ${value}` })) });
+    const field = new BoxRenderable(renderer, { position: "absolute", top: 0, left: 0, width: 60 });
+    field.add(combobox.node);
+    renderer.root.add(field);
+    combobox.input.focus();
+    combobox.handleKey({ name: "down", shift: false, preventDefault: () => {} } as unknown as KeyEvent);
+    expect(await rowsOf()).toEqual([1, 2, 3]);
+  });
+});
+
 describe("select all", () => {
   test("Ctrl+A in a single-line field selects the text so one key replaces it", () => {
     const combobox = makeCombobox(renderer, { value: "https://api.openai.com/v1", loadItems: () => [] });
@@ -1161,5 +1207,126 @@ describe("select all", () => {
 
     keys.pressEnter();
     expect(sent).toEqual(["x"]);
+  });
+});
+
+describe("the app", () => {
+  /** What shows once things have settled. */
+  async function frame(ms = 40): Promise<string> {
+    await wait(ms);
+    await renderOnce();
+    return captureCharFrame();
+  }
+
+  async function click(label: string): Promise<string> {
+    const lines = (await frame()).split("\n");
+    const y = lines.findIndex((line) => line.includes(label));
+    expect(y).toBeGreaterThanOrEqual(0);
+    await createMockMouse(renderer).click(lines[y]!.indexOf(label), y);
+    return frame();
+  }
+
+  /** Start again on a terminal of its own, with these settings. */
+  async function restart(...args: Parameters<typeof start>): Promise<void> {
+    app.screen?.dispose?.();
+    renderer.destroy();
+    ({ renderer, keys, captureCharFrame, cellAt, renderOnce } = await setupRenderer({ width: 100, height: 40 }));
+    app = await start(...args);
+  }
+
+  test("a campaigns folder that can't be read still opens on the menu, says so, and can be changed in Settings", async () => {
+    const good = join(home, "Elsewhere");
+    await createCampaign(makeNodeFs(good), { name: "Vale", system: "", description: "" });
+    const broken = join(home, "not-a-folder");
+    await writeFile(broken, "");
+    await restart({ settings: { ...settings, campaignsDir: broken } });
+    const menu = await frame();
+    expect(menu).toContain("Couldn't open or create the folder");
+    expect(menu.replace(/\s+/g, " ")).toContain("You can choose another in Settings.");
+    expect(menu).toContain("Drafting Table");
+
+    await click("Settings");
+    await click("not-a-folder");
+    keys.pressKey("a", { ctrl: true });
+    await keys.typeText(good, 1);
+    await click("Save");
+    expect(await frame(80)).not.toContain("Couldn't");
+    expect(await click("Campaigns")).toContain("Vale");
+    expect(JSON.parse(await readFile(join(home, "config", "config.json"), "utf8")).campaignsDir).toBe(good);
+  });
+
+  test("a campaigns folder that is there but can't be listed says so too", async () => {
+    await chmod(campaignsDir, 0o000);
+    try {
+      await app.showMenu();
+      const menu = await frame();
+      expect(menu).toContain("Couldn't read your campaigns folder");
+      expect(menu).toContain("Settings");
+    } finally {
+      await chmod(campaignsDir, 0o755);
+    }
+  });
+
+  test("of two overlapping navigations the last one asked for shows, not the last to finish", async () => {
+    const campaign = await createCampaign(fs, { name: "Vale", system: "", description: "" });
+    await createSession(fs, campaign, "First");
+    await Promise.all([app.openCampaign(campaign), app.showMenu("campaigns")]);
+    expect(await frame()).toContain("Create Campaign");
+    // The menu has the keys, not the screen that came too late.
+    keys.pressKey("ESCAPE");
+    expect(await frame()).toContain("Drafting Table");
+
+    await Promise.all([app.showMenu(), app.openCampaign(campaign)]);
+    expect(await frame()).toContain("Session 001 — First");
+  });
+
+  test("a screen that can't open is said in the menu", async () => {
+    await restart({}, {
+      chatModel: () => {
+        throw new Error("no such model");
+      },
+    });
+    expect(await click("Drafting Table")).toContain("Navigation failed: no such model");
+  });
+
+  test("a key setting that had to be dropped is said on the first menu only", async () => {
+    await restart({ keyProblems: { apiKeyEnv: "That looks like a key." } });
+    expect(await frame()).toContain("That looks like a key.");
+    await app.showMenu();
+    expect(await frame()).not.toContain("That looks like a key.");
+  });
+
+  test("leaving the Drafting Table says the conversation will be lost, once there is one", async () => {
+    await click("Drafting Table");
+    keys.pressKey("ESCAPE");
+    expect(await frame()).toContain("Press Escape again to go back");
+    await wait(800);
+    await keys.typeText("a heist", 1);
+    keys.pressEnter();
+    expect(await frame()).toContain("Ready to plan.");
+    keys.pressKey("ESCAPE");
+    expect(await frame()).toContain("This conversation isn't saved. Press Escape again to leave it.");
+    // Long enough to read it before deciding.
+    await wait(900);
+    keys.pressKey("ESCAPE");
+    expect(await frame(80)).toContain("ScribeBench");
+  });
+
+  test("a session's conversation is kept, so leaving it doesn't say otherwise", async () => {
+    const campaign = await createCampaign(fs, { name: "Vale", system: "", description: "" });
+    await createSession(fs, campaign, "First");
+    await app.openCampaign(campaign);
+    await keys.typeText("plan", 1);
+    keys.pressEnter();
+    expect(await frame()).toContain("Ready to plan.");
+    keys.pressKey("ESCAPE");
+    expect(await frame()).toContain("Press Escape again to go back");
+  });
+
+  test("Ctrl+C on the menu quits, once the screen is gone", async () => {
+    keys.pressCtrlC();
+    await wait(40);
+    expect(renderer.isDestroyed).toBe(true);
+    expect(exits).toBe(1);
   });
 });

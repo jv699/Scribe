@@ -67,6 +67,19 @@ describe("settings", () => {
     expect(settings.benchDir).toBe(join(homedir(), "Scribe", "Bench"));
   });
 
+  test("a folder that can't be made is reported, and doesn't stop startup", async () => {
+    const configPath = join(dir, "config.json");
+    const file = join(dir, "a-file");
+    await Bun.write(file, "");
+    await Bun.write(configPath, JSON.stringify({ campaignsDir: join(file, "Scribe"), oneshotsDir: join(dir, "one"), sourcesDir: file }));
+    const { settings, folderProblems } = await loadSettingsWithStatus(configPath);
+    expect(settings.campaignsDir).toBe(join(file, "Scribe"));
+    expect(Object.keys(folderProblems)).toEqual(["campaignsDir", "sourcesDir"]);
+    expect(folderProblems.campaignsDir).toContain(join(file, "Scribe"));
+    // Saving one is still refused.
+    await expect(saveSettings(settings, settings, configPath)).rejects.toThrow();
+  });
+
   test("says whether this was a first run", async () => {
     const configPath = join(dir, "status", "config.json");
     expect((await loadSettingsWithStatus(configPath)).status).toBe("created");

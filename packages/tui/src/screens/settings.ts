@@ -445,7 +445,8 @@ export async function makeSettingsScreen(
     options.onBack();
   }
   function requestLeave(): void {
-    if (disposed || modalOpen) return;
+    // A save under way leaves by itself, and would leave its question behind.
+    if (disposed || modalOpen || saving) return;
     if (!isDirty()) {
       leave();
       return;
@@ -483,7 +484,7 @@ export async function makeSettingsScreen(
   let quitReturnTo: Renderable | null = null;
   const handleInterrupt = makeQuitGuard(renderer, {
     isDirty,
-    isBlocked: () => modalOpen,
+    isBlocked: () => modalOpen || saving,
     onOpen: () => {
       quitReturnTo = renderer.currentFocusedRenderable;
       modalOpen = true;

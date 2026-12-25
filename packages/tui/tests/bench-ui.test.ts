@@ -298,6 +298,36 @@ describe("ScribeBench screen", () => {
     expect((await readdir(join(settings.benchDir, folder))).sort()).toEqual(["m1.md", "prompt.md"]);
   });
 
+  test("says it is getting ready while it reads new PDFs, and can be left meanwhile", async () => {
+    let read!: () => void;
+    const reading = new Promise<void>((resolve) => (read = resolve));
+    const workspace = nodeWorkspace(settings, join(dir, "config"));
+    const { backs } = await mount(answering, {
+      workspace: {
+        ...workspace,
+        sources: {
+          ...workspace.sources,
+          list: async (path) => {
+            await reading;
+            return workspace.sources.list(path);
+          },
+        },
+      },
+    });
+    await checkFirstModel();
+    await runPrompt("A heist");
+    await renderOnce();
+    expect(captureCharFrame()).toContain("Getting ready: reading any new PDFs");
+    keys.pressKey("ESCAPE");
+    await wait(50);
+    expect(backs()).toBe(1);
+
+    read();
+    await wait(50);
+    await renderOnce();
+    expect(captureCharFrame()).not.toContain("Getting ready");
+  });
+
   test("leaving mid-run asks first, then cancels what is running", async () => {
     const mounted = await mount(hanging);
     await checkFirstModel();

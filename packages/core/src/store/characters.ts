@@ -1,8 +1,8 @@
 import { baseName, ConflictError, dirName, joinPath, type ScribeFs } from "../platform/fs.ts";
 import { assertCampaignFolder, type Campaign } from "./campaigns.ts";
-import { freeName, moveToTrash, readMarkdownFiles } from "./files.ts";
+import { moveToTrash, readMarkdownFiles } from "./files.ts";
 import { parseFrontmatter, serializeFrontmatter } from "./frontmatter.ts";
-import { slugify } from "./naming.ts";
+import { createUniqueMarkdown, slugify } from "./naming.ts";
 
 export interface Character {
   name: string;
@@ -59,10 +59,8 @@ export async function createCharacter(fs: ScribeFs, campaign: Campaign, input: C
   await assertCampaignFolder(fs, campaign);
   const charactersDir = joinPath(campaign.dir, CHARACTERS_DIR);
   await fs.makeDir(charactersDir);
-  const fileName = await freeName(fs, charactersDir, slugify(input.name) || "character", ".md");
-  const path = joinPath(charactersDir, fileName);
   const content = serializeFrontmatter({ name: input.name, class: input.className }, `${input.description.trim()}\n`);
-  const version = await fs.writeText(path, content, { expected: null });
+  const { path, version } = await createUniqueMarkdown(fs, charactersDir, slugify(input.name) || "character", content);
   return characterFromMarkdown(path, content, version);
 }
 

@@ -99,14 +99,24 @@ function campaignFromMarkdown(dir: string, content: string): Campaign {
 
 export async function createCampaign(fs: ScribeFs, input: NewCampaign): Promise<Campaign> {
   validateSectionContent(input.description);
-  const existing = (await fs.list("")).map((entry) => entry.name);
-  const dir = uniqueName(sanitizeFolderName(input.name), existing);
+  const taken = (await fs.list("")).map((entry) => entry.name);
 
   const created = today();
   const markdown = buildCampaignMarkdown({ ...input, created, nextSession: 1 });
   // campaign.md first: it is what makes the folder a campaign. Folders written
   // first would leave a hidden, nameless one that takes the name.
-  await fs.writeText(joinPath(dir, CAMPAIGN_FILE), markdown, { expected: null });
+  let dir: string;
+  for (;;) {
+    dir = uniqueName(sanitizeFolderName(input.name), taken);
+    try {
+      await fs.writeText(joinPath(dir, CAMPAIGN_FILE), markdown, { expected: null });
+      break;
+    } catch (error) {
+      // Another window or device took the name since the listing.
+      if (!(error instanceof ConflictError)) throw error;
+      taken.push(dir);
+    }
+  }
   // The campaign exists now, and its folders are made when they're needed. Failing
   // here (on the web each is a network request) would have it created again.
   for (const folder of ["sessions", ".scribe"]) {

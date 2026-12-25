@@ -5,7 +5,7 @@
  */
 import { errorMessage } from "@scribe/core/format.ts";
 import { joinPath, type ScribeFs, type Workspace } from "@scribe/core/platform/fs.ts";
-import { localDate } from "@scribe/core/store/naming.ts";
+import { localDate, nameOnDisk } from "@scribe/core/store/naming.ts";
 import type { ZipEntry } from "./zip.ts";
 
 /** Where each store goes: the terminal app's default folders. Settings are the web app's own, so they stay outside. */
@@ -32,15 +32,6 @@ export function exportFileName(now: Date): string {
   return `scribe-${localDate(now)}.zip`;
 }
 
-/**
- * What a name comes down to on a disk that ignores letter case and Unicode
- * form (macOS, Windows) or drops trailing dots (Windows). The Space keeps
- * "Strahd" and "strahd" apart; unzipped there, one would replace the other.
- */
-function onDisk(name: string): string {
-  return name.normalize("NFD").toUpperCase().toLowerCase().normalize("NFC").replace(/[. ]+$/, "");
-}
-
 /** `name`, or "name 2" ("name-2.md" for a file), "name 3"… until `free` takes it. */
 function numbered(name: string, isFolder: boolean, free: (name: string) => boolean): string {
   const dot = isFolder ? -1 : name.lastIndexOf(".");
@@ -61,22 +52,22 @@ export async function exportWorkspace(workspace: Workspace, signal?: AbortSignal
   async function walk(fs: ScribeFs, dir: string, target: string): Promise<void> {
     const listed = (await fs.list(dir)).sort((a, b) => (a.name < b.name ? -1 : 1));
     // A name nothing else here has, now or further down the list.
-    const names = new Set(listed.map((entry) => onDisk(entry.name)));
+    const names = new Set(listed.map((entry) => nameOnDisk(entry.name)));
     const used = new Set<string>();
-    const free = (name: string) => !names.has(onDisk(name)) && !used.has(onDisk(name));
+    const free = (name: string) => !names.has(nameOnDisk(name)) && !used.has(nameOnDisk(name));
     for (const entry of listed) {
       signal?.throwIfAborted();
       const path = joinPath(dir, entry.name);
       let name = entry.name;
       // A campaign called "Sources" would land inside the Sources folder. Its
       // name is in campaign.md, so its folder can be called something else.
-      if (target === "Scribe" && TAKEN.has(onDisk(name))) {
+      if (target === "Scribe" && TAKEN.has(nameOnDisk(name))) {
         do name += " campaign";
         while (!free(name));
-      } else if (used.has(onDisk(name))) {
+      } else if (used.has(nameOnDisk(name))) {
         name = numbered(name, entry.kind === "dir", free);
       }
-      used.add(onDisk(name));
+      used.add(nameOnDisk(name));
       if (entry.kind === "dir") {
         // Folders get entries of their own, so an empty one survives.
         result.entries.push({ path: `${target}/${name}/`, bytes: new Uint8Array(), modified: new Date() });

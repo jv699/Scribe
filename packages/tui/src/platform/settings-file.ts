@@ -21,6 +21,7 @@ import {
   type Settings,
   type ThinkingMode,
 } from "@scribe/core/store/settings.ts";
+import { errorFields, log } from "../log.ts";
 import { abbreviateHome, expandHome } from "./home.ts";
 import { makeNodeFs } from "./node-fs.ts";
 
@@ -57,6 +58,7 @@ export interface LoadedSettings {
   settings: Settings;
   status: ConfigStatus;
   keyProblems: KeyProblems;
+  folderProblems: FolderProblems;
 }
 
 /**
@@ -104,9 +106,14 @@ export async function loadSettingsWithStatus(
   const keyProblems = dropBadKeyVars(settings, configPath);
 
   if (file.text === null) await file.replace(settings);
-  await ensureDirs(settings);
+  // A folder that can't be made (an unplugged drive) mustn't keep the user from Settings, where it can be changed.
+  const folderProblems: FolderProblems = {};
+  for (const key of FOLDER_SETTINGS) {
+    const problem = await folderProblem(settings[key]);
+    if (problem) folderProblems[key] = problem;
+  }
 
-  return { settings, status: file.text === null ? "created" : "loaded", keyProblems };
+  return { settings, status: file.text === null ? "created" : "loaded", keyProblems, folderProblems };
 }
 
 /** Whether a key setting can't be a variable's name, and so may be a key. Whatever a variable is called, one that is set works. */
@@ -173,9 +180,23 @@ async function configTarget(path: string): Promise<string> {
 }
 
 /** The folders the app expects to exist. Not the bench folder: its first run makes it. */
+const FOLDER_SETTINGS = ["campaignsDir", "oneshotsDir", "sourcesDir"] as const;
+
+/** Why a folder the settings name can't be used, for each that can't. */
+export type FolderProblems = Partial<Record<(typeof FOLDER_SETTINGS)[number], string>>;
+
 async function ensureDirs(settings: Settings): Promise<void> {
-  for (const dir of [settings.campaignsDir, settings.oneshotsDir, settings.sourcesDir]) {
+  for (const key of FOLDER_SETTINGS) await mkdir(settings[key], { recursive: true });
+}
+
+/** Makes the folder if it isn't there; null once it is, else what to tell the user. */
+export async function folderProblem(dir: string): Promise<string | null> {
+  try {
     await mkdir(dir, { recursive: true });
+    return null;
+  } catch (error) {
+    log("settings.folder-failed", errorFields(error));
+    return `Couldn't open or create the folder ${abbreviateHome(dir)} (${errorMessage(error)}).`;
   }
 }
 

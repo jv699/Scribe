@@ -11,7 +11,7 @@ import {
   type RenderContext,
 } from "@opentui/core";
 import { theme } from "../theme.ts";
-import { makeAccentPanel, TEXT_FIELD_KEYS } from "./ui.ts";
+import { makeAccentPanel, ownFocus, TEXT_FIELD_KEYS } from "./ui.ts";
 import type { AskAnswer, AskQuestion } from "@scribe/core/agent/ask.ts";
 
 export interface AskWidgetOptions {
@@ -46,6 +46,20 @@ export function makeAskWidget(ctx: RenderContext, options: AskWidgetOptions): As
   const custom = question.custom !== false || question.options.length === 0;
 
   const { node, panel } = makeAccentPanel(ctx);
+  // Keys arrive through `handleKey`, but the focus must be here, or whatever
+  // still has it (a sidebar) would get the keys this doesn't use.
+  node.focusable = true;
+  node.focusedBorderColor = theme.accent;
+  const takeFocus = (): void => {
+    if (node.isDestroyed) return;
+    if (editing) editor.focus();
+    else node.focus();
+  };
+  // After a row's own handler, which may have opened the editor or answered.
+  node.onMouseDown = (event) => {
+    ownFocus(ctx, event);
+    takeFocus();
+  };
 
   if (question.header && question.header.trim() !== "") {
     panel.add(
@@ -197,7 +211,7 @@ export function makeAskWidget(ctx: RenderContext, options: AskWidgetOptions): As
   function stopEditing(): void {
     editing = false;
     editor.visible = false;
-    editor.blur();
+    takeFocus();
     paint();
   }
 
@@ -259,13 +273,8 @@ export function makeAskWidget(ctx: RenderContext, options: AskWidgetOptions): As
   return {
     node,
     focus: () => {
-      // An embedding owner can call focus again while the editor is open.
-      if (editing) {
-        editor.focus();
-        return;
-      }
-      // List keys arrive through handleKey; only the editor needs focus.
-      if (rows.length === 1 && rows[0]?.custom) startEditing();
+      if (!editing && rows.length === 1 && rows[0]?.custom) startEditing();
+      else takeFocus();
     },
 
     handleKey: (key) => {

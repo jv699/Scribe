@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { BoxRenderable } from "@opentui/core";
+import { BoxRenderable, SelectRenderable } from "@opentui/core";
 import { createMockMouse, type TestRenderer } from "@opentui/core/testing";
 
 import { makeCampaignWorkspaceScreen, type SessionChatHost } from "../src/screens/campaign-workspace.ts";
@@ -175,6 +175,56 @@ describe("a session chat left while Scribe is working", () => {
     await keys.typeText("1 more thing", 1);
     expect(await frame()).toContain("1 more thing");
     expect(await click("002 Second")).toContain("Which road?");
+    // The question has the keyboard now: a key it doesn't use mustn't reach the sidebar.
+    expect(renderer.currentFocusedRenderable).not.toBeInstanceOf(SelectRenderable);
+  });
+
+  test("a question asked while the sidebar has the keys leaves them there until it is clicked", async () => {
+    reply = async function* (messages) {
+      if (messages.some((message) => message.role === "tool")) {
+        yield { type: "text", delta: "Coast it is." };
+        return;
+      }
+      await held;
+      yield question;
+    };
+    await say("plan");
+    keys.pressKey("ESCAPE");
+    await wait(30);
+    keys.pressKey("ESCAPE");
+    await wait(30);
+    release();
+    const lines = (await frame()).split("\n");
+    expect(renderer.currentFocusedRenderable).toBeInstanceOf(SelectRenderable);
+    const y = lines.findIndex((line) => line.includes("Which road?"));
+    await createMockMouse(renderer).click(lines[y]!.indexOf("Which road?"), y);
+    expect(renderer.currentFocusedRenderable).not.toBeInstanceOf(SelectRenderable);
+    keys.pressKey("ARROW_DOWN");
+    await wait(10);
+    keys.pressEnter();
+    expect(await frame()).toContain("Coast it is.");
+  });
+
+  test("a click on \"Type your own answer\" can be typed into, and a click on an option leaves the prompt ready", async () => {
+    reply = async function* (messages) {
+      const answers = messages.filter((message) => message.role === "tool").length;
+      if (answers < 2) yield { ...question, toolCall: { ...question.toolCall, id: `q${answers}` } } as ChatEvent;
+      else yield { type: "text", delta: "Off you go." };
+    };
+    const clickRight = async (label: string): Promise<void> => {
+      const lines = (await frame()).split("\n");
+      const y = lines.findLastIndex((line) => line.includes(label));
+      await createMockMouse(renderer).click(lines[y]!.indexOf(label), y);
+    };
+    await say("plan");
+    await clickRight("Type your own answer");
+    await keys.typeText("The river", 1);
+    keys.pressEnter();
+    expect(await frame()).toContain("The river");
+    await clickRight("2. Coast");
+    expect(await frame()).toContain("Off you go.");
+    await keys.typeText("thanks", 1);
+    expect(await frame()).toContain("thanks");
   });
 
   test("shows again when it was left from behind a campaign view", async () => {
