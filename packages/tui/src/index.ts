@@ -3,17 +3,18 @@ import { theme } from "./theme.ts";
 import { makeCampaignDialog } from "./components/campaign-dialog.ts";
 import { makeMainMenuScreen, type MainMenuView } from "./screens/main-menu.ts";
 import { makeCampaignWorkspaceScreen, sessionChatTitle, type SessionChatHost } from "./screens/campaign-workspace.ts";
+import { makeSessionChats } from "./screens/session-chats.ts";
 import { makeSettingsScreen } from "./screens/settings.ts";
 import { makeBenchScreen } from "./screens/bench.ts";
 import { makeChatScreen } from "./screens/chat.ts";
-import type { ChatEffort } from "@scribe/core/chat/controller.ts";
+import type { ChatEffort, ChatModel } from "@scribe/core/chat/controller.ts";
 import type { Screen } from "./screens/screen.ts";
 import { showsThinking, withThinking, type Settings } from "@scribe/core/store/settings.ts";
 import { loadSettingsWithStatus, saveReasoningEffort, saveSettings, saveThinking } from "./platform/settings-file.ts";
 import { createCampaign, listCampaigns, loadCampaign, type Campaign } from "@scribe/core/store/campaigns.ts";
 import { apiKeyFrom, createProviderFromSettings, hostOf, listModelInfos, resolveProvider } from "@scribe/core/provider/openai.ts";
 import { errorMessage } from "@scribe/core/format.ts";
-import type { ChatProvider, ModelInfo } from "@scribe/core/provider/types.ts";
+import type { ModelInfo } from "@scribe/core/provider/types.ts";
 import { setActivePlan } from "@scribe/core/agent/tools/shared.ts";
 import type { ActiveOneshot } from "@scribe/core/agent/tools/types.ts";
 import { makeAskChannel } from "@scribe/core/agent/ask.ts";
@@ -150,16 +151,20 @@ void indexSources(workspace().sources).catch((error: unknown) => logError("sourc
 
 let currentScreen: Screen | null = null;
 
+/** Session chats, which can work on while another screen shows. */
+const sessionChats = makeSessionChats(renderer);
+
 /** How long quitting waits for a chat's last save. */
 const QUIT_SAVE_MS = 2000;
 
 async function quitApp(): Promise<void> {
   // Let the caller finish: a dialog that asked first still has itself to close.
   await Promise.resolve();
-  const saved = currentScreen?.dispose?.();
+  // The screen first: it leaves its chat, which is then closed with the ones left before it.
+  const saved = Promise.all([currentScreen?.dispose?.(), sessionChats.dispose()]);
   renderer.destroy();
   // The process takes a save still on its way with it.
-  if (saved) await Promise.race([saved, new Promise((resolve) => setTimeout(resolve, QUIT_SAVE_MS))]);
+  await Promise.race([saved, new Promise((resolve) => setTimeout(resolve, QUIT_SAVE_MS))]);
   log("app.quit");
   // Only if it is still running: a failed write switches logging off.
   if (logFile && loggingEnabled()) console.log(`Debug log: ${logFile}`);
@@ -237,6 +242,7 @@ async function showSettingsScreen(): Promise<void> {
       onSaved: async (next) => {
         await saveSettings(next);
         settings = next;
+        for (const chat of sessionChats.all()) chat.setModel(makeChatModel());
       },
       onBack: () => navigate(showMainMenu),
     }),
@@ -273,19 +279,10 @@ const reasoningEffort: ChatEffort = {
   },
 };
 
-function makeChatOptions(): {
-  provider: ChatProvider;
-  model: string;
-  modelInfo: Promise<ModelInfo | undefined>;
-  effort: ChatEffort;
-} {
+/** The model Settings name now. */
+function makeChatModel(): ChatModel {
   const { model } = resolveProvider(settings);
-  return {
-    provider: createProviderFromSettings(settings),
-    model,
-    modelInfo: fetchModelInfo(model),
-    effort: reasoningEffort,
-  };
+  return { provider: createProviderFromSettings(settings), model, modelInfo: fetchModelInfo(model) };
 }
 
 /**
@@ -317,7 +314,8 @@ async function showOneshotPlanner(): Promise<void> {
   const activeOneshot: ActiveOneshot = { current: null };
   const work = workspace();
   const screen = await makeChatScreen(renderer, {
-    ...makeChatOptions(),
+    ...makeChatModel(),
+    effort: reasoningEffort,
     title: DRAFTING_TABLE,
     showThinking: showsThinking(settings, "oneshot"),
     emptyHint:
@@ -351,6 +349,7 @@ async function showCampaignWorkspace(campaign: Campaign): Promise<void> {
       campaign: fresh,
       campaigns,
       onBack: () => navigate(() => showMainMenu("campaigns")),
+      sessionChats,
       makeSessionChat: (session, host) => makeCampaignSessionChat(work, fresh, session, host),
     }),
   );
@@ -366,7 +365,8 @@ async function makeCampaignSessionChat(
   // Made once per chat, outside loadTurnContext, so it remembers names across turns.
   const names = makeNames(settings);
   return makeChatScreen(renderer, {
-    ...makeChatOptions(),
+    ...makeChatModel(),
+    effort: reasoningEffort,
     title: sessionChatTitle(session),
     showThinking: showsThinking(settings, "campaign"),
     emptyHint:
@@ -385,11 +385,10 @@ async function makeCampaignSessionChat(
 }
 
 const campaignDialog = makeCampaignDialog(renderer, {
-  onSubmit: (input) => {
-    navigate(async () => {
-      const campaign = await createCampaign(workspace().campaigns, input);
-      await showCampaignWorkspace(campaign);
-    });
+  onSubmit: async (input) => {
+    const campaign = await createCampaign(workspace().campaigns, input);
+    // It exists now, so failing to open it is the menu's to say, not a reason to fill the form in again.
+    navigate(() => showCampaignWorkspace(campaign));
   },
   onCancel: () => currentScreen?.focus?.(),
 });

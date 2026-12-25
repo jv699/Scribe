@@ -54,8 +54,15 @@ export interface ChatDraft {
   set(text: string): void;
 }
 
-export interface ChatControllerOptions {
+/** What answers a chat's turns. */
+export interface ChatModel {
   provider: ChatProvider;
+  /** The model's ID, for a view to show until `modelInfo` gives its name. */
+  model?: string;
+  modelInfo?: Promise<ModelInfo | undefined>;
+}
+
+export interface ChatControllerOptions extends ChatModel {
   systemPrompt?: string;
   /** Non-empty tools run the agent loop; otherwise plain streaming. */
   tools?: AgentTool[];
@@ -69,7 +76,6 @@ export interface ChatControllerOptions {
   commands?: ChatCommand[];
   effort?: ChatEffort;
   showThinking?: boolean;
-  modelInfo?: Promise<ModelInfo | undefined>;
   /** The conversation was cleared: let go of whatever outside the chat belonged to it. */
   onClear?: () => void;
   /** `/back`. The owner decides what leaving means and calls `dispose`. */
@@ -126,6 +132,9 @@ export class ChatController {
   dialog: ChatDialog | null = null;
   showThinking: boolean;
   modelInfo: ModelInfo | undefined;
+  private using: ChatModel;
+  /** Set mid-turn: a turn ends on the model it began with. */
+  private nextModel: ChatModel | null = null;
   lastUsage: UsageInfo | null = null;
   cost = 0;
   /**
@@ -168,11 +177,40 @@ export class ChatController {
       ...(options.commands ?? []),
     ];
     this.detachAsk = options.ask?.attach((question) => this.presentQuestion(question));
-    void options.modelInfo?.then((info) => {
-      if (this.disposed) return;
+    this.using = options;
+    this.loadModelInfo();
+  }
+
+  /** The model in use, by ID. */
+  get model(): string | undefined {
+    return this.using.model;
+  }
+
+  /** Answer with another model from the next turn on. */
+  setModel(model: ChatModel): void {
+    if (this.busy) {
+      this.nextModel = model;
+      return;
+    }
+    this.nextModel = null;
+    this.using = model;
+    this.modelInfo = undefined;
+    this.loadModelInfo();
+    this.changed();
+  }
+
+  private loadModelInfo(): void {
+    const { using } = this;
+    void using.modelInfo?.then((info) => {
+      if (this.disposed || this.using !== using) return;
       this.modelInfo = info;
       this.changed();
     });
+  }
+
+  private endTurn(): void {
+    this.busy = false;
+    if (this.nextModel) this.setModel(this.nextModel);
   }
 
   /** Load the saved conversation. Call once, before showing the chat. */
@@ -231,6 +269,15 @@ export class ChatController {
 
   get isBusy(): boolean {
     return this.busy;
+  }
+
+  /**
+   * Whether loading the saved conversation again would show all there is here:
+   * no turn running, nothing unsaved, nothing in the prompt, and no notice at
+   * the end (a turn that failed says so only there).
+   */
+  get settled(): boolean {
+    return !this.busy && this.draft === "" && this.items.at(-1)?.kind !== "notice" && JSON.stringify(this.messages) === this.logged;
   }
 
   /** Whether a reply is still being written, so a view can hold back what needs all of it. */
@@ -588,8 +635,8 @@ export class ChatController {
       turnContext = (await this.options.loadTurnContext?.()) ?? {};
     } catch (error) {
       log("chat.turn-end", { outcome: "not-prepared", ms: since(started), ...errorFields(error) });
-      this.busy = false;
       this.preparingPrompt = false;
+      this.endTurn();
       if (this.disposed) return;
       this.setState("idle");
       // It would fail again, so nothing queued is sent: it goes back to the prompt in typed order.
@@ -620,7 +667,7 @@ export class ChatController {
       if (agentTools) {
         const result = await runAgent(
           {
-            provider: this.options.provider,
+            provider: this.using.provider,
             ...(systemPrompt !== undefined ? { systemPrompt } : {}),
             tools: agentTools,
             signal: abort.signal,
@@ -649,7 +696,7 @@ export class ChatController {
         const context: ChatMessage[] =
           systemPrompt && systemPrompt.trim() !== "" ? [{ role: "system", content: systemPrompt }, ...this.messages] : this.messages;
         this.beginThinking();
-        for await (const event of this.options.provider.streamChat(context, {
+        for await (const event of this.using.provider.streamChat(context, {
           signal: abort.signal,
           ...(reasoningEffort ? { reasoningEffort } : {}),
         })) {
@@ -684,7 +731,7 @@ export class ChatController {
       } catch (error) {
         this.saveFailed(error);
       }
-      this.busy = false;
+      this.endTurn();
       if (!this.disposed) {
         const next = this.takeQueue();
         // A provider that just failed would likely fail again, and a conversation changed

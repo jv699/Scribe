@@ -1,4 +1,5 @@
 import { baseName, ConflictError, dirName, joinPath, type ScribeFs } from "../platform/fs.ts";
+import { errorFields, log } from "../platform/logger.ts";
 import { parseFrontmatter, serializeFrontmatter, updateFrontmatterFile } from "./frontmatter.ts";
 import { sanitizeFolderName, today, uniqueName } from "./naming.ts";
 
@@ -103,13 +104,14 @@ export async function createCampaign(fs: ScribeFs, input: NewCampaign): Promise<
 
   const created = today();
   const markdown = buildCampaignMarkdown({ ...input, created, nextSession: 1 });
-  // campaign.md first: it is what makes the folder a campaign. If a later step
-  // fails (on the web each is a network request), the campaign is still listed
-  // and its missing folders are made when they're needed; folders written first
-  // would leave a hidden, nameless campaign that takes the name.
+  // campaign.md first: it is what makes the folder a campaign. Folders written
+  // first would leave a hidden, nameless one that takes the name.
   await fs.writeText(joinPath(dir, CAMPAIGN_FILE), markdown, { expected: null });
-  await fs.makeDir(joinPath(dir, "sessions"));
-  await fs.makeDir(joinPath(dir, ".scribe"));
+  // The campaign exists now, and its folders are made when they're needed. Failing
+  // here (on the web each is a network request) would have it created again.
+  for (const folder of ["sessions", ".scribe"]) {
+    await fs.makeDir(joinPath(dir, folder)).catch((error: unknown) => log("campaign.folder-failed", errorFields(error)));
+  }
 
   return {
     ...input,

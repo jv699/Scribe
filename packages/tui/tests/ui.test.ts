@@ -13,6 +13,7 @@ import { theme } from "../src/theme.ts";
 import { makeCampaignDialog } from "../src/components/campaign-dialog.ts";
 import { makeMainMenuScreen, type MainMenuView } from "../src/screens/main-menu.ts";
 import { makeCampaignWorkspaceScreen, sessionChatTitle } from "../src/screens/campaign-workspace.ts";
+import { makeSessionChats } from "../src/screens/session-chats.ts";
 import { makeChatScreen } from "../src/screens/chat.ts";
 import type { Screen } from "../src/screens/screen.ts";
 import type { ChatProvider } from "@scribe/core/provider/types.ts";
@@ -21,8 +22,6 @@ import { createSession, setSessionStatus } from "@scribe/core/store/sessions.ts"
 import { listCharacters } from "@scribe/core/store/characters.ts";
 import { showConfirmDialog } from "../src/components/confirm-dialog.ts";
 import { BoxRenderable, SelectRenderable, type Renderable } from "@opentui/core";
-import { makeAskChannel } from "@scribe/core/agent/ask.ts";
-import { resolveTools } from "@scribe/core/agent/tools/index.ts";
 import { makeNodeFs, type NodeFs } from "../src/platform/node-fs.ts";
 
 /**
@@ -82,6 +81,7 @@ async function showCampaignWorkspace(campaign: Campaign): Promise<void> {
       campaigns: fs,
       campaign: fresh,
       onBack: () => void showMainMenu("campaigns"),
+      sessionChats: makeSessionChats(renderer),
       makeSessionChat: (session, host) =>
         makeChatScreen(renderer, {
           provider,
@@ -104,11 +104,9 @@ beforeEach(async () => {
   ({ renderer, keys, captureCharFrame, cellAt, renderOnce } = await setupRenderer({ width: 100, height: 30 }));
 
   campaignDialog = makeCampaignDialog(renderer, {
-    onSubmit: (input) => {
-      void (async () => {
-        const campaign = await createCampaign(fs, input);
-        await showCampaignWorkspace(campaign);
-      })();
+    onSubmit: async (input) => {
+      const campaign = await createCampaign(fs, input);
+      void showCampaignWorkspace(campaign);
     },
     onCancel: () => currentScreen?.focus?.(),
   });
@@ -240,63 +238,6 @@ describe("campaign workspace flow", () => {
     expect((await loadCampaign(fs, campaign.dir))?.description).toBe("Original background");
   });
 
-  test.each(["working", "awaiting-answer"])("switching sessions clears a disposed chat's %s indicator", async (state) => {
-    const campaign = await createCampaign(fs, { name: "Activity", system: "", description: "" });
-    await createSession(fs, campaign, "First");
-    await createSession(fs, campaign, "Second");
-    let release!: () => void;
-    const pending = new Promise<void>((resolve) => { release = resolve; });
-    showScreen(await makeCampaignWorkspaceScreen(renderer, {
-      campaigns: fs,
-      campaign,
-      onBack: () => {},
-      makeSessionChat: (session, host) => {
-        const ask = makeAskChannel();
-        return makeChatScreen(renderer, {
-          ...host,
-          title: session.title,
-          ask,
-          tools: state === "awaiting-answer" ? resolveTools(["ask_user"], { ask }) : [],
-          provider: {
-            async *streamChat(messages) {
-              if (state === "awaiting-answer" && !messages.some((message) => message.role === "tool")) {
-                yield { type: "tool_call", toolCall: {
-                  index: 0, id: "question", name: "ask_user",
-                  arguments: JSON.stringify({ question: "Which road?", options: [{ label: "Forest" }, { label: "Coast" }] }),
-                } };
-                return;
-              }
-              await pending;
-              yield { type: "text", delta: "Finished" };
-            },
-          },
-        });
-      },
-    }));
-    try {
-      await keys.typeText("plan", 1);
-      keys.pressEnter();
-      await wait(40);
-      await renderOnce();
-      const indicator = state === "working" ? "…" : "?";
-      expect(captureCharFrame()).toContain(`${indicator} 002 Second`);
-      const lines = captureCharFrame().split("\n");
-      const y = lines.findIndex((line) => line.includes("001 First"));
-      await createMockMouse(renderer).click(lines[y]!.indexOf("001 First"), y);
-      await wait(40);
-      await renderOnce();
-      expect(captureCharFrame()).toContain("002 Second");
-      expect(captureCharFrame()).not.toContain(`${indicator} 002 Second`);
-      release();
-      await wait(40);
-      await renderOnce();
-      expect(captureCharFrame()).not.toContain(`${indicator} 002 Second`);
-    } finally {
-      release();
-      await wait(20);
-    }
-  });
-
   test("create campaign -> create session -> chat -> sidebar -> persistence", async () => {
     // Campaigns is the initially selected, live main-menu destination.
     keys.pressEnter();
@@ -389,6 +330,7 @@ describe("campaign workspace flow", () => {
         campaigns: fs,
         campaign: fresh,
         onBack: () => {},
+        sessionChats: makeSessionChats(renderer),
         makeSessionChat: async (session, host) => {
           opened.push(session.number);
           return makeChatScreen(renderer, {
@@ -447,6 +389,7 @@ describe("campaign workspace flow", () => {
         campaigns: fs,
         campaign,
         onBack: () => {},
+        sessionChats: makeSessionChats(renderer),
         makeSessionChat: async (session, host) => {
           if (session.number === 1) await wait(120);
           if (session.number === 2 && fastLoads++ > 0) await wait(10);
@@ -569,6 +512,7 @@ describe("campaign workspace flow", () => {
         campaigns: fs,
         campaign,
         onBack: () => {},
+        sessionChats: makeSessionChats(renderer),
         makeSessionChat: (session, host) => makeChatScreen(renderer, {
           provider: {
             async *streamChat() {
@@ -750,7 +694,7 @@ describe("dialogs", () => {
 });
 
 describe("campaign workspace failures", () => {
-  test("a failed session creation returns focus to the session menu", async () => {
+  test("a failed session creation keeps the form and its title, and cancelling returns focus to the session menu", async () => {
     const campaign = await createCampaign(fs, {
       name: "Broken Campaign",
       system: "5e",
@@ -767,7 +711,12 @@ describe("campaign workspace failures", () => {
     keys.pressEnter();
     await wait(100);
     await renderOnce();
-    expect(captureCharFrame()).toContain("Failed to create:");
+    expect(captureCharFrame()).toContain("sessions is not a safe directory.");
+    expect(captureCharFrame()).toContain("Lost Session");
+    keys.pressKey("ESCAPE");
+    await wait(60);
+    await renderOnce();
+    expect(captureCharFrame()).not.toContain("New Session 1");
 
     // Enter should operate the menu again, reopening the form. Previously the
     // hidden title input kept focus and swallowed it.
@@ -1023,6 +972,67 @@ describe("two-stage main menu", () => {
     expect(captureCharFrame().includes("New Campaign")).toBe(false);
     expect(captureCharFrame().includes("Create Campaign")).toBe(true);
     expect(captureCharFrame().includes("Drafting Table")).toBe(false);
+  });
+});
+
+describe("New Campaign", () => {
+  /** Fill the form in, then press Create. */
+  async function fillIn(name: string, background: string): Promise<void> {
+    campaignDialog.open();
+    await keys.typeText(name);
+    await keys.pressKeys(["TAB", "TAB"], 10);
+    await keys.typeText(background);
+    await keys.pressKeys(["TAB"], 10);
+    keys.pressEnter();
+    await wait(80);
+    await renderOnce();
+  }
+
+  test("a refused campaign keeps the form and what was typed, says why, and can be sent again", async () => {
+    await fillIn("Vale", "## The Vale");
+    const frame = captureCharFrame();
+    expect(frame).toContain("New Campaign");
+    expect(frame).toContain("## The Vale");
+    // The whole reason, though it is longer than the form is wide.
+    expect(frame.replace(/[^\w#.;-]+/g, " ")).toContain("Use ### or deeper headings within campaign content; ## headings separate campaign sections.");
+    expect(await listCampaigns(fs)).toEqual([]);
+
+    keys.pressKey("TAB", { shift: true });
+    keys.pressKey("HOME");
+    await keys.typeText("#");
+    await keys.pressKeys(["TAB"], 10);
+    keys.pressEnter();
+    await wait(150);
+    await renderOnce();
+    expect(captureCharFrame()).not.toContain("New Campaign");
+    expect((await listCampaigns(fs))[0]?.description).toBe("### The Vale");
+  });
+
+  test("a second press while it is being created doesn't make two", async () => {
+    let submits = 0;
+    let done!: () => void;
+    const dialog = makeCampaignDialog(renderer, {
+      onSubmit: () => {
+        submits++;
+        return new Promise<void>((resolve) => (done = resolve));
+      },
+      onCancel: () => {},
+    });
+    renderer.root.add(dialog.layer);
+    dialog.open();
+    await keys.typeText("Vale");
+    await keys.pressKeys(["TAB", "TAB", "TAB"], 10);
+    keys.pressEnter();
+    keys.pressEnter();
+    await wait(20);
+    expect(submits).toBe(1);
+    // Neither can it be cancelled half way.
+    keys.pressKey("ESCAPE");
+    await wait(60);
+    expect(dialog.layer.visible).toBe(true);
+    done();
+    await wait(20);
+    expect(dialog.layer.visible).toBe(false);
   });
 });
 

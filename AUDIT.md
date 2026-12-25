@@ -69,8 +69,8 @@ other findings are discussed once those have merged.
 | 1 | Storage | S2, S3, S4 (with part of S8 and S9) | Fixed |
 | 2 | Keys and `/clear` | M1, M2, C1 (with C2) | Fixed |
 | 3 | Save conflicts | S1, S5 | Fixed |
-| 4 | Terminal | X2, C3 | Next |
-| 5 | Web | W1, W2 | |
+| 4 | Terminal | X2, C3 | Fixed |
+| 5 | Web | W1, W2 | Next |
 
 PRs 1 to 3 go in order, since they share core files. 4 and 5 can run side by side.
 A lower finding joins one of these only when a High fix needs it.
@@ -95,7 +95,7 @@ Suggested order for the rest:
 | # | Finding | Impact | Effort | Evidence |
 |---|---|---|---|---|
 | X1 | **Terminal: an outside edit blocks campaign saves until the campaign is reopened.** The workspace keeps the campaign it loaded on opening (`tui/src/index.ts`, `showCampaignWorkspace`). After `campaign.md` changes elsewhere, Story and Settings show the old text and refuse every save with "reload before saving", but the terminal has no reload. The web re-reads when a view opens and offers Reload (`web/src/campaign/panes.ts`). Fix: move re-read and conflict handling into core and use it in both. | Medium | M | Reproduced in the real screens |
-| X2 | **Terminal: a refused New Campaign loses what was typed.** The dialog closes before the campaign is created (`tui/src/components/campaign-dialog.ts`, `submit`), so a background with a `##` heading is refused and the text is gone. The web form stays open. Fix: close only on success. | High | S | Reproduced in the real app by the reviewer; store refusal rerun by the lead |
+| X2 | **Terminal: a refused New Campaign loses what was typed.** The dialog closes before the campaign is created (`tui/src/components/campaign-dialog.ts`, `submit`), so a background with a `##` heading is refused and the text is gone. The web form stays open. **Fixed (PR 4):** the form closes only once the campaign exists; until then it keeps what was typed and says why. New Session shares the form and the fault, and got the same fix. | High | S | Reproduced in the real app; now tested, and checked there |
 | X3 | **Web: `/thinking` sticks after a failed save.** `ThinkingSetting.set` promises the change holds until restart even when saving fails. The terminal does that; the web's `updateSettings` (`web/src/ui/App.tsx`) applies only what was saved, so the notice is wrong and the next `/thinking` changes nothing. | Low | S | Reproduced with the real command and each app's `set` logic copied |
 | X4 | **Conflicts are recognized by wording.** Three store checks throw a plain `Error` saying "changed on disk; reload before" (`store/campaigns.ts`, `store/characters.ts`), and the web matches that text with a regular expression. Fix: throw `ConflictError` and drop the second `isConflict`. Needed before X1. | Medium | S | Read |
 | X5 | **Terminal: leaving the Drafting Table doesn't say the conversation will be lost.** The web asks in those words; the terminal says only "Press Escape again to go back". | Low | S | Read |
@@ -135,7 +135,7 @@ with a scripted model.
 |---|---|---|---|---|
 | C1 | **After `/clear`, `/save` writes the new plan over the old one.** The active plan lives beside the controller, and nothing resets it on a clear. Plan an abbey, save, clear, plan a heist, save: `abbey.md` holds the heist, with no copy of the abbey. Both apps. **Fixed (PR 2):** the controller reports a clear (`onClear`), and both Drafting Tables drop the active plan and its title through `setActivePlan`. | High | S | Reproduced; now tested, and checked in both apps with a scripted model |
 | C2 | **Web: confirming Clear after sending a message brings the history back.** The prompt stays usable under the Clear question. When the turn ends, the old conversation is saved again and the screen shows nothing. **Fixed (PR 2):** the controller refuses to clear while a turn runs. It joined C1 because a turn finishing after a clear could make its plan the active one again. | Medium | S | Controller reproduced, now tested; web screen read |
-| C3 | **Terminal: reopening a session before its turn finishes can lose the result.** The reopened chat never learns the old turn saved, so its next save replaces the reply. Since PR 3 that save is refused and the chat asks to be reloaded, so nothing is lost silently; staying connected to the running turn is still to do. See decision D4. | High | M | Reproduced |
+| C3 | **Terminal: reopening a session before its turn finishes can lose the result.** The reopened chat never learns the old turn saved, so its next save replaces the reply. **Fixed (PR 3 and PR 4):** PR 3 has that save refused. Now a session chat left while Scribe is working or waiting on an answer is kept (`tui/src/screens/session-chats.ts`) and is what the session opens on, as D4 says. | High | M | Reproduced; now tested, and checked in the real app with a scripted model |
 | C4 | **The controller has a second way to run a turn that no app uses.** The plain path (no tools) runs only in tests, so turn changes are made twice. Fixed prompt options have one user, the terminal Drafting Table, which therefore misses edited instructions until reopened. Fix: one way in, `loadTurnContext`. | Medium | M | Read |
 | C5 | **An empty or cut-off reply counts as finished.** Nothing reads `finish_reason`. An empty reply shows nothing, is saved, and is sent with every later request; a cut-off one looks complete, and ScribeBench marks it done. Fix: a typed error for an empty reply, and a mark on a cut-off one. | Medium | M | Reproduced; that some providers refuse empty messages is assumed |
 | C6 | **Whether a tool failed is read from its text,** in `loop.ts` and `headless.ts`, and `export_pdf` hides its failures from it. Fix: pass the outcome from the loop. | Low | S | Read |
@@ -216,10 +216,11 @@ until the High findings are merged.
 - **D8 (W1). Decided.** When the sign-in expires with unsaved text: keep the page up for
   copying (recommended), but clear it at once after a sign-out in another tab,
   since that may be a shared computer.
-- **D9.** A prompt typed but not sent is lost on leaving a web chat. Keep it for
-  the session in memory (recommended), or leave it.
-- **D10.** Ctrl+C in the terminal while a reply is running behind another view
-  quits at once. Ask first, as ScribeBench does (recommended), or leave it.
+- **D9.** A prompt typed but not sent is lost on leaving a web chat, or an idle
+  terminal one. Keep it for the session in memory (recommended), or leave it.
+- **D10.** Ctrl+C in the terminal while a reply is running behind another view, or
+  since PR 4 in a session that isn't open, quits at once. Ask first, as
+  ScribeBench does (recommended), or leave it.
 - **D11 (S1). Decided.** When the web picks up other devices' changes: on opening a
   campaign or the Drafting Table (recommended), or only with a Refresh button.
 - **D12 (N1).** Session reporting: correct the README now and design its return
