@@ -195,17 +195,18 @@ export async function makeChatScreen(renderer: CliRenderer, options: ChatScreenO
       transcript.setShowReasoning(showsThinking);
     }
     const rows = chat.rows();
-    if (rows.length === 0) {
-      transcript.reset();
-      pinned.clear();
-      live.clear();
-    }
     const shown = new Set(rows);
     for (const [item, row] of live) {
       if (shown.has(item)) continue;
       row.remove();
       live.delete(item);
       pinned.delete(item);
+    }
+    // Settled rows never go one by one: the conversation was cleared or reloaded.
+    if (rows.length === 0 || [...pinned].some((item) => !shown.has(item))) {
+      transcript.reset();
+      pinned.clear();
+      live.clear();
     }
     const messages: ChatMessage[] = [];
     for (const item of rows) {

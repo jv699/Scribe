@@ -25,6 +25,12 @@ export interface ActiveOneshot {
   onChange?: (oneshot: SavedOneshot | null) => void;
 }
 
+/**
+ * Session notes as the model last saw them, by the session's path: what
+ * `update_session_notes` checks the file against before replacing it.
+ */
+export type SeenNotes = Map<string, string>;
+
 /** Fields are optional so context-free tools can resolve without a campaign. */
 export interface ToolContext {
   /**
@@ -35,6 +41,8 @@ export interface ToolContext {
   workspace?: Workspace;
   campaign?: Campaign;
   session?: Session;
+  /** What the prompt already showed of the notes. Omitted, nothing: `resolveTools` starts one. */
+  seenNotes?: SeenNotes;
   activeOneshot?: ActiveOneshot;
   defaultSystem?: string;
   /** Without a channel, ask_user is omitted. */

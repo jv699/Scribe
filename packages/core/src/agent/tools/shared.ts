@@ -52,6 +52,11 @@ export function setActivePlan(active: ActiveOneshot, plan: SavedOneshot | null):
   active.onChange?.(plan);
 }
 
+/** A write refused because the user, or another chat, edited the file after the model last read it. */
+export function changedSinceRead(what: string, readTool: string): string {
+  return `(not written: ${what} changed since your last read. Read again with ${readTool}, keep what was changed, and then write)`;
+}
+
 /** The Drafting Table's active plan, or why there isn't one to act on. */
 export type ActivePlan =
   | { ok: true; plan: SavedOneshot }

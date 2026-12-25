@@ -6,7 +6,7 @@ import { baseName, type ScribeFs, type Workspace } from "../platform/fs.ts";
 import type { Campaign } from "../store/campaigns.ts";
 import { listCharacters } from "../store/characters.ts";
 import { loadInstructions, loadOneshotInstructions, loadPromptOverride } from "../store/instructions.ts";
-import { readSessionNotes, type Session } from "../store/sessions.ts";
+import type { Session } from "../store/sessions.ts";
 import type { Settings } from "../store/settings.ts";
 import { listSources } from "../store/sources.ts";
 import {
@@ -114,10 +114,11 @@ export async function buildPlanningSystemPrompt(
   workspace: Workspace,
   campaign: Campaign,
   session: Session,
+  /** The session's notes as they are now; its caller also tells the tools what the prompt shows. */
+  notes: string,
   settings: Settings,
 ): Promise<string> {
   const { base, sources, instructions } = await campaignLayers(workspace, settings, true);
-  const notes = await readSessionNotes(workspace.campaigns, session);
 
   return `${base}${await campaignSection(workspace.campaigns, campaign)}${sources}
 

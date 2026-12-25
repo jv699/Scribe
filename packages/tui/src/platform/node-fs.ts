@@ -194,9 +194,16 @@ export function makeNodeFs(root: string, options: NodeFsOptions = {}): NodeFs {
       }
       try {
         // One descriptor for the check and the write: nothing can be swapped in between.
-        if (versionOf(await file.readFile()) !== opts.expected) throw new ConflictError(`${name} changed since it was read`);
-        await file.truncate(0);
-        await writeAll(file, bytes, name);
+        const before = await file.readFile();
+        if (versionOf(before) !== opts.expected) throw new ConflictError(`${name} changed since it was read`);
+        try {
+          await file.truncate(0);
+          await writeAll(file, bytes, name);
+        } catch (error) {
+          // A full disk, say. What was there still fits; if even this fails, the first error is the one to tell.
+          await file.truncate(0).then(() => writeAll(file, before, name)).catch(() => {});
+          throw error;
+        }
         return versionOf(bytes);
       } finally {
         await file.close();

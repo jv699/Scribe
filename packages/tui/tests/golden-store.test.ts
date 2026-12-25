@@ -19,9 +19,9 @@ import {
   replaceStorySoFar,
   updateCampaignDetails,
 } from "@scribe/core/store/campaigns.ts";
-import { createSession, setSessionStatus, trashSession, writeSessionNotes } from "@scribe/core/store/sessions.ts";
+import { createSession, readSessionNotes, setSessionStatus, trashSession, writeSessionNotes } from "@scribe/core/store/sessions.ts";
 import { createCharacter, trashCharacter, updateCharacter } from "@scribe/core/store/characters.ts";
-import { saveChatLog } from "@scribe/core/store/chat-log.ts";
+import { openChatLog } from "@scribe/core/store/chat-log.ts";
 import { findOneshot, saveOneshot, writeOneshot, writeOneshotMap, writeOneshotPdf } from "@scribe/core/store/oneshots.ts";
 import { createBenchRunFolder, writeBenchResult } from "@scribe/core/store/bench.ts";
 import { renderPlanPdf } from "@scribe/core/pdf.ts";
@@ -91,7 +91,7 @@ async function campaignOperations(): Promise<void> {
   await createCampaign(fs, { name: "Curse of Strahd", system: "D&D 5e", description: "" });
   const first = await createSession(fs, campaign, "Death House");
   const second = await createSession(fs, campaign, "The Village of Barovia!");
-  await writeSessionNotes(fs, first, "# Death House\n\n## Plan\n\nThe house waits.\n\n## Outcome\n");
+  await writeSessionNotes(fs, first, "# Death House\n\n## Plan\n\nThe house waits.\n\n## Outcome\n", await readSessionNotes(fs, first));
   await setSessionStatus(fs, first, "ready");
   const expected = {
     name: campaign.name,
@@ -115,7 +115,7 @@ async function campaignOperations(): Promise<void> {
   await updateCharacter(fs, campaign, mara, { name: "Mara Voss", className: "Knight", description: "### Bond\n\nProtects the heir." });
   await trashCharacter(fs, campaign, twin);
 
-  await saveChatLog(fs, campaign.dir, 1, "plan", [
+  await openChatLog(fs, campaign.dir, 1, "plan").save([
     { role: "user", content: "Plan the house — with ünïcödé." },
     {
       role: "assistant",
@@ -126,7 +126,7 @@ async function campaignOperations(): Promise<void> {
     { role: "tool", tool_call_id: "c1", content: "# Death House" },
     { role: "assistant", content: "Done." },
   ]);
-  await saveChatLog(fs, campaign.dir, 2, "report", []);
+  await openChatLog(fs, campaign.dir, 2, "report").save([]);
 }
 
 async function oneshotOperations(): Promise<void> {

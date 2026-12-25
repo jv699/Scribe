@@ -2,7 +2,7 @@ import { baseName, dirName, joinPath, type ScribeFs } from "../platform/fs.ts";
 import { log } from "../platform/logger.ts";
 import { chatLogPath, type ChatLogMode } from "./chat-log.ts";
 import { markdownNames, moveToTrash, readMarkdownFiles } from "./files.ts";
-import { parseFrontmatter, serializeFrontmatter, updateFrontmatterFile } from "./frontmatter.ts";
+import { parseFrontmatter, replaceBody, serializeFrontmatter, updateFrontmatterFile } from "./frontmatter.ts";
 import { createUniqueMarkdown, slugify, today } from "./naming.ts";
 import { assertCampaignFolder, claimSessionNumber, type Campaign } from "./campaigns.ts";
 
@@ -99,8 +99,12 @@ export async function readSessionNotes(fs: ScribeFs, session: Session): Promise<
   return parseFrontmatter(read.text).body;
 }
 
-export async function writeSessionNotes(fs: ScribeFs, session: Session, body: string): Promise<void> {
-  await updateFrontmatterFile(fs, session.path, (data) => ({ data, body }));
+/**
+ * Replace the notes, if they are still `seen`, the ones last read (a
+ * `ConflictError` otherwise). Returns the notes as they now read.
+ */
+export async function writeSessionNotes(fs: ScribeFs, session: Session, body: string, seen: string): Promise<string> {
+  return (await replaceBody(fs, session.path, body, seen)).body;
 }
 
 /**

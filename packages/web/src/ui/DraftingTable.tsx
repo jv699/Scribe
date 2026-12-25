@@ -20,6 +20,7 @@ import { oneshotCompletions } from "@scribe/core/completions.ts";
 import { errorMessage } from "@scribe/core/format.ts";
 import { findOneshot, listOneshots, readOneshotMap, trashOneshot, type SavedOneshot } from "@scribe/core/store/oneshots.ts";
 import type { ChatController } from "@scribe/core/chat/controller.ts";
+import { refreshProblem } from "../campaign/panes.ts";
 import { oneshotLeaveQuestions, type LeaveCheck } from "../chat/leave.ts";
 import type { OpenedSpace } from "../storage.ts";
 import { MARKDOWN_COMPONENTS } from "./Chat.tsx";
@@ -73,8 +74,14 @@ export function DraftingTable({ space, settings, updateSettings, modelProblem, c
   }, [fs]);
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    void (async () => {
+      await load();
+      // Then again with what other devices did since the account was last listed.
+      const problem = await refreshProblem(space);
+      await load();
+      if (problem) setListError(problem);
+    })();
+  }, [load, space]);
 
   /** Pick from the sidebar: a plan by slug, or null for the conversation. */
   const read = (slug: string | null) => {

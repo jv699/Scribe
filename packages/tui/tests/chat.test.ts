@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { createMockKeys, type TestRenderer } from "@opentui/core/testing";
 import { setupRenderer, wait } from "./helpers/renderer.ts";
 import { BoxRenderable, MarkdownRenderable, TextareaRenderable, type Renderable } from "@opentui/core";
+import { openChatLog } from "@scribe/core/store/chat-log.ts";
+import { makeMemoryWorkspace } from "@scribe/core/testing/memory-fs.ts";
 import type { ChatEffort, ChatLogStore } from "@scribe/core/chat/controller.ts";
 import { makeChatScreen, type ChatScreen } from "../src/screens/chat.ts";
 import type { Screen } from "../src/screens/screen.ts";
@@ -366,16 +368,12 @@ describe("chat screen", () => {
   });
 
   describe("leaving while a tool runs", () => {
-    /** A log as a session has it: one conversation, whichever chat saves it. */
-    function sharedLog(): ChatLogStore & { messages: ChatMessage[] } {
-      const log = {
-        messages: [] as ChatMessage[],
-        load: async () => structuredClone(log.messages),
-        save: async (messages: ChatMessage[]) => {
-          log.messages = structuredClone(messages);
-        },
-      };
-      return log;
+    /** A session's saved conversation; `open` gives each chat its own hold on it, as opening the session does. */
+    async function sharedLog(): Promise<{ open: () => ChatLogStore; messages: () => Promise<ChatMessage[]> }> {
+      const { campaigns } = makeMemoryWorkspace();
+      await campaigns.makeDir("CoS");
+      const open = () => openChatLog(campaigns, "CoS", 1, "plan");
+      return { open, messages: () => open().load() };
     }
 
     /** A chat left while its tool is held; `finish` lets the turn end. */
@@ -416,15 +414,16 @@ describe("chat screen", () => {
     const contents = (messages: ChatMessage[]): string[] => messages.map((message) => message.content);
 
     test("closing the chat says when what it did so far is saved, without waiting for the turn", async () => {
-      const log = sharedLog();
+      const log = await sharedLog();
       let land = (): void => {};
       const landing = new Promise<void>((resolve) => (land = resolve));
+      const opened = log.open();
       const store: ChatLogStore = {
-        load: log.load,
+        load: opened.load,
         save: async (messages) => {
           const copy = structuredClone(messages);
           await landing;
-          await log.save(copy);
+          await opened.save(copy);
         },
       };
       const provider: ChatProvider = {
@@ -442,43 +441,66 @@ describe("chat screen", () => {
       const closed = chat.dispose?.();
       renderer.root.remove(chat.node);
       chat.node.destroyRecursively();
-      expect(log.messages).toEqual([]);
+      expect(await log.messages()).toEqual([]);
       land();
       await closed;
-      expect(contents(log.messages)).toEqual(["plan it", "Half a"]);
+      expect(contents(await log.messages())).toEqual(["plan it", "Half a"]);
     });
 
     test("the turn's outcome is saved once it finishes", async () => {
-      const log = sharedLog();
-      const { finish } = await leaveMidTool(log);
+      const log = await sharedLog();
+      const { finish } = await leaveMidTool(log.open());
       // Resumable even if the app quits now: the call has a result.
-      expect(contents(log.messages)).toEqual(["plan it", "", CALL_UNFINISHED]);
+      expect(contents(await log.messages())).toEqual(["plan it", "", CALL_UNFINISHED]);
       await finish();
-      expect(contents(log.messages)).toEqual(["plan it", "", "wrote the notes", "Notes updated."]);
+      expect(contents(await log.messages())).toEqual(["plan it", "", "wrote the notes", "Notes updated."]);
     });
 
     test("it never replaces what was said in the session since", async () => {
-      const log = sharedLog();
-      const { finish } = await leaveMidTool(log);
-      current = await makeChatScreen(renderer, { provider: okProvider, chatLog: log, onBack: () => {} });
+      const log = await sharedLog();
+      const { finish } = await leaveMidTool(log.open());
+      current = await makeChatScreen(renderer, { provider: okProvider, chatLog: log.open(), onBack: () => {} });
       renderer.root.add(current.node);
       current.focus?.();
       await keys.typeText("back again");
       keys.pressEnter();
       await wait();
       await finish();
-      expect(contents(log.messages)).toEqual(["plan it", "", CALL_UNFINISHED, "back again", "Hello world"]);
+      expect(contents(await log.messages())).toEqual(["plan it", "", CALL_UNFINISHED, "back again", "Hello world"]);
+    });
+
+    test("a conversation changed there meanwhile is shown as it is now after /reload, notices gone", async () => {
+      const log = await sharedLog();
+      current = await makeChatScreen(renderer, { provider: okProvider, chatLog: log.open(), onBack: () => {} });
+      renderer.root.add(current.node);
+      current.focus?.();
+      await log.open().save([{ role: "user", content: "from the other window" }]);
+      await keys.typeText("from here");
+      keys.pressEnter();
+      await wait();
+      expect(captureCharFrame()).toContain("changed somewhere else");
+      await keys.typeText("/reload");
+      keys.pressEnter();
+      await wait();
+      const frame = captureCharFrame();
+      expect(frame).toContain("from the other window");
+      expect(frame).not.toContain("from here");
+      expect(frame).not.toContain("changed somewhere else");
+      await keys.typeText("and on");
+      keys.pressEnter();
+      await wait();
+      expect(contents(await log.messages())).toEqual(["from the other window", "and on", "Hello world"]);
     });
 
     test("only looking at the session again doesn't undo it", async () => {
-      const log = sharedLog();
-      const { finish } = await leaveMidTool(log);
-      current = await makeChatScreen(renderer, { provider: okProvider, chatLog: log, onBack: () => {} });
+      const log = await sharedLog();
+      const { finish } = await leaveMidTool(log.open());
+      current = await makeChatScreen(renderer, { provider: okProvider, chatLog: log.open(), onBack: () => {} });
       await finish();
       current.dispose?.();
       current = null;
       await wait();
-      expect(contents(log.messages)).toEqual(["plan it", "", "wrote the notes", "Notes updated."]);
+      expect(contents(await log.messages())).toEqual(["plan it", "", "wrote the notes", "Notes updated."]);
     });
   });
 

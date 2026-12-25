@@ -1,5 +1,6 @@
+import { isConflict } from "../../platform/fs.ts";
 import { writeSessionNotes } from "../../store/sessions.ts";
-import { findSession, numberArg, stringArg } from "./shared.ts";
+import { changedSinceRead, findSession, numberArg, stringArg } from "./shared.ts";
 import type { ToolSpec } from "./types.ts";
 
 export const updateSessionNotesTool: ToolSpec = {
@@ -11,7 +12,7 @@ export const updateSessionNotesTool: ToolSpec = {
     function: {
       name: "update_session_notes",
       description:
-        "Replace the planning notes (markdown body) of a session by its number. Use this to draft or refine the session plan the user will run at the table.",
+        "Replace the planning notes (markdown body) of a session by its number. Notes changed since you last read them are not replaced: read them again and keep what was changed. Use this to draft or refine the session plan the user will run at the table.",
       parameters: {
         type: "object",
         properties: {
@@ -22,8 +23,8 @@ export const updateSessionNotesTool: ToolSpec = {
       },
     },
   },
-  create({ campaign, workspace }) {
-    if (!campaign || !workspace) return null;
+  create({ campaign, workspace, seenNotes }) {
+    if (!campaign || !workspace || !seenNotes) return null;
     const { campaigns } = workspace;
     return {
       definition: updateSessionNotesTool.definition,
@@ -32,7 +33,16 @@ export const updateSessionNotesTool: ToolSpec = {
         if (content.trim() === "") return "(content cannot be empty)";
         const session = await findSession(campaigns, campaign.dir, numberArg(args, "number"));
         if (!session) return "(session not found)";
-        await writeSessionNotes(campaigns, session, content);
+        const seen = seenNotes.get(session.path);
+        if (seen === undefined) {
+          return `(not written: read session ${session.number} with read_session_notes first, so nothing in its notes is lost)`;
+        }
+        try {
+          seenNotes.set(session.path, await writeSessionNotes(campaigns, session, content, seen));
+        } catch (error) {
+          if (isConflict(error)) return changedSinceRead(`the notes of session ${session.number}`, "read_session_notes");
+          throw error;
+        }
         return `Updated notes for session ${session.number} ("${session.title}").`;
       },
     };

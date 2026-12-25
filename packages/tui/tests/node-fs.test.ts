@@ -1,6 +1,6 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { chmod, lstat, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, mkdtemp, open, readFile, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { ConflictError, UnsafePathError } from "@scribe/core/platform/fs.ts";
@@ -44,6 +44,31 @@ describe("node ScribeFs", () => {
 
   afterEach(async () => {
     await rm(dir, { recursive: true, force: true });
+  });
+
+  test("a check-and-write that fails part way leaves the file as it was, so it can be tried again", async () => {
+    const version = await fs.writeText("log.jsonl", "what was there", { expected: null });
+    const handle = await open(join(root, "log.jsonl"));
+    const prototype = Object.getPrototypeOf(handle) as typeof handle;
+    await handle.close();
+    const real = prototype.write as (...args: unknown[]) => Promise<unknown>;
+    let writes = 0;
+    // The disk fills after five bytes.
+    const write = spyOn(prototype, "write").mockImplementation(function (this: unknown, ...args: unknown[]) {
+      writes++;
+      if (writes === 1) return real.call(this, args[0], 0, 5, 0);
+      if (writes === 2) return Promise.reject(new Error("ENOSPC: no space left on device"));
+      return real.apply(this, args);
+    } as never);
+    try {
+      await expect(fs.writeText("log.jsonl", "something longer than before", { expected: version })).rejects.toThrow("ENOSPC");
+    } finally {
+      write.mockRestore();
+    }
+    expect(writes).toBe(3);
+    expect(await fs.readText("log.jsonl")).toEqual({ text: "what was there", version });
+    await fs.writeText("log.jsonl", "tried again", { expected: version });
+    expect(await readFile(join(root, "log.jsonl"), "utf8")).toBe("tried again");
   });
 
   describe("a symlink at a file's name", () => {

@@ -16,8 +16,8 @@ import type { MarkdownRenderer } from "./pdf.ts";
 import type { ChatLogStore } from "./chat/controller.ts";
 import type { Workspace } from "./platform/fs.ts";
 import { loadCampaign, type Campaign } from "./store/campaigns.ts";
-import { loadChatLog, saveChatLog } from "./store/chat-log.ts";
-import type { Session } from "./store/sessions.ts";
+import { openChatLog } from "./store/chat-log.ts";
+import { readSessionNotes, type Session } from "./store/sessions.ts";
 import type { Settings } from "./store/settings.ts";
 
 export interface AgentSetup {
@@ -76,12 +76,14 @@ export async function sessionSetup(
   deps: SetupDeps,
 ): Promise<AgentSetup> {
   const fresh = (await loadCampaign(workspace.campaigns, campaign.dir)) ?? campaign;
+  const notes = await readSessionNotes(workspace.campaigns, session);
   return {
-    systemPrompt: unattendedIfNoAsk(await buildPlanningSystemPrompt(workspace, fresh, session, settings), deps),
+    systemPrompt: unattendedIfNoAsk(await buildPlanningSystemPrompt(workspace, fresh, session, notes, settings), deps),
     tools: toolsFor("planning", {
       campaign: fresh,
       workspace,
       session,
+      seenNotes: new Map([[session.path, notes]]),
       defaultSystem: fresh.system,
       names: deps.names,
       ...(deps.ask ? { ask: deps.ask } : {}),
@@ -94,15 +96,15 @@ function unattendedIfNoAsk(prompt: string, deps: SetupDeps): string {
   return deps.ask ? prompt : `${prompt.trimEnd()}\n\n${UNATTENDED_RULES}`;
 }
 
-/** A session's planning conversation on disk. Loading it also tells `names` what it already offered. */
+/** A session's planning conversation on disk, for one open chat (see `openChatLog`). Loading it also tells `names` what it already offered. */
 export function sessionChatLog(workspace: Workspace, campaign: Campaign, session: Session, names: NameService): ChatLogStore {
-  const campaigns = workspace.campaigns;
+  const chatLog = openChatLog(workspace.campaigns, campaign.dir, session.number, "plan");
   return {
     load: async () => {
-      const messages = await loadChatLog(campaigns, campaign.dir, session.number, "plan");
+      const messages = await chatLog.load();
       names.exclude(namesInConversation(messages));
       return messages;
     },
-    save: (messages) => saveChatLog(campaigns, campaign.dir, session.number, "plan", messages),
+    save: chatLog.save,
   };
 }
