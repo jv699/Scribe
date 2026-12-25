@@ -73,11 +73,17 @@ interface StreamChoice {
     content?: string;
     tool_calls?: (RawToolCall & { index?: number | null })[];
   };
+  finish_reason?: string | null;
 }
 
-/** A message as it goes out: reasoning is for showing, and is never sent back. */
-function toWire({ reasoning: _reasoning, ...message }: ChatMessage): Omit<ChatMessage, "reasoning"> {
+/** A message as it goes out: its reasoning and how it ended are for showing, and are never sent back. */
+function toWire({ reasoning: _reasoning, cutOff: _cutOff, ...message }: ChatMessage): Omit<ChatMessage, "reasoning" | "cutOff"> {
   return message;
+}
+
+/** Conversations saved before empty replies were refused can hold one, and some providers refuse a request with it. */
+function saysSomething(message: ChatMessage): boolean {
+  return message.role !== "assistant" || message.content.trim() !== "" || !!message.tool_calls?.length;
 }
 
 interface RawToolCall {
@@ -157,13 +163,15 @@ function* parseSSE(event: string, indexOf: ReturnType<typeof makeCallIndexer>): 
     } catch {
       continue; // Malformed keep-alives and partial lines.
     }
-    const delta = json?.choices?.[0]?.delta;
+    const choice = json?.choices?.[0];
+    const delta = choice?.delta;
     const reasoning = reasoningText(delta);
     if (reasoning) yield { type: "reasoning", delta: reasoning };
     if (delta?.content) yield { type: "text", delta: delta.content };
     for (const tc of delta?.tool_calls ?? []) {
       yield { type: "tool_call", toolCall: toToolCallDelta(indexOf(tc), tc) };
     }
+    if (choice?.finish_reason) yield { type: "finish", reason: choice.finish_reason };
     // Providers may report usage on a final chunk without choices.
     if (json?.usage) yield { type: "usage", usage: toUsageInfo(json.usage) };
     throwReportedError(json?.error);
@@ -273,7 +281,7 @@ export function createOpenAIProvider(options: OpenAIProviderOptions): ChatProvid
     async *streamChat(messages: ChatMessage[], chatOptions?: ChatOptions): AsyncGenerator<ChatEvent> {
       const body: Record<string, unknown> = {
         model: options.model,
-        messages: messages.map(toWire),
+        messages: messages.filter(saysSomething).map(toWire),
         stream: true,
         // Unsupported compatible providers ignore this field.
         stream_options: { include_usage: true },
@@ -331,17 +339,19 @@ export function createOpenAIProvider(options: OpenAIProviderOptions): ChatProvid
         } else {
           // Support older endpoints and proxies without SSE.
           const json = (await response.json()) as {
-            choices?: { message?: RawReasoning & { content?: string; tool_calls?: RawToolCall[] } }[];
+            choices?: { message?: RawReasoning & { content?: string; tool_calls?: RawToolCall[] }; finish_reason?: string | null }[];
             usage?: RawUsage;
             error?: unknown;
           };
-          const message = json.choices?.[0]?.message;
+          const choice = json.choices?.[0];
+          const message = choice?.message;
           const reasoning = reasoningText(message);
           if (reasoning) yield { type: "reasoning", delta: reasoning };
           if (message?.content) yield { type: "text", delta: message.content };
           for (const [index, tc] of (message?.tool_calls ?? []).entries()) {
             yield { type: "tool_call", toolCall: toToolCallDelta(index, tc) };
           }
+          if (choice?.finish_reason) yield { type: "finish", reason: choice.finish_reason };
           if (json.usage) yield { type: "usage", usage: toUsageInfo(json.usage) };
           throwReportedError(json.error);
         }

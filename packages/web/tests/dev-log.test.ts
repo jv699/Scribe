@@ -135,9 +135,9 @@ describe("what the web app logs", () => {
     while (chat.isBusy) await Bun.sleep(1);
     await chat.stop();
 
-    expect(events().map((event) => event["event"])).toEqual(["chat.turn-start", "chat.turn-end", "chat.save-failed", "chat.save-failed"]);
-    expect(events()[1]).toMatchObject({ outcome: "done", messages: 2 });
-    expect(events()[3]).toMatchObject({ leaving: true, errorName: "Error" });
+    expect(events().map((event) => event["event"])).toEqual(["chat.turn-start", "agent.turn", "chat.turn-end", "chat.save-failed", "chat.save-failed"]);
+    expect(events()[2]).toMatchObject({ outcome: "done", messages: 2 });
+    expect(events()[4]).toMatchObject({ leaving: true, errorName: "Error" });
     expect(lines.join("")).not.toMatch(/vampire|Strahd/);
   });
 });

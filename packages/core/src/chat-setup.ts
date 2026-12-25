@@ -82,7 +82,6 @@ export async function sessionSetup(
     tools: toolsFor("planning", {
       campaign: fresh,
       workspace,
-      session,
       seenNotes: new Map([[session.path, notes]]),
       defaultSystem: fresh.system,
       names: deps.names,

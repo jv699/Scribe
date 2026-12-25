@@ -624,6 +624,37 @@ describe("imperfect replies", () => {
   const sse = (...payloads: unknown[]): string => payloads.map((p) => `data: ${JSON.stringify(p)}\n\n`).join("");
   const text = (content: string) => ({ choices: [{ delta: { content } }] });
   const calls = (...tool_calls: unknown[]) => ({ choices: [{ delta: { tool_calls } }] });
+
+  test("why a reply ended is passed on, streamed or whole, once", async () => {
+    const chunk = (finish_reason: string | null, content = "") => ({ choices: [{ delta: { content }, finish_reason }] });
+    const finish: ChatEvent = { type: "finish", reason: "length" };
+    expect((await reply(sse(chunk(null, "Act"), chunk("length")))).events).toEqual([{ type: "text", delta: "Act" }, finish]);
+    server?.stop(true);
+    const whole = { choices: [{ message: { content: "Act" }, finish_reason: "length" }] };
+    expect((await reply(JSON.stringify(whole), "application/json")).events).toEqual([{ type: "text", delta: "Act" }, finish]);
+  });
+
+  test("empty replies in an old conversation, and how a reply ended, are never sent", async () => {
+    let sent: ChatMessage[] = [];
+    server = Bun.serve({
+      port: 0,
+      fetch: async (request) => {
+        sent = ((await request.json()) as { messages: ChatMessage[] }).messages;
+        return new Response(sse(text("ok")), { headers: { "content-type": "text/event-stream" } });
+      },
+    });
+    const provider = createOpenAIProvider({ baseUrl: `http://localhost:${server.port}/v1`, model: "m", apiKey: "k" });
+    const call: ChatMessage = { role: "assistant", content: "", tool_calls: [{ id: "c", type: "function", function: { name: "t", arguments: "" } }] };
+    const result: ChatMessage = { role: "tool", tool_call_id: "c", content: "" };
+    for await (const _ of provider.streamChat([
+      { role: "user", content: "one" },
+      { role: "assistant", content: " " },
+      { role: "assistant", content: "Act one: the", cutOff: "length" },
+      call,
+      result,
+    ]));
+    expect(sent).toEqual([{ role: "user", content: "one" }, { role: "assistant", content: "Act one: the" }, call, result]);
+  });
   const indexes = (events: ChatEvent[]): number[] =>
     events.flatMap((event) => (event.type === "tool_call" ? [event.toolCall.index] : []));
 

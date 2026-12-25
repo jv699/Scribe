@@ -135,6 +135,29 @@ describe("the Drafting Table", () => {
     expect(stdout).toBe("None saved yet.\n");
   });
 
+  test("a cut-off answer is printed with a warning beside it, and an empty one fails", async () => {
+    const cut = (): ChatEvent[] => [text("Act one: the"), { type: "finish", reason: "length" }];
+    expect(await runPrint(print("Draft a heist"), deps(scriptedProvider([cut()])))).toBe(0);
+    expect(stdout).toBe("Act one: the\n");
+    expect(stderr).toContain("Cut off");
+
+    stdout = stderr = "";
+    await runPrint(print("Draft a heist", { output: "json" }), deps(scriptedProvider([cut()])));
+    expect(JSON.parse(stdout)).toMatchObject({ status: "done", answer: "Act one: the", cutOff: "length" });
+    expect(stderr).toBe("");
+
+    stdout = "";
+    expect(await runPrint(print("Draft a heist"), deps(scriptedProvider([[]])))).toBe(2);
+    expect(stdout).toBe("");
+    expect(stderr).toContain("empty reply");
+  });
+
+  test("--output json says a PDF that couldn't be made failed", async () => {
+    const provider = scriptedProvider([[call("c1", "export_pdf", {})], [text("Save it first.")]]);
+    await runPrint(print("Make a PDF", { output: "json" }), deps(provider));
+    expect((JSON.parse(stdout) as PrintResult).tools).toMatchObject([{ name: "export_pdf", failed: true }]);
+  });
+
   test("--output json reports the answer, tools, and summed usage", async () => {
     const provider = scriptedProvider([
       [call("c1", "list_oneshots", {}), usage(100, 5)],

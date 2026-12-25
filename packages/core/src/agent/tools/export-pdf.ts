@@ -7,7 +7,7 @@
  */
 import { renderPlanPdf, type MarkdownRenderer, type PlanPdf } from "../../pdf.ts";
 import type { ScribeFs } from "../../platform/fs.ts";
-import { errorMessage, plural } from "../../format.ts";
+import { plural } from "../../format.ts";
 import { readOneshotMap, writeOneshotPdf, type SavedOneshot } from "../../store/oneshots.ts";
 import { activePlan, PLAN_UNSAVED, planMissing, planTitle, type ActivePlan } from "./shared.ts";
 import type { ActiveOneshot, ToolSpec } from "./types.ts";
@@ -73,15 +73,9 @@ export const exportPdfTool: ToolSpec = {
     return {
       definition: exportPdfTool.definition,
       execute: async () => {
-        let result: PdfExport;
-        try {
-          result = await exportActivePdf(oneshots, activeOneshot, renderMarkdown);
-        } catch (error) {
-          return `(no PDF made: ${errorMessage(error)})`;
-        }
-        if (!result.ok) {
-          return `(no PDF made: ${result.problem === "unsaved" ? PLAN_UNSAVED : planMissing(result.name)})`;
-        }
+        const result = await exportActivePdf(oneshots, activeOneshot, renderMarkdown);
+        // Thrown like any other failure, so the run is told no PDF was made.
+        if (!result.ok) throw new Error(result.problem === "unsaved" ? PLAN_UNSAVED : planMissing(result.name));
         return `Saved a PDF of "${result.plan.displayName}" to ${describePdf(result)}. Tell the user where it is.`;
       },
     };
