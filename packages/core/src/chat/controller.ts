@@ -142,6 +142,8 @@ export class ChatController {
    * saved until `reload`, and nothing more can be said.
    */
   changedElsewhere = false;
+  /** Why nothing more can be said or saved here, once `end` was called. What is here stays to be read and copied. */
+  ended: string | null = null;
 
   private readonly builtInAndOwn: ChatCommand[];
   private readonly prompt: ChatDraft;
@@ -271,13 +273,18 @@ export class ChatController {
     return this.busy;
   }
 
+  /** Whether there is anything here that is saved nowhere: a turn running, text in the prompt, or messages its log doesn't hold. */
+  get unsaved(): boolean {
+    return this.busy || this.draft !== "" || JSON.stringify(this.messages) !== this.logged;
+  }
+
   /**
    * Whether loading the saved conversation again would show all there is here:
-   * no turn running, nothing unsaved, nothing in the prompt, and no notice at
-   * the end (a turn that failed says so only there).
+   * nothing unsaved, and no notice at the end (a turn that failed says so only
+   * there).
    */
   get settled(): boolean {
-    return !this.busy && this.draft === "" && this.items.at(-1)?.kind !== "notice" && JSON.stringify(this.messages) === this.logged;
+    return !this.unsaved && this.items.at(-1)?.kind !== "notice";
   }
 
   /** Whether a reply is still being written, so a view can hold back what needs all of it. */
@@ -334,6 +341,10 @@ export class ChatController {
   send(): void {
     const text = this.draft.trim();
     if (text === "" || this.preparingPrompt) return;
+    if (this.ended !== null) {
+      this.notice(this.ended, "danger");
+      return;
+    }
     const command = /^\/(\S+)$/.exec(text) && this.commands.find((c) => `/${c.name}` === text);
     if (command) {
       this.setDraft("");
@@ -398,7 +409,8 @@ export class ChatController {
   private readonly commandContext: ChatCommandContext = {
     send: (text) => {
       if (this.disposed) return;
-      if (this.busy) this.refuseBusy("send that");
+      if (this.ended !== null) this.notice(this.ended, "danger");
+      else if (this.busy) this.refuseBusy("send that");
       else if (this.changedElsewhere) this.sayChangedElsewhere();
       else void this.submit(text, "command");
     },
@@ -463,7 +475,7 @@ export class ChatController {
    */
   private save(conversation: ChatMessage[] = this.messages): Promise<void> {
     const serialized = JSON.stringify(conversation);
-    if (!this.options.chatLog || this.changedElsewhere || serialized === this.logged) return Promise.resolve();
+    if (!this.options.chatLog || this.changedElsewhere || this.ended !== null || serialized === this.logged) return Promise.resolve();
     const before = this.logged;
     this.logged = serialized;
     this.lastSave = this.write(this.options.chatLog, conversation).catch((error) => {
@@ -626,6 +638,7 @@ export class ChatController {
   private async runTurn(text: string, origin: "prompt" | "command" | "queue"): Promise<void> {
     this.busy = true;
     this.preparingPrompt = origin === "prompt";
+    const sent = this.draft;
     this.setState("working");
     const started = performance.now();
     // Both ends are logged: a turn that hangs has only the first.
@@ -633,6 +646,7 @@ export class ChatController {
     let turnContext: ChatTurnContext = {};
     try {
       turnContext = (await this.options.loadTurnContext?.()) ?? {};
+      if (this.ended !== null) throw new Error(this.ended);
     } catch (error) {
       log("chat.turn-end", { outcome: "not-prepared", ms: since(started), ...errorFields(error) });
       this.preparingPrompt = false;
@@ -651,7 +665,8 @@ export class ChatController {
       this.busy = false;
       return;
     }
-    if (origin === "prompt") this.setDraft("");
+    // Only what was sent goes: the prompt can be typed in while the turn is prepared.
+    if (origin === "prompt") this.setDraft(this.draft.startsWith(sent) ? this.draft.slice(sent.length).trimStart() : this.draft);
     this.pushMessage({ role: "user", content: text });
     const tools = turnContext.tools ?? this.options.tools;
     const systemPrompt = turnContext.systemPrompt ?? this.options.systemPrompt;
@@ -717,7 +732,8 @@ export class ChatController {
       answerUnfinishedCalls(this.messages);
       if (!this.disposed) {
         this.endActivity();
-        this.notice(`Error: ${errorMessage(error)}`, "danger");
+        // `ended` already says why the turn stopped.
+        if (this.ended === null) this.notice(`Error: ${errorMessage(error)}`, "danger");
       }
     } finally {
       this.abort = null;
@@ -734,14 +750,30 @@ export class ChatController {
       this.endTurn();
       if (!this.disposed) {
         const next = this.takeQueue();
-        // A provider that just failed would likely fail again, and a conversation changed
-        // somewhere else has to be reloaded: let the user resend.
-        const held = failed || this.changedElsewhere;
+        // A provider that just failed would likely fail again, a conversation changed
+        // somewhere else has to be reloaded, and an ended one is over: let the user resend.
+        const held = failed || this.changedElsewhere || this.ended !== null;
         if (next !== null && held) this.restoreToPrompt(next);
         if (next !== null && !held) void this.submit(next, "queue");
         else this.setState("idle");
       }
     }
+  }
+
+  /**
+   * The conversation can't go on (the account it is saved in has gone, say),
+   * but stays on screen with its draft, to be copied. A turn in flight is
+   * stopped, and nothing more is sent or saved. An open question stays too: it
+   * may hold a typed answer.
+   */
+  end(why: string): void {
+    if (this.disposed || this.ended !== null) return;
+    this.ended = why;
+    this.dialog = null;
+    // Queued before what is in the prompt was typed, and shown in full only there.
+    this.editQueue();
+    this.abort?.abort(new Error(why));
+    this.changed();
   }
 
   /**

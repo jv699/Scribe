@@ -10,7 +10,7 @@ import { errorMessage } from "@scribe/core/format.ts";
 import { ConflictError } from "@scribe/core/platform/fs.ts";
 import { loadCampaign, type Campaign } from "@scribe/core/store/campaigns.ts";
 import type { Session } from "@scribe/core/store/sessions.ts";
-import { LEAVE_MID_TURN } from "../chat/leave.ts";
+import { LEAVE_ENDED_CHAT, LEAVE_MID_TURN } from "../chat/leave.ts";
 import type { OpenedSpace } from "../storage.ts";
 
 export type PaneName = "characters" | "story" | "settings";
@@ -30,13 +30,15 @@ export function discardQuestion(label: string): string {
  * The questions to ask, in order, before a move inside the campaign: one
  * about the open view's unsaved edits, then one about the chat when the move
  * replaces it (another session, or out of the campaign) while it is
- * mid-turn. A view over a hidden chat leaves the chat running, so showing a
- * view never asks about it.
+ * mid-turn, or holds what can't be saved any more (`chatLost`, once the
+ * sign-in has ended). A view over a hidden chat leaves the chat running, so
+ * showing a view never asks about it.
  */
-export function leaveQuestions(options: { unsaved: string | null; stopsChat: boolean; chatBusy: boolean }): string[] {
+export function leaveQuestions(options: { unsaved: string | null; stopsChat: boolean; chatBusy: boolean; chatLost?: boolean }): string[] {
   const questions: string[] = [];
   if (options.unsaved) questions.push(discardQuestion(options.unsaved));
-  if (options.stopsChat && options.chatBusy) questions.push(LEAVE_MID_TURN);
+  if (options.stopsChat && options.chatLost) questions.push(LEAVE_ENDED_CHAT);
+  else if (options.stopsChat && options.chatBusy) questions.push(LEAVE_MID_TURN);
   return questions;
 }
 

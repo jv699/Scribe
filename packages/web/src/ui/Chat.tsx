@@ -55,7 +55,7 @@ export function Chat({ chat, title, model, emptyHint, blocked, actions }: ChatPr
           {chat.question ? "" : " · ↑ to edit"}
         </p>
       )}
-      {chat.changedElsewhere && (
+      {chat.changedElsewhere && chat.ended === null && (
         <div className="panel chat-dialog">
           <p>Reload this conversation to go on.</p>
           <div className="buttons">
@@ -83,14 +83,30 @@ export function Chat({ chat, title, model, emptyHint, blocked, actions }: ChatPr
       {chat.dialog?.kind === "effort" && (
         <EffortDialog chat={chat} current={chat.dialog.current} />
       )}
+      {chat.ended !== null && <Ended why={chat.ended} draft={chat.draft} />}
       {chat.question ? (
         <AskPanel key={chat.questionId} chat={chat} question={chat.question} />
-      ) : blocked ? (
+      ) : chat.ended !== null ? null : blocked ? (
         blocked
       ) : (
         <Prompt chat={chat} />
       )}
     </section>
+  );
+}
+
+/** In the prompt's place once the conversation can't go on: why, and what was typed but never sent. */
+function Ended({ why, draft }: { why: string; draft: string }) {
+  return (
+    <div className="panel">
+      <p>{why}</p>
+      {draft !== "" && (
+        <div className="field">
+          <label htmlFor="unsent">Not sent</label>
+          <textarea id="unsent" readOnly rows={3} value={draft} />
+        </div>
+      )}
+    </div>
   );
 }
 

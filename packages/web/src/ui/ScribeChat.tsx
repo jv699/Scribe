@@ -12,6 +12,7 @@ import type { NameService } from "@scribe/core/names/index.ts";
 import { modelOrDefault } from "@scribe/core/provider/openai.ts";
 import { showsThinking, THINKING_SETTINGS, type Settings } from "@scribe/core/store/settings.ts";
 import { ChatController, type ChatControllerOptions } from "@scribe/core/chat/controller.ts";
+import { CHAT_ENDED } from "../chat/leave.ts";
 import { createWebProvider } from "../model/provider.ts";
 import type { WebSettingsPatch } from "../model/settings.ts";
 import { Chat, ChatHeader } from "./Chat.tsx";
@@ -26,6 +27,8 @@ export interface ChatPageProps {
   modelProblem: string | null;
   /** The open chat, shared with the app so any way out asks first while it is mid-turn. */
   chatRef: { current: ChatController | null };
+  /** The sign-in ended with unsaved text on the page: it stays up only to be copied. */
+  ended: boolean;
   onOpenModel: () => void;
   onBack: () => void;
 }
@@ -66,7 +69,7 @@ export interface ScribeChatProps extends ChatPageProps {
 const settling = new Map<string, Promise<void>>();
 
 export function ScribeChat(props: ScribeChatProps) {
-  const { settings, modelProblem, onOpenModel, title, emptyHint, actions, loading, failed } = props;
+  const { settings, modelProblem, ended, onOpenModel, title, emptyHint, actions, loading, failed } = props;
   const [chat, setChat] = useState<ChatController | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(1);
@@ -124,6 +127,11 @@ export function ScribeChat(props: ScribeChatProps) {
       });
     };
   }, [attempt]);
+
+  // For a chat that loads after the sign-in ended; the app ends the one open then.
+  useEffect(() => {
+    if (ended) chat?.end(CHAT_ENDED);
+  }, [ended, chat]);
 
   if (error !== null) {
     const retry = () => {
