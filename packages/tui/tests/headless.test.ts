@@ -389,11 +389,11 @@ describe("settings the user never chose", () => {
     const provider = scriptedProvider([[text("never")]]);
     expect(await runPrint(print("hi"), deps(provider))).toBe(1);
     expect(stderr).toContain("http:// or https://");
-    expect(stderr).toContain('"openrouter.ai/api/v1"');
+    expect(stderr).toContain("baseUrl in ");
   });
 
-  test("a hand-edited base URL holding a password is refused without repeating it", async () => {
-    for (const baseUrl of ["https://me:hunter2@proxy.example/v1", "me:hunter2@proxy.example/v1", "https://proxy.example/v1?key=hunter2"]) {
+  test("a hand-edited base URL holding a password or a key is refused without repeating it", async () => {
+    for (const baseUrl of ["https://me:hunter2@proxy.example/v1", "me:hunter2@proxy.example/v1", "https://proxy.example/v1?key=hunter2", "sk-hunter2"]) {
       settings.baseUrl = baseUrl;
       stdout = stderr = "";
       expect(await runPrint(print("hi", { output: "json" }), deps(scriptedProvider([[text("never")]])))).toBe(1);

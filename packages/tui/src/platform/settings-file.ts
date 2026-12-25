@@ -158,14 +158,17 @@ async function openConfig(configPath: string): Promise<ConfigFile> {
   }
 }
 
-/** Where the config really is, or will be: a link may point at a file that isn't there yet. */
-async function configTarget(configPath: string): Promise<string> {
+/** Where the config really is, or will be: a link, or a chain of them, may point at a file that isn't there yet. */
+async function configTarget(path: string): Promise<string> {
   try {
-    return await realpath(configPath);
+    return await realpath(path);
   } catch (error) {
+    // A loop is ELOOP, so following links by hand always ends.
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-    const link = await readlink(configPath).catch(() => null);
-    return link === null ? configPath : resolve(dirname(configPath), link);
+    const link = await readlink(path).catch(() => null);
+    if (link === null) return path;
+    // A link is relative to the folder it is really in, which may itself be reached through one.
+    return configTarget(resolve(await realpath(dirname(path)), link));
   }
 }
 
@@ -207,10 +210,16 @@ export function saveSettings(next: Settings, saved: Settings, configPath: string
 /**
  * Change only the given keys in the file (`undefined` removes one), leaving
  * everything else as it is on disk: hand edits made while Scribe runs and keys
- * this version doesn't know survive, and no folders are created.
+ * this version doesn't know survive, and no folders are created. With no file
+ * there any more, `saved` is written with them: a file holding only these keys
+ * would pass for the user's whole configuration.
  */
-function saveConfigKeys(changes: { [K in keyof Settings]?: Settings[K] | undefined }, configPath: string): Promise<void> {
-  return queueSave(() => editConfig(configPath, (config) => withChanges(config ?? {}, changes)));
+function saveConfigKeys(
+  changes: { [K in keyof Settings]?: Settings[K] | undefined },
+  saved: Settings,
+  configPath: string,
+): Promise<void> {
+  return queueSave(() => editConfig(configPath, (config) => withChanges(config ?? { ...saved }, changes)));
 }
 
 function withChanges(config: Record<string, unknown>, changes: Record<string, unknown>): Record<string, unknown> {
@@ -240,12 +249,18 @@ async function editConfig(
 /** Save only `reasoningEffort` (unset removes it); see `saveConfigKeys`. */
 export function saveReasoningEffort(
   effort: ReasoningEffort | undefined,
+  saved: Settings,
   configPath: string = defaultConfigPath(),
 ): Promise<void> {
-  return saveConfigKeys({ reasoningEffort: effort }, configPath);
+  return saveConfigKeys({ reasoningEffort: effort }, saved, configPath);
 }
 
 /** Save only `mode`'s "show thinking" setting; see `saveConfigKeys`. */
-export function saveThinking(mode: ThinkingMode, show: boolean, configPath: string = defaultConfigPath()): Promise<void> {
-  return saveConfigKeys({ [THINKING_SETTINGS[mode]]: show }, configPath);
+export function saveThinking(
+  mode: ThinkingMode,
+  show: boolean,
+  saved: Settings,
+  configPath: string = defaultConfigPath(),
+): Promise<void> {
+  return saveConfigKeys({ [THINKING_SETTINGS[mode]]: show }, saved, configPath);
 }

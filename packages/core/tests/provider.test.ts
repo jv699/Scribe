@@ -364,6 +364,16 @@ describe("provider client", () => {
     await expect(collect(provider)).rejects.toThrow(/rejected the API key from SCRIBE_TEST_KEY/);
   });
 
+  test("an unreachable provider's address is shown without a password or a key in it", async () => {
+    const message = (baseUrl: string) =>
+      collect(createOpenAIProvider({ baseUrl, apiKey: "", model: "m" })).then(() => "", (error: Error) => error.message);
+    expect(await message("http://me:hunter2@127.0.0.1:1/v1?key=hunter2")).toStartWith("Couldn't reach http://127.0.0.1:1/v1. ");
+    for (const pasted of ["sk-hunter2", "me:hunter2@127.0.0.1:1/v1"]) {
+      expect(await message(pasted)).toStartWith("Couldn't reach the provider (");
+      expect(await message(pasted)).not.toContain("hunter2");
+    }
+  });
+
   test("an unreachable provider names the base URL", async () => {
     // Port 1 is reserved and never listening.
     const provider = createOpenAIProvider({ baseUrl: "http://127.0.0.1:1/v1", model: "m", apiKey: "k" });

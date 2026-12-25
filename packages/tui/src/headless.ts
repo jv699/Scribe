@@ -208,10 +208,8 @@ function settingsProblem(settings: Settings, status: ConfigStatus): string | nul
     return `Scribe isn't set up yet. Run scribe and choose a provider in Settings (${config} now holds the defaults).`;
   }
   const url = baseUrlProblem(settings.baseUrl ?? "");
-  if (!url) return null;
-  // Quoted only when it can't hold a password or a key.
-  const quoted = /[@?#]/.test(settings.baseUrl!) ? "" : `: "${settings.baseUrl}"`;
-  return `${url}${quoted} (baseUrl in ${config}).`;
+  // Not quoted: it can hold a password, or be a key pasted in the wrong place.
+  return url ? `${url} (baseUrl in ${config}).` : null;
 }
 
 /** "/save", "/pdf now" — but not "/r/DnD says…". */

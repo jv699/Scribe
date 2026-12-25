@@ -265,6 +265,13 @@ export function hostOf(baseUrl: string): string {
   }
 }
 
+/** A base URL to show the user, without what can hold a secret: one edited by hand hasn't passed `baseUrlProblem`. */
+function shownAddress(baseUrl: string): string {
+  if (!/^https?:/i.test(baseUrl) || !URL.canParse(baseUrl)) return "the provider (its base URL isn't a valid address)";
+  const { origin, pathname, username, password, search, hash } = new URL(baseUrl);
+  return username || password || search || hash ? `${origin}${pathname}` : baseUrl;
+}
+
 /** Keep what a request sends out of the log: a provider's error can repeat the key it was given. */
 function registerRequestSecrets(baseUrl: string, apiKey: string): void {
   if (apiKey) registerSecret(apiKey);
@@ -317,7 +324,7 @@ export function createOpenAIProvider(options: OpenAIProviderOptions): ChatProvid
           throw err;
         }
         log("chat.unreachable", { ...where, ms: since(started), ...errorFields(err) });
-        throw new Error(`Couldn't reach ${baseUrl}. ${advice.unreachable}`);
+        throw new Error(`Couldn't reach ${shownAddress(baseUrl)}. ${advice.unreachable}`);
       }
 
       if (!response.ok) {

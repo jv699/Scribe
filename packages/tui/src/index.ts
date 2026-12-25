@@ -273,7 +273,7 @@ const reasoningEffort: ChatEffort = {
     const change = { from: settings.reasoningEffort ?? null, to: effort ?? null };
     try {
       // Only this key is written: the rest of the file stays as it is on disk.
-      await saveReasoningEffort(effort);
+      await saveReasoningEffort(effort, savedSettings);
     } catch (error) {
       log("settings.effort-failed", { ...change, ...errorFields(error) });
       throw error;
@@ -302,7 +302,7 @@ function thinkingSetting(mode: ChatThinkingMode): ThinkingSetting {
     set: async (show) => {
       settings = withThinking(settings, mode, show);
       try {
-        await saveThinking(mode, show);
+        await saveThinking(mode, show, savedSettings);
       } catch (error) {
         log("settings.thinking-failed", { mode, show, ...errorFields(error) });
         throw error;

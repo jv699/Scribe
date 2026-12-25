@@ -3,7 +3,7 @@
  * hand-edited and broken configs, and the save queue.
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { chmod, lstat, mkdtemp, readFile, rm, readdir, symlink } from "node:fs/promises";
+import { chmod, lstat, mkdir, mkdtemp, readFile, rm, readdir, symlink } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join, relative } from "node:path";
 
@@ -157,10 +157,10 @@ describe("settings", () => {
     const onDisk = { campaignsDir: "~/Elsewhere", model: "edited-by-hand", futureSetting: [1, 2] };
     await Bun.write(configPath, JSON.stringify(onDisk));
 
-    await saveReasoningEffort("medium", configPath);
+    await saveReasoningEffort("medium", tempDirs(), configPath);
     expect(JSON.parse(await readFile(configPath, "utf8"))).toEqual({ ...onDisk, reasoningEffort: "medium" });
 
-    await saveReasoningEffort(undefined, configPath);
+    await saveReasoningEffort(undefined, tempDirs(), configPath);
     expect(JSON.parse(await readFile(configPath, "utf8"))).toEqual(onDisk);
     // No folders are made for it, so an unreachable data folder can't make it fail.
     expect(await readdir(dir)).toEqual(["config.json"]);
@@ -170,7 +170,7 @@ describe("settings", () => {
     const configPath = join(dir, "config.json");
     for (const corrupt of ['{"model": "mine",}', "[1]", "null"]) {
       await Bun.write(configPath, corrupt);
-      await expect(saveReasoningEffort("high", configPath)).rejects.toThrow(/isn't valid JSON/);
+      await expect(saveReasoningEffort("high", tempDirs(), configPath)).rejects.toThrow(/isn't valid JSON/);
       expect(await readFile(configPath, "utf8")).toBe(corrupt);
     }
   });
@@ -281,8 +281,8 @@ describe("settings", () => {
     const configPath = join(dir, "config.json");
     const onDisk = { campaignsDir: "~/Elsewhere", reasoningEffort: "low", futureSetting: { a: 1 } };
     await Bun.write(configPath, JSON.stringify(onDisk));
-    await saveThinking("oneshot", false, configPath);
-    await saveThinking("campaign", true, configPath);
+    await saveThinking("oneshot", false, tempDirs(), configPath);
+    await saveThinking("campaign", true, tempDirs(), configPath);
     expect(JSON.parse(await readFile(configPath, "utf8"))).toEqual({
       ...onDisk,
       showThinkingOneshot: false,
@@ -295,7 +295,7 @@ describe("settings", () => {
     const configPath = join(dir, "config.json");
     // Many folders to make, so unqueued the Settings save would finish last and drop the key.
     const settingsSave = saveSettings({ ...tempDirs(), campaignsDir: join(dir, "a", "b", "c", "d", "e", "f") }, tempDirs(), configPath);
-    const thinkingSave = saveThinking("bench", false, configPath);
+    const thinkingSave = saveThinking("bench", false, tempDirs(), configPath);
     await Promise.all([settingsSave, thinkingSave]);
     const saved = JSON.parse(await readFile(configPath, "utf8"));
     expect(saved.showThinkingBench).toBe(false);
@@ -343,7 +343,7 @@ describe("settings", () => {
     await symlink(join("dotfiles", "scribe.json"), configPath);
     const settings = await loadSettings(configPath);
     await saveSettings({ ...settings, model: "new" }, settings, configPath);
-    await saveReasoningEffort("low", configPath);
+    await saveReasoningEffort("low", tempDirs(), configPath);
     expect((await lstat(configPath)).isSymbolicLink()).toBe(true);
     expect((await lstat(real)).mode & 0o777).toBe(0o600);
     expect(JSON.parse(await readFile(real, "utf8"))).toEqual({ ...tempDirs(), model: "new", reasoningEffort: "low" });
@@ -356,6 +356,28 @@ describe("settings", () => {
     expect((await loadSettingsWithStatus(configPath)).status).toBe("created");
     expect(JSON.parse(await readFile(join(dir, "dotfiles", "scribe.json"), "utf8"))).toHaveProperty("campaignsDir");
     expect((await lstat(configPath)).isSymbolicLink()).toBe(true);
+  });
+
+  test("a chain of links, and a link inside a linked folder, are followed to where they really lead", async () => {
+    const real = join(dir, "dotfiles", "scribe");
+    await mkdir(real, { recursive: true });
+    await symlink(real, join(dir, "config"));
+    await symlink("../first.json", join(real, "config.json"));
+    await symlink("kept.json", join(dir, "dotfiles", "first.json"));
+    const configPath = join(dir, "config", "config.json");
+    expect((await loadSettingsWithStatus(configPath)).status).toBe("created");
+    expect(await readdir(join(dir, "dotfiles"))).toEqual(expect.arrayContaining(["first.json", "kept.json", "scribe"]));
+    expect((await loadSettingsWithStatus(configPath)).status).toBe("loaded");
+  });
+
+  test("/effort and /thinking write every setting when the file has gone, so a later save loses none", async () => {
+    const configPath = join(dir, "config.json");
+    const settings = { ...tempDirs(), baseUrl: "https://mine.example/v1", model: "mine" };
+    await saveReasoningEffort("high", settings, configPath);
+    expect(JSON.parse(await readFile(configPath, "utf8"))).toEqual({ ...settings, reasoningEffort: "high" });
+    await rm(configPath);
+    await saveThinking("oneshot", false, settings, configPath);
+    expect(JSON.parse(await readFile(configPath, "utf8"))).toEqual({ ...settings, showThinkingOneshot: false });
   });
 
   test("a thinking setting that isn't true or false reads as unset", async () => {
