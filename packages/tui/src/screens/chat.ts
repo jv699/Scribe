@@ -23,6 +23,9 @@ import type { Screen } from "./screen.ts";
 const DOUBLE_PRESS_MS = 750;
 const QUIT_HINT = "Press Ctrl+C again to quit";
 const BACK_HINT = "Press Escape again to go back";
+/** For a conversation with no log. It takes longer to read, so the second press gets longer too. */
+const LOSE_HINT = "This conversation isn't saved. Press Escape again to leave it.";
+const LOSE_PRESS_MS = 2500;
 /** Narrower than this, the model name is a stub not worth showing. */
 const MIN_MODEL_WIDTH = 16;
 
@@ -271,7 +274,8 @@ export async function makeChatScreen(renderer: CliRenderer, options: ChatScreenO
     prompt.input.blur();
     // A hidden prompt takes no layout space, so the question fills its slot.
     container.add(widget.node);
-    if (!options.isInputActive || options.isInputActive()) widget.focus();
+    // An open dialog keeps the keyboard; closing it gives it to the question.
+    if (!modalOpen && (!options.isInputActive || options.isInputActive())) widget.focus();
   }
 
   /** True while a dialog owns the keyboard. */
@@ -285,7 +289,8 @@ export async function makeChatScreen(renderer: CliRenderer, options: ChatScreenO
       modalOpen = false;
       if (disposed) return;
       chat.closeDialog();
-      focusPrompt();
+      if (!askWidget) focusPrompt();
+      else if (!options.isInputActive || options.isInputActive()) askWidget.focus();
     };
     if (dialog.kind === "confirm-clear") {
       showConfirmDialog(renderer, {
@@ -342,17 +347,17 @@ export async function makeChatScreen(renderer: CliRenderer, options: ChatScreenO
     prompt.setHint();
   }
 
-  function armShortcut(shortcut: "quit" | "back", hint: string): void {
+  function armShortcut(shortcut: "quit" | "back", hint: string, forMs = DOUBLE_PRESS_MS): void {
     disarmShortcut();
     pendingShortcut = shortcut;
     prompt.setHint(hint);
-    shortcutDeadline = Date.now() + DOUBLE_PRESS_MS;
+    shortcutDeadline = Date.now() + forMs;
     shortcutTimer = setTimeout(() => {
       shortcutTimer = undefined;
       pendingShortcut = null;
       shortcutDeadline = 0;
       if (!disposed) prompt.setHint();
-    }, DOUBLE_PRESS_MS);
+    }, forMs);
   }
 
   function handleInterrupt(): "handled" | "quit" {
@@ -375,7 +380,8 @@ export async function makeChatScreen(renderer: CliRenderer, options: ChatScreenO
       options.onBack();
       return;
     }
-    armShortcut("back", BACK_HINT);
+    if (!options.chatLog && chat.messages.length > 0) armShortcut("back", LOSE_HINT, LOSE_PRESS_MS);
+    else armShortcut("back", BACK_HINT);
   }
 
   const autocomplete = makeAutocomplete(renderer, {

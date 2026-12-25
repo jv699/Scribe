@@ -387,6 +387,8 @@ export interface FlightDeckOptions {
   draft: { text: string };
   models: () => readonly BenchModel[];
   runs: () => readonly BenchRun[];
+  /** Whether a run is being got ready, before its question. */
+  preparing: () => boolean;
   onRun: (prompt: string) => void;
   onCancelAll: () => void;
 }
@@ -573,7 +575,8 @@ export function makeFlightDeck(renderer: CliRenderer, options: FlightDeckOptions
     const running = runs.some((benchRun) => !isSettled(benchRun.status));
     runButton.visible = !running;
     cancelButton.visible = running;
-    if (running) setStatus("Running. Open a model in the sidebar to read its transcript.");
+    if (options.preparing()) setStatus("Getting ready: reading any new PDFs in your sources folder. Esc to leave.");
+    else if (running) setStatus("Running. Open a model in the sidebar to read its transcript.");
     else if (runs.length > 0) setStatus("Finished. Each model's result is in the sidebar and saved under the bench folder.");
     else if (models.length === 0) setStatus("Add a model from the sidebar to get started.");
     else if (ready === 0) setStatus("No model is ready yet: open one in the sidebar and Save it to check its connection.");

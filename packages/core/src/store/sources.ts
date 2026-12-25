@@ -499,7 +499,7 @@ export async function saveUploadedSource(fs: ScribeFs, upload: SourceUpload): Pr
     path = candidate;
     break;
   }
-  path ??= await createUniqueMarkdown(fs, extracted, slugify(title) || "document", content(uploadSlug(title, system, library)));
+  path ??= (await createUniqueMarkdown(fs, extracted, slugify(title) || "document", content(uploadSlug(title, system, library)))).path;
 
   const doc = (await listSources(fs)).find((candidate) => candidate.cachePath === path);
   if (!doc) throw new Error(`Saved ${upload.fileName}, but the library doesn't list it.`);

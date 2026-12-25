@@ -6,6 +6,7 @@ import {
   type CliRenderer,
   type KeyBinding,
   type KeyEvent,
+  type MouseEvent,
   type Renderable,
   type RenderContext,
   type SelectRenderable,
@@ -146,6 +147,18 @@ const BUTTON_COLORS = {
   },
 } as const;
 
+/**
+ * OpenTUI focuses what was clicked after its handler has run, taking the focus
+ * back from a dialog or field the click opened. A handler that sees to the
+ * focus itself calls this first.
+ */
+export function ownFocus(ctx: RenderContext, event: MouseEvent): void {
+  event.preventDefault();
+  // The rest of what a click does by default: drop an older text selection. One
+  // being dragged was started by this very press, before its handler ran.
+  if (!ctx.getSelection()?.isDragging) ctx.clearSelection();
+}
+
 export function makeButton(ctx: RenderContext, options: ButtonOptions): BoxRenderable {
   const colors = BUTTON_COLORS[options.variant ?? "ghost"];
 
@@ -175,8 +188,11 @@ export function makeButton(ctx: RenderContext, options: ButtonOptions): BoxRende
     label.fg = active ? colors.active : colors.text;
   }
 
-  button.onMouseDown = () => {
+  button.onMouseDown = (event) => {
+    ownFocus(ctx, event);
+    const before = ctx.currentFocusedRenderable;
     options.onClick?.();
+    if (!button.isDestroyed && ctx.currentFocusedRenderable === before) button.focus();
   };
   button.onKeyDown = (key) => {
     if (key.name === "return" || key.name === "kpenter") options.onClick?.();
@@ -316,6 +332,7 @@ export function enableSelectMouse(select: SelectRenderable, isEnabled: () => boo
   select.onMouseDown = (event) => {
     const index = optionAt(event.y);
     if (index === null) return;
+    ownFocus(select.ctx, event);
     // Keep subsequent arrow keys on the clicked list.
     select.focus();
     select.setSelectedIndex(index);

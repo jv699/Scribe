@@ -67,6 +67,22 @@ describe("settings", () => {
     expect(settings.benchDir).toBe(join(homedir(), "Scribe", "Bench"));
   });
 
+  test("a folder that can't be made is reported, and doesn't stop startup", async () => {
+    const configPath = join(dir, "config.json");
+    const file = join(dir, "a-file");
+    await Bun.write(file, "");
+    await Bun.write(configPath, JSON.stringify({ campaignsDir: join(file, "Scribe"), oneshotsDir: join(dir, "one"), sourcesDir: file }));
+    const { settings, folderProblems } = await loadSettingsWithStatus(configPath);
+    expect(settings.campaignsDir).toBe(join(file, "Scribe"));
+    expect(Object.keys(folderProblems)).toEqual(["campaignsDir", "sourcesDir"]);
+    expect(folderProblems.campaignsDir).toContain(join(file, "Scribe"));
+    // It doesn't keep another setting from being saved, but choosing such a folder is refused.
+    await saveSettings({ ...settings, model: "new" }, settings, configPath);
+    expect(JSON.parse(await readFile(configPath, "utf8")).model).toBe("new");
+    await expect(saveSettings({ ...settings, oneshotsDir: file }, settings, configPath)).rejects.toThrow("Couldn't open or create the folder");
+    expect(JSON.parse(await readFile(configPath, "utf8")).oneshotsDir).toBe(join(dir, "one"));
+  });
+
   test("says whether this was a first run", async () => {
     const configPath = join(dir, "status", "config.json");
     expect((await loadSettingsWithStatus(configPath)).status).toBe("created");

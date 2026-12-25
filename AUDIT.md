@@ -74,6 +74,7 @@ The High findings came first, in five pull requests, tests included. All are in
 | 6 | Shared conflict handling, terminal write safety | X4 (S6), X1, S7 | Fixed |
 | 7 | Chat and tools | C5, C6, C7, half of C4 | Fixed |
 | 8 | Settings and logging | M3, M6, M7, M8, M9 | Fixed |
+| 9 | Terminal | T2, T1, T3-T8, X5, rest of S8 | Fixed |
 
 PRs 1 to 3 go in order, since they share core files. 4 and 5 can run side by side.
 A lower finding joins one of these only when a High fix needs it.
@@ -85,7 +86,6 @@ Suggested order for the rest:
 
 | Work | Findings |
 |---|---|
-| Terminal: testable `app.ts` first | T2, T1, T3-T8, X5, rest of S8 |
 | Web: leave registry and shared editor first | W3-W6, X3, M10 |
 | Structure | rest of C4, M4, M5 |
 | Docs, unused exports, and checks that keep the rules | N1-N3, rest of S9 |
@@ -98,7 +98,7 @@ Suggested order for the rest:
 | X2 | **Terminal: a refused New Campaign loses what was typed.** The dialog closes before the campaign is created (`tui/src/components/campaign-dialog.ts`, `submit`), so a background with a `##` heading is refused and the text is gone. The web form stays open. **Fixed (PR 4):** the form closes only once the campaign exists; until then it keeps what was typed and says why. New Session shares the form and the fault, and got the same fix. | High | S | Reproduced in the real app; now tested, and checked there |
 | X3 | **Web: `/thinking` sticks after a failed save.** `ThinkingSetting.set` promises the change holds until restart even when saving fails. The terminal does that; the web's `updateSettings` (`web/src/ui/App.tsx`) applies only what was saved, so the notice is wrong and the next `/thinking` changes nothing. | Low | S | Reproduced with the real command and each app's `set` logic copied |
 | X4 | **Conflicts are recognized by wording.** Three store checks throw a plain `Error` saying "changed on disk; reload before" (`store/campaigns.ts`, `store/characters.ts`), and the web matches that text with a regular expression. **Fixed (PR 6):** all three throw `ConflictError`, and the web's own `isConflict` is gone. | Medium | S | Read; now tested |
-| X5 | **Terminal: leaving the Drafting Table doesn't say the conversation will be lost.** The web asks in those words; the terminal says only "Press Escape again to go back". | Low | S | Read |
+| X5 | **Terminal: leaving the Drafting Table doesn't say the conversation will be lost.** The web asks in those words; the terminal says only "Press Escape again to go back". **Fixed (PR 9):** once there is a conversation, the first Escape says it isn't saved, and the second gets longer to follow. | Low | S | Read; now tested |
 
 **Shared already, and sound:** the chat controller, prompts and tools, slash
 commands, completions, campaign edit rules, and print mode's chat set-up.
@@ -123,7 +123,7 @@ Space. Nothing was run against a real account.
 | S5 | **The agent can overwrite hand edits to a plan or session notes.** Both writes replaced the whole body without checking it is what the model last read. **Fixed (PR 3):** they compare the file with the text the model last read or wrote, and refuse with "read it again" when it differs, as D2 says. Notes the model hasn't read in that turn are refused too. | High | S-M | Reproduced for both; now tested |
 | S6 | **Conflicts are signalled two ways.** Same as X4. **Fixed (PR 6).** | Medium | S | Read |
 | S7 | **Terminal: a checked write isn't safe against a second write or a crash.** It empties the file, then writes (`tui/src/platform/node-fs.ts`). Two at once both succeeded in 195 of 200 tries, and 81 left mixed text. No ordinary flow inside one app does this; two windows, or the app beside `scribe -p`, can. A crash at the wrong moment would leave the file empty or cut short. **Fixed (PR 6):** a checked write goes to a temporary file that is renamed over the old one, as D3 says, so a crash leaves one or the other whole; permissions, and Finder tags on a Mac, are kept. Changes inside one app run one at a time. Left: two processes saving within half a millisecond of each other can both succeed, and the later one wins, whole (before: 166 of 300 such pairs left mixed text; now none). Closing that needs lock files, which a crash can leave behind. Creating a new file isn't covered: a crash then can leave it cut short. | Medium | S | Race reproduced and measured before and after; now tested |
-| S8 | **Sessions, characters and campaigns choose a free name their own way,** trying once where the other stores move to the next name. Creating "strahd" beside "Strahd" on a Mac always fails with a raw error. **Fixed for sessions (PR 1).** Left: characters and campaigns. Fix: use `createUniqueMarkdown`. | Low | S | Campaign case reproduced |
+| S8 | **Sessions, characters and campaigns choose a free name their own way,** trying once where the other stores move to the next name. Creating "strahd" beside "Strahd" on a Mac always fails with a raw error. **Fixed (PR 1 for sessions, PR 9 for the rest):** characters use `createUniqueMarkdown`, and a campaign, whose folder is what must be free, tries the next name the same way. Names that differ only in letter case count as the same everywhere, on the web too. | Low | S | Campaign case reproduced; now tested |
 | S9 | **Test gaps behind S1 to S4:** the fake Space can't lose a reply after saving, or write a large file from another device, and `/live-check` never moves a large file. **Fake Space fixed (PR 1).** Left: `/live-check`, which needs a real account. | Low | S | Read |
 
 ### Chat and agent
@@ -186,14 +186,14 @@ The review found X1, X2 and C3 independently.
 
 | # | Finding | Impact | Effort | Evidence |
 |---|---|---|---|---|
-| T1 | **If the campaigns folder can't be read, there is no menu and no way to Settings,** where the folder could be changed. `navigate` handles a failure by opening the menu, which fails the same way. Also, of two overlapping navigations the last to finish wins. Fix: show the menu with the error; count requests. | Medium | S | Startup case reproduced by the reviewer; code read by the lead |
-| T2 | **Navigation and app wiring can't be tested, so the tests use a copy.** Importing `index.ts` starts the app, so `ui.test.ts` holds its own version of the navigation. X2 and T1 sit in the part the copy leaves out. Fix: one split, moving everything after start-up into `app.ts`. | Medium | M | Read |
-| T3 | **Escape during a Settings save leaves its question on top of the next screen.** | Low | S | Reproduced |
-| T4 | **The two suggestion lists have drifted.** Long names wrap in the `@` list but not in the Settings one. Fix: share the row list only. | Low | S-M | Reproduced |
-| T5 | **Returning to an open question leaves the sidebar focused,** so keys go to both. | Low | S | Reproduced |
-| T6 | **ScribeBench shows nothing while it indexes new PDFs,** so Run looks broken. | Low | S | Read |
-| T7 | **Small duplications:** ScribeBench rebuilds the shared quit question; both apps look up a model's name and prices, and only the web remembers the list. | Low | S | Read |
-| T8 | **A question opened by clicking a button doesn't have the keyboard.** The click focuses the button after the question has taken the focus, so Tab and Enter act on the button behind it first; Escape and the mouse work. Found while testing X1. Fix: in `makeButton`, once. | Low | S | Reproduced |
+| T1 | **If the campaigns folder can't be read, there is no menu and no way to Settings,** where the folder could be changed. `navigate` handles a failure by opening the menu, which fails the same way. Also, of two overlapping navigations the last to finish wins. **Fixed (PR 9):** the menu shows without the campaigns and says why, and the last navigation asked for wins. A folder that couldn't be made at all (an unplugged drive) stopped the app before the menu; it no longer does, nor does it keep other settings from being saved. | Medium | S | Startup case reproduced by the reviewer; now tested |
+| T2 | **Navigation and app wiring can't be tested, so the tests use a copy.** Importing `index.ts` starts the app, so `ui.test.ts` holds its own version of the navigation. X2 and T1 sit in the part the copy leaves out. **Fixed (PR 9):** `tui/src/app.ts` holds everything after start-up, and `ui.test.ts` runs it instead of its copy. | Medium | M | Read |
+| T3 | **Escape during a Settings save leaves its question on top of the next screen.** **Fixed (PR 9):** nothing is asked while a save is under way. | Low | S | Reproduced; now tested |
+| T4 | **The two suggestion lists have drifted.** Long names wrap in the `@` list but not in the Settings one. **Fixed (PR 9):** the rows are shared (`tui/src/components/suggestion-rows.ts`); what each list suggests, and its keys, stay its own. | Low | S-M | Reproduced; now tested |
+| T5 | **Returning to an open question leaves the sidebar focused,** so keys go to both. **Fixed (PR 9):** the question takes the focus itself. | Low | S | Reproduced; now tested |
+| T6 | **ScribeBench shows nothing while it indexes new PDFs,** so Run looks broken. **Fixed (PR 9):** it says it is getting ready, and Escape leaves. | Low | S | Read; now tested |
+| T7 | **Small duplications:** ScribeBench rebuilds the shared quit question; both apps look up a model's name and prices, and only the web remembers the list. **Fixed (PR 9):** `makeQuitGuard` takes the question to ask, and both apps look models up through core's `provider/model-info.ts`, which remembers the list. | Low | S | Read; now tested |
+| T8 | **A question opened by clicking a button doesn't have the keyboard.** The click focuses the button after the question has taken the focus, so Tab and Enter act on the button behind it first; Escape and the mouse work. Found while testing X1. **Fixed (PR 9):** in `makeButton`, once; the menus' lists had the same fault and share the fix. | Low | S | Reproduced; now tested |
 
 ### Decisions
 

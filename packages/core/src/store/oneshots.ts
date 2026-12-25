@@ -192,5 +192,5 @@ export async function saveOneshot(fs: ScribeFs, input: OneshotInput): Promise<st
   const content = serializeFrontmatter(data, input.content);
 
   // Exclusive creation handles concurrent saves and refuses symlink targets.
-  return createUniqueMarkdown(fs, "", slug, content);
+  return (await createUniqueMarkdown(fs, "", slug, content)).path;
 }

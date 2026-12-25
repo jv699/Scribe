@@ -249,6 +249,28 @@ describe("settings screen", () => {
     expect(attempts).toBe(2);
   });
 
+  test("Escape and Ctrl+C while a save is under way ask nothing, so no question is left on the next screen", async () => {
+    let finish!: () => void;
+    await open(
+      { campaignsDir: "/tmp/x", oneshotsDir: "/tmp/o", sourcesDir: "/tmp/s" },
+      () => new Promise<void>((resolve) => (finish = resolve)),
+    );
+    await keys.pressKeys(["TAB", "TAB", "TAB"], 10);
+    await keys.typeText("y", 1); // an unsaved edit
+    await keys.pressKeys(Array(5 + TOGGLES).fill("TAB"), 10);
+    keys.pressEnter();
+    await wait(20);
+    keys.pressKey("ESCAPE");
+    await wait(40);
+    expect(current?.handleInterrupt?.(() => {})).toBe("handled");
+    await renderOnce();
+    expect(captureCharFrame()).not.toContain("Save changes to settings?");
+    expect(captureCharFrame()).not.toContain("Quit without saving?");
+    finish();
+    await wait(20);
+    expect(wentBack).toBe(true);
+  });
+
   test("typing in the model field loads suggestions and Enter picks then advances", async () => {
     const server = Bun.serve({
       port: 0,

@@ -151,7 +151,10 @@ export function makeMainMenuScreen(renderer: CliRenderer, options: MainMenuOptio
     mainMenu.setSelectedIndex(selected);
 
     // Container padding, the version line, and the error with its margin.
-    const errorLines = options.error ? Math.ceil(options.error.length / Math.max(1, renderer.width - 2)) + 1 : 0;
+    const errorWidth = Math.max(1, renderer.width - 2);
+    const errorLines = options.error
+      ? options.error.split("\n").reduce((rows, line) => rows + Math.ceil(line.length / errorWidth), 1)
+      : 0;
     noCampaigns.visible = view === "campaigns" && options.campaigns.length === 0;
     const room = renderer.height - 3 - errorLines - (noCampaigns.visible ? 2 : 0);
     logo.visible = room >= logoHeight + source.length;

@@ -74,6 +74,31 @@ export function describeStoreContract(backend: string, make: () => Promise<Store
       await cleanup?.();
     });
 
+    describe("names already taken", () => {
+      test("a campaign whose name differs only in letter case gets a folder of its own", async () => {
+        await createCampaign(fs, { name: "Strahd", system: "", description: "first" });
+        const second = await createCampaign(fs, { name: "strahd", system: "", description: "second" });
+        expect([second.name, second.dir]).toEqual(["strahd", "strahd 2"]);
+        expect((await listCampaigns(fs)).map((c) => c.description).sort()).toEqual(["first", "second"]);
+      });
+
+      test("campaigns and characters made at the same moment under one name are all kept", async () => {
+        const made = await Promise.all(
+          ["a", "b", "c"].map((description) => createCampaign(fs, { name: "Vale", system: "", description })),
+        );
+        expect(made.map((c) => c.dir).sort()).toEqual(["Vale", "Vale 2", "Vale 3"]);
+        expect((await listCampaigns(fs)).map((c) => c.description).sort()).toEqual(["a", "b", "c"]);
+
+        const campaign = made[0]!;
+        const heroes = await Promise.all(
+          ["a", "b", "c"].map((description) => createCharacter(fs, campaign, { name: "Mara", className: "", description })),
+        );
+        expect((await listCharacters(fs, campaign)).map((c) => c.description).sort()).toEqual(["a", "b", "c"]);
+        // Each comes back with its own file's version, so it can be edited at once.
+        for (const hero of heroes) await updateCharacter(fs, campaign, hero, { name: "Mara", className: "Bard", description: "" });
+      });
+    });
+
     describe("frontmatter", () => {
       test("updateFrontmatterFile reads, transforms, and writes back", async () => {
         const path = "doc.md";

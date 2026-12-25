@@ -18,7 +18,7 @@ import {
   type BenchRun,
   type StartBenchOptions,
 } from "@scribe/core/bench/run.ts";
-import { showConfirmDialog } from "../components/confirm-dialog.ts";
+import { makeQuitGuard, showConfirmDialog } from "../components/confirm-dialog.ts";
 import { enableSelectMouse, styleSelectFocus } from "../components/ui.ts";
 import { errorMessage, formatDollars, formatDuration, plural, truncate } from "@scribe/core/format.ts";
 import { checkProvider as checkProviderDefault, type ProviderFields } from "@scribe/core/provider/check.ts";
@@ -118,6 +118,10 @@ export async function makeBenchScreen(renderer: CliRenderer, options: BenchScree
 
   let disposed = false;
   let modalOpen = false;
+  /** Between Run and its question: new PDFs are being read, which can take a while. */
+  let preparing = false;
+  /** The owner has been asked to leave, and disposes this once the next screen is ready. */
+  let leaving = false;
   let nextId = 1;
   const newModel = (): BenchModel => ({
     id: nextId++,
@@ -249,6 +253,7 @@ export async function makeBenchScreen(renderer: CliRenderer, options: BenchScree
         draft,
         models: () => models,
         runs: () => bench?.runs ?? [],
+        preparing: () => preparing,
         onRun: (prompt) => void requestRun(prompt),
         onCancelAll: () => bench?.cancelAll(),
       });
@@ -347,15 +352,20 @@ export async function makeBenchScreen(renderer: CliRenderer, options: BenchScree
     if (ready.length === 0) return deck?.refuse("No model is ready: open one and Save it");
     if (prompt === "") return deck?.refuse("Write the prompt first");
     // Built once here, for the estimate, and handed to the run.
-    modalOpen = true;
+    modalOpen = preparing = true;
+    refreshAll();
     let systemPrompt: string;
     try {
       systemPrompt = await prepareBenchPrompt(options.workspace);
     } catch (error) {
       modalOpen = false;
       return deck?.refuse(`Couldn't prepare the run: ${errorMessage(error)}`);
+    } finally {
+      preparing = false;
+      refreshAll();
     }
-    if (disposed) return;
+    // A question asked now would stay on top of the next screen.
+    if (disposed || leaving) return;
     showConfirmDialog(renderer, {
       width: 68,
       title: `Run ${plural(ready.length, "model")} on this prompt?`,
@@ -381,29 +391,16 @@ export async function makeBenchScreen(renderer: CliRenderer, options: BenchScree
     refreshAll();
   }
 
-  /** Whether the Ctrl+C stop-and-quit question is up; a second Ctrl+C then quits. */
-  let asking = false;
-
-  /** Runs never outlive the screen: each one is a bill. Leaving with some going asks first. */
-  function confirmStop(action: string, onConfirm: () => void, body: string): void {
-    const count = running().length;
-    modalOpen = true;
-    showConfirmDialog(renderer, {
-      title: `Stop ${plural(count, "running model")} and ${action}?`,
-      body,
-      confirmLabel: `Stop and ${action}`,
-      onConfirm: () => {
-        bench?.cancelAll();
-        onConfirm();
-      },
-      onClose: () => {
-        modalOpen = false;
-        // Cancelling the Ctrl+C question must re-arm it.
-        asking = false;
-        focusCurrent();
-      },
-    });
-  }
+  /** Runs never outlive the screen (`dispose` cancels them): each one is a bill. Going with some running asks first. */
+  const stopQuestion = (action: "leave" | "quit"): { title: string; body: string; confirmLabel: string } => ({
+    title: `Stop ${plural(running().length, "running model")} and ${action}?`,
+    body: "Results that already finished are saved.",
+    confirmLabel: `Stop and ${action}`,
+  });
+  const questionClosed = (): void => {
+    modalOpen = false;
+    focusCurrent();
+  };
 
   function requestLeave(): void {
     if (disposed || modalOpen) return;
@@ -411,20 +408,26 @@ export async function makeBenchScreen(renderer: CliRenderer, options: BenchScree
       options.onBack();
       return;
     }
-    confirmStop("leave", options.onBack, "Results that already finished are saved.");
+    modalOpen = true;
+    showConfirmDialog(renderer, {
+      ...stopQuestion("leave"),
+      onConfirm: () => {
+        bench?.cancelAll();
+        options.onBack();
+      },
+      onClose: questionClosed,
+    });
   }
 
-  function handleInterrupt(quit: () => void): "handled" | "quit" {
-    if (asking || running().length === 0) return "quit";
-    if (modalOpen) return "handled";
-    asking = true;
-    confirmStop(
-      "quit",
-      quit,
-      "Results that already finished are saved.\nPress Ctrl+C again to quit.",
-    );
-    return "handled";
-  }
+  const handleInterrupt = makeQuitGuard(renderer, {
+    isDirty: () => running().length > 0,
+    question: () => stopQuestion("quit"),
+    isBlocked: () => modalOpen,
+    onOpen: () => {
+      modalOpen = true;
+    },
+    onClose: questionClosed,
+  });
 
   menu.on(SelectRenderableEvents.ITEM_SELECTED, (index: number) => {
     if (modalOpen || disposed) return;
@@ -439,6 +442,13 @@ export async function makeBenchScreen(renderer: CliRenderer, options: BenchScree
   });
 
   const onKeypress = (key: KeyEvent): void => {
+    // Nothing is running yet, so there is nothing to ask.
+    if (preparing && !disposed && key.name === "escape") {
+      key.preventDefault();
+      leaving = true;
+      options.onBack();
+      return;
+    }
     if (disposed || modalOpen) return;
     const inSidebar = renderer.currentFocusedRenderable === menu;
     if (!inSidebar && activePane?.handleKey(key)) return;

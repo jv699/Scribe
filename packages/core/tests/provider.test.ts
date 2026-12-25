@@ -7,6 +7,7 @@ import {
   listModels,
   ProviderHttpError,
 } from "../src/provider/openai.ts";
+import { modelInfoFor } from "../src/provider/model-info.ts";
 import { checkProvider } from "../src/provider/check.ts";
 import type { ChatEvent, ChatMessage } from "../src/provider/types.ts";
 import type { Settings } from "../src/store/settings.ts";
@@ -460,6 +461,30 @@ describe("provider client", () => {
     expect(infos.find((info) => info.id === "router/auto")?.pricing).toBeUndefined();
     expect(infos.find((info) => info.id === "half-priced")?.pricing).toEqual({ promptPerToken: 0.000001 });
     expect(infos.find((info) => info.id === "free")?.pricing).toEqual({ promptPerToken: 0, completionPerToken: 0 });
+  });
+
+  test("a model's listing is asked for once per provider, and again after a failure", async () => {
+    let requests = 0;
+    let up = false;
+    server = Bun.serve({
+      port: 0,
+      fetch: () => {
+        requests++;
+        return up ? Response.json({ data: [{ id: "m", name: "Em" }] }) : new Response("down", { status: 500 });
+      },
+    });
+    const fields = { baseUrl: `http://localhost:${server.port}/v1`, model: "m" };
+    expect(await modelInfoFor(fields)).toBeUndefined();
+    expect(requests).toBe(1);
+    up = true;
+    const [first, second] = await Promise.all([modelInfoFor(fields), modelInfoFor(fields)]);
+    expect([first?.name, second?.name]).toEqual(["Em", "Em"]);
+    expect((await modelInfoFor(fields))?.name).toBe("Em");
+    expect(requests).toBe(2);
+    // One it doesn't list may have been added since.
+    expect(await modelInfoFor({ ...fields, model: "new" })).toBeUndefined();
+    await modelInfoFor(fields);
+    expect(requests).toBe(3);
   });
 
   test("a connection check that times out also ends its request", async () => {

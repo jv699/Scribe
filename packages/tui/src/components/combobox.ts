@@ -7,6 +7,7 @@ import {
   type RenderContext,
 } from "@opentui/core";
 import { theme } from "../theme.ts";
+import { makeSuggestionRows } from "./suggestion-rows.ts";
 import { makeTextField } from "./ui.ts";
 
 export interface ComboboxItem {
@@ -48,12 +49,6 @@ export interface Combobox {
   close(): void;
   invalidate(): void;
   dispose(): void;
-}
-
-interface Row {
-  node: BoxRenderable;
-  label: TextRenderable;
-  description: TextRenderable;
 }
 
 // The dropdown extends beyond its one-row anchor. Raising the anchor's stacking
@@ -107,35 +102,11 @@ export function makeCombobox(ctx: RenderContext, options: ComboboxOptions): Comb
   });
   popup.add(message);
 
-  const rows: Row[] = [];
-  for (let i = 0; i < maxRows; i++) {
-    const rowNode = new BoxRenderable(ctx, {
-      width: "100%",
-      // One line each: a wrapped row would push the last ones out of the popup.
-      height: 1,
-      flexDirection: "row",
-      paddingLeft: 1,
-      paddingRight: 1,
-      backgroundColor: theme.surfaceRaised,
-    });
-    const label = new TextRenderable(ctx, { content: "", fg: theme.textDim, flexShrink: 0 });
-    const description = new TextRenderable(ctx, {
-      content: "",
-      fg: theme.textMuted,
-      flexShrink: 1,
-      wrapMode: "none",
-      truncate: true,
-    });
-    rowNode.add(label);
-    rowNode.add(description);
-    popup.add(rowNode);
-    rows.push({ node: rowNode, label, description });
-  }
+  const rows = makeSuggestionRows(ctx, popup, maxRows);
 
   let items: ComboboxItem[] | null = null;
   let filtered: ComboboxItem[] = [];
   let selected = 0;
-  let offset = 0;
   let open = false;
   let loading = false;
   let retryAfter = 0;
@@ -151,32 +122,11 @@ export function makeCombobox(ctx: RenderContext, options: ComboboxOptions): Comb
 
   function paintRows(): void {
     message.visible = false;
-    const limit = Math.max(1, Math.min(maxRows, options.roomBelow?.() ?? maxRows));
-    const shown = Math.min(limit, filtered.length);
-    popup.height = shown;
-
-    if (selected < offset) offset = selected;
-    else if (selected >= offset + limit) offset = selected - limit + 1;
-    // A limit that grew since the last paint (a resize, the form scrolled) would
-    // otherwise leave the window hanging past the end of the list.
-    offset = Math.max(0, Math.min(offset, filtered.length - shown));
-
-    const labelWidth = filtered.reduce((width, item) => Math.max(width, labelOf(item).length), 0);
-    for (const [i, row] of rows.entries()) {
-      const item = i < shown ? filtered[offset + i] : undefined;
-      if (!item) {
-        row.node.visible = false;
-        continue;
-      }
-      const active = offset + i === selected;
-      const detail = item.description ?? "";
-      row.node.visible = true;
-      row.node.backgroundColor = active ? theme.accent : theme.surfaceRaised;
-      row.label.content = detail ? labelOf(item).padEnd(labelWidth) : labelOf(item);
-      row.label.fg = active ? theme.text : theme.textDim;
-      row.description.content = detail ? `  ${detail}` : "";
-      row.description.fg = active ? theme.text : theme.textMuted;
-    }
+    popup.height = rows.paint(
+      filtered.map((item) => ({ label: labelOf(item), description: item.description })),
+      selected,
+      options.roomBelow?.(),
+    );
   }
 
   function showMessage(text: string | undefined): void {
@@ -186,10 +136,9 @@ export function makeCombobox(ctx: RenderContext, options: ComboboxOptions): Comb
     }
     filtered = [];
     selected = 0;
-    offset = 0;
     message.content = text;
     message.visible = true;
-    for (const row of rows) row.node.visible = false;
+    rows.clear();
     popup.height = 1;
     show();
   }
@@ -210,7 +159,7 @@ export function makeCombobox(ctx: RenderContext, options: ComboboxOptions): Comb
       filtered = ranked.sort((a, b) => a.rank - b.rank).map((entry) => entry.item);
     }
     selected = browse ? Math.max(0, filtered.findIndex((item) => item.value === value)) : 0;
-    offset = 0;
+    rows.clear();
     if (filtered.length === 0) {
       showMessage(items.length === 0 ? options.messages?.empty : options.messages?.noMatch);
       return;

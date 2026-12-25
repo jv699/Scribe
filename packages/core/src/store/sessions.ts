@@ -56,7 +56,7 @@ export async function createSession(fs: ScribeFs, campaign: Campaign, title: str
     { number: String(number), title, status: "planning", created: today() },
     body,
   );
-  const path = await createUniqueMarkdown(fs, sessionsDir, `${String(number).padStart(3, "0")}-${slugify(title)}`, markdown);
+  const { path } = await createUniqueMarkdown(fs, sessionsDir, `${String(number).padStart(3, "0")}-${slugify(title)}`, markdown);
 
   return { number, title, status: "planning", created: today(), path };
 }

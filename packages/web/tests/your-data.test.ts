@@ -117,7 +117,8 @@ describe("downloading everything", () => {
   test("names a disk would treat as one come out apart", async () => {
     const { workspace } = await openSpaceWorkspace(makeFakeSpace());
     await createCampaign(workspace.campaigns, { name: "Strahd", system: "5e", description: "first" });
-    await createCampaign(workspace.campaigns, { name: "strahd", system: "5e", description: "second" });
+    // Not through createCampaign, which now steps around such a name; an older version, or another device, could.
+    await workspace.campaigns.writeText("strahd/campaign.md", "second");
     // The same letters in two Unicode forms, and a name the numbering must step around.
     await workspace.campaigns.writeText("Caf\u00e9/campaign.md", "composed");
     await workspace.campaigns.writeText("Cafe\u0301/campaign.md", "decomposed");
@@ -133,7 +134,7 @@ describe("downloading everything", () => {
     expect(files).toBe(9);
     const zip = await unzip(zipParts(entries));
     expect(zip.get("Scribe/Strahd/campaign.md")).toContain("first");
-    expect(zip.get("Scribe/strahd 3/campaign.md")).toContain("second");
+    expect(zip.get("Scribe/strahd 3/campaign.md")).toBe("second");
     expect(zip.get("Scribe/STRAHD 2/campaign.md")).toBe("third");
     expect([zip.get("Scribe/One-Shots/Plan.md"), zip.get("Scribe/One-Shots/plan-2.md")]).toEqual(["a", "b"]);
   });
