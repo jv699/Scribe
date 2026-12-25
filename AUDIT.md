@@ -197,7 +197,8 @@ The review found X1, X2 and C3 independently.
 
 ### Decisions
 
-Decided 2026-12-23, each as recommended: D1, D2, D4, D8, D11. Decided 2026-12-25: D3,
+Decided 2026-12-23, each as recommended: D1, D2, D4, D8, D11. Decided 2026-12-25: D7, as
+recommended, and D3,
 as recommended. The others are open.
 
 - **D1 (S1). Decided.** When a conversation changed elsewhere: refuse every save until it
@@ -213,8 +214,8 @@ as recommended. The others are open.
   command (recommended)?
 - **D6 (M5).** Share the transcript recorder after the fixes (recommended), or
   wait until transcripts next change.
-- **D7 (C5).** In ScribeBench, a cut-off reply gets its own status (recommended),
-  or counts as done with a mark. Built as recommended in PR 7, to be confirmed there.
+- **D7 (C5). Decided.** In ScribeBench, a cut-off reply gets its own status, rather than
+  counting as done with a mark. Built in PR 7.
 - **D8 (W1). Decided.** When the sign-in expires with unsaved text: keep the page up for
   copying (recommended), but clear it at once after a sign-out in another tab,
   since that may be a shared computer.
