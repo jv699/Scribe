@@ -326,6 +326,7 @@ function Ready({
         )}
         <ModelSettings
           account={settings}
+          page={page}
           notice={connect.kind === "failed" ? connect.message : undefined}
         />
       </>

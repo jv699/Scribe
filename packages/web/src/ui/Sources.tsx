@@ -99,6 +99,7 @@ export function Sources({
       await runUploads(fs, files, system.trim(), {
         extract,
         signal: controller.signal,
+        land: (save) => page.land(save),
         onChange: (next) => mounted.current && setItems(next),
         onSaved: () => void load(),
       });
@@ -118,7 +119,7 @@ export function Sources({
     setRemoving(doc.cachePath);
     setRemoveError(null);
     try {
-      await removeUploadedSource(fs, doc);
+      await page.land(removeUploadedSource(fs, doc));
     } catch (error) {
       if (mounted.current) setRemoveError(`Couldn't remove ${doc.title}: ${errorMessage(error)}`);
     } finally {

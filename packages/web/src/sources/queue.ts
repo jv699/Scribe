@@ -65,6 +65,8 @@ export function queueItems(files: readonly File[]): UploadItem[] {
 export interface RunDeps {
   extract: ExtractPdf;
   signal?: AbortSignal;
+  /** Told of each file's save (see `uploadSource`). */
+  land?: <T>(save: Promise<T>) => Promise<T>;
   /** Every change, as a new array (items are replaced, never mutated). */
   onChange: (items: UploadItem[]) => void;
   /** After each file that changed the library. */
@@ -103,6 +105,7 @@ export async function runUploads(fs: ScribeFs, files: readonly File[], system: s
           },
           onProgress: (done, total) => set(index, { kind: "reading", done, total }),
           ...(deps.signal ? { signal: deps.signal } : {}),
+          ...(deps.land ? { land: deps.land } : {}),
         },
       );
       const outcome = result.kind === "unchanged" ? "unchanged" : result.replaced ? "replaced" : "added";

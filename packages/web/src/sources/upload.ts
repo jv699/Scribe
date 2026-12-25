@@ -28,7 +28,13 @@ export function earlierUpload(docs: readonly SourceDoc[], folder: string, fileNa
 export async function uploadSource(
   fs: ScribeFs,
   input: { file: File; system: string },
-  deps: { extract: ExtractPdf; onProgress?: (done: number, total: number) => void; signal?: AbortSignal },
+  deps: {
+    extract: ExtractPdf;
+    onProgress?: (done: number, total: number) => void;
+    signal?: AbortSignal;
+    /** Told of the save, which must land even if the page goes. Reading isn't: that stops with the page. */
+    land?: <T>(save: Promise<T>) => Promise<T>;
+  },
 ): Promise<UploadResult> {
   const { file, system } = input;
   const problem = pdfProblem(file);
@@ -44,12 +50,13 @@ export async function uploadSource(
     throw new Error(`No text found in ${file.name}. It may be scanned page images, which Scribe can't read.`);
   }
 
-  const doc = await saveUploadedSource(fs, {
+  const saving = saveUploadedSource(fs, {
     system: folder,
     fileName: file.name,
     size: extracted.size,
     sha256: extracted.sha256,
     pages: extracted.pages,
   });
+  const doc = await (deps.land ? deps.land(saving) : saving);
   return { kind: "saved", doc, replaced: earlier !== undefined };
 }

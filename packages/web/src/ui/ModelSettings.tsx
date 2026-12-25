@@ -5,6 +5,7 @@ import { hostOf, listModelInfos } from "@scribe/core/provider/openai.ts";
 import { tokenPrices } from "@scribe/core/provider/pricing.ts";
 import type { ModelInfo } from "@scribe/core/provider/types.ts";
 import type { Settings } from "@scribe/core/store/settings.ts";
+import type { OpenPage } from "../chat/leave.ts";
 import { forgetKey, hasKey, keyFieldFor, keyFieldUsedAt, OPENROUTER_KEY_REF, PASTED_KEY_REF, setKey, useKeys } from "../model/keys.ts";
 import { disconnectOpenRouter, OPENROUTER_BASE_URL, startOpenRouterConnect } from "../model/openrouter.ts";
 import { providerProblem, usesOpenRouter, type AccountSettings, type WebSettingsPatch } from "../model/settings.ts";
@@ -14,6 +15,8 @@ const SHOWN_MODELS = 40;
 
 export interface ModelSettingsProps {
   account: AccountSettings;
+  /** Told of every save, so signing out waits for it. */
+  page: OpenPage;
   /** Shown at the top, e.g. a failed OpenRouter connect from `completeOpenRouterConnect`. */
   notice?: string | undefined;
 }
@@ -21,7 +24,7 @@ export interface ModelSettingsProps {
 type TestState = { kind: "idle" } | { kind: "testing" } | { kind: "ok" } | { kind: "failed"; message: string };
 
 /** The Model screen: OpenRouter sign-in and model, or another OpenAI-compatible provider. */
-export function ModelSettings({ account, notice }: ModelSettingsProps) {
+export function ModelSettings({ account, page, notice }: ModelSettingsProps) {
   const settings = useSyncExternalStore(account.subscribe, account.get);
   const keys = useKeys();
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -37,7 +40,7 @@ export function ModelSettings({ account, notice }: ModelSettingsProps) {
   const save = async (patch: WebSettingsPatch): Promise<boolean> => {
     setSaveError(null);
     try {
-      await account.update(patch);
+      await page.land(account.update(patch));
       return true;
     } catch (error) {
       setSaveError(`Couldn't save: ${errorMessage(error)}`);
