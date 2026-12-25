@@ -14,7 +14,7 @@ import { showsThinking, THINKING_SETTINGS, type Settings } from "@scribe/core/st
 import { ChatController, type ChatControllerOptions } from "@scribe/core/chat/controller.ts";
 import { createWebProvider } from "../model/provider.ts";
 import type { WebSettingsPatch } from "../model/settings.ts";
-import { Chat } from "./Chat.tsx";
+import { Chat, ChatHeader } from "./Chat.tsx";
 import { modelBlocked, modelInfoFor } from "./chat-shell.tsx";
 
 /** What a page with a chat is given by the app, and passes on. */
@@ -43,7 +43,7 @@ export type ChatSetup = Pick<ChatControllerOptions, "loadTurnContext" | "chatLog
 export interface ScribeChatProps extends ChatPageProps {
   /** Which "show thinking" setting it follows. */
   mode: ChatThinkingMode;
-  /** Called once: another conversation needs another `key`. */
+  /** Called once per try at loading: another conversation needs another `key`. */
   setup: (parts: ChatParts) => ChatSetup;
   /** What the conversation is saved as, for one that is: opening it again waits for the last chat's save. */
   savedAs?: string;
@@ -69,6 +69,7 @@ export function ScribeChat(props: ScribeChatProps) {
   const { settings, modelProblem, onOpenModel, title, emptyHint, actions, loading, failed } = props;
   const [chat, setChat] = useState<ChatController | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(1);
   // The chat outlives a render: it reads the latest settings and callbacks through this.
   const latest = useRef(props);
   latest.current = props;
@@ -122,13 +123,26 @@ export function ScribeChat(props: ScribeChatProps) {
         if (settling.get(savedAs) === done) settling.delete(savedAs);
       });
     };
-  }, []);
+  }, [attempt]);
 
   if (error !== null) {
+    const retry = () => {
+      setError(null);
+      setAttempt(attempt + 1);
+    };
+    // The header stays: without the conversation, its buttons (deleting the session) still work.
     return (
-      <p className="error">
-        {failed}: {error}
-      </p>
+      <section className="chat">
+        <ChatHeader title={title} actions={actions} />
+        <div className="chat-failed" role="alert">
+          <p className="error">
+            {failed}: {error}
+          </p>
+          <button type="button" onClick={retry}>
+            Try again
+          </button>
+        </div>
+      </section>
     );
   }
   if (!chat) return <p className="muted">{loading}</p>;

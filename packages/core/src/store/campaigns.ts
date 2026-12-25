@@ -1,4 +1,4 @@
-import { baseName, dirName, joinPath, type ScribeFs } from "../platform/fs.ts";
+import { baseName, ConflictError, dirName, joinPath, type ScribeFs } from "../platform/fs.ts";
 import { parseFrontmatter, serializeFrontmatter, updateFrontmatterFile } from "./frontmatter.ts";
 import { sanitizeFolderName, today, uniqueName } from "./naming.ts";
 
@@ -76,6 +76,10 @@ function extractSection(body: string, heading: string): string {
   return bounds ? body.slice(bounds.contentStart, bounds.contentEnd).trim() : "";
 }
 
+function nextSessionIn(data: Record<string, string>): number {
+  return Math.max(1, Number.parseInt(data["nextSession"] ?? "1", 10) || 1);
+}
+
 function campaignFromMarkdown(dir: string, content: string): Campaign {
   const { data, body } = parseFrontmatter(content);
   return {
@@ -86,7 +90,7 @@ function campaignFromMarkdown(dir: string, content: string): Campaign {
     storySoFar: extractSection(body, STORY_HEADING),
     planningPreferences: extractSection(body, PREFERENCES_HEADING),
     created: data["created"] ?? "",
-    nextSession: Math.max(1, Number.parseInt(data["nextSession"] ?? "1", 10) || 1),
+    nextSession: nextSessionIn(data),
     cover: data["cover"] ?? "",
     dir,
   };
@@ -133,18 +137,6 @@ export async function assertCampaignFolder(fs: ScribeFs, campaign: Pick<Campaign
 }
 
 /**
- * Before creating something whose last step updates `campaign.md` (a new
- * session bumps `nextSession`): fail now, the way that update would, so a
- * missing campaign or a `campaign.md` that can't be updated leaves nothing
- * half-made behind.
- */
-export async function assertCampaignUpdatable(fs: ScribeFs, campaign: Pick<Campaign, "dir">): Promise<void> {
-  await assertCampaignFolder(fs, campaign);
-  // Not through a link: updates refuse a linked campaign.md, so this must too.
-  if (!(await fs.readText(joinPath(campaign.dir, CAMPAIGN_FILE)))) throw new Error(`${CAMPAIGN_FILE} doesn't exist`);
-}
-
-/**
  * Reads `campaign.md` through a link at its name, as the store always has (a
  * campaign file kept in a synced or dotfiles folder). Updates don't follow it:
  * they refuse a linked `campaign.md`.
@@ -173,16 +165,30 @@ export async function listCampaigns(fs: ScribeFs): Promise<Campaign[]> {
   return campaigns.sort((a, b) => a.created.localeCompare(b.created));
 }
 
-export async function updateCampaignMeta(
-  fs: ScribeFs,
-  campaign: Campaign,
-  patch: Partial<Pick<Campaign, "nextSession" | "name" | "system">>,
-): Promise<void> {
-  const filePath = joinPath(campaign.dir, CAMPAIGN_FILE);
-  await updateFrontmatterFile(fs, filePath, (data, body) => ({
-    data: { ...data, ...Object.fromEntries(Object.entries(patch).map(([k, v]) => [k, String(v)])) },
-    body,
-  }));
+/** How often to look again when `campaign.md` keeps changing under a claim. */
+const CLAIM_TRIES = 5;
+
+/**
+ * Take the next session number, `atLeast` or higher, by moving the counter in
+ * `campaign.md` past it. The file decides, not this copy of the campaign,
+ * which another window or device may have left behind. Losing a race for a
+ * number means taking the one after it.
+ */
+export async function claimSessionNumber(fs: ScribeFs, campaign: Campaign, atLeast: number): Promise<number> {
+  for (let attempt = 1; ; attempt++) {
+    let number = 0;
+    try {
+      await updateFrontmatterFile(fs, joinPath(campaign.dir, CAMPAIGN_FILE), (data, body) => {
+        number = Math.max(nextSessionIn(data), atLeast);
+        return { data: { ...data, nextSession: String(number + 1) }, body };
+      });
+    } catch (error) {
+      if (error instanceof ConflictError && attempt < CLAIM_TRIES) continue;
+      throw error;
+    }
+    campaign.nextSession = number + 1;
+    return number;
+  }
 }
 
 function replaceSection(body: string, heading: string, content: string, beforeHeading?: string): string {

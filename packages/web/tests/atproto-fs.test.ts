@@ -2,9 +2,9 @@ import { describe, expect, test } from "bun:test";
 import { ConflictError, type Workspace } from "@scribe/core/platform/fs.ts";
 import { describeScribeFsContract } from "@scribe/core/testing/fs-contract.ts";
 import { describeStoreContract } from "@scribe/core/testing/store-contract.ts";
-import { createCampaign } from "@scribe/core/store/campaigns.ts";
-import { saveChatLog } from "@scribe/core/store/chat-log.ts";
-import { createSession, trashSession, writeSessionNotes } from "@scribe/core/store/sessions.ts";
+import { createCampaign, loadCampaign } from "@scribe/core/store/campaigns.ts";
+import { loadChatLog, saveChatLog } from "@scribe/core/store/chat-log.ts";
+import { createSession, listSessions, trashSession, writeSessionNotes } from "@scribe/core/store/sessions.ts";
 import { openSpaceWorkspace, recordKeyFor } from "../src/platform/atproto-fs.ts";
 import { memoryBlobCache } from "../src/platform/blob-cache.ts";
 import { INLINE_TEXT_LIMIT } from "../src/platform/nsid.ts";
@@ -69,6 +69,72 @@ describe("atproto backend", () => {
     await expect(workspace.oneshots.writeText("ritual.md", "mine", { expected: null })).rejects.toBeInstanceOf(ConflictError);
     expect(space.snapshot().map(({ path, record }) => [path, record.text])).toEqual([["oneshots/ritual.md", "theirs"]]);
     expect((await workspace.oneshots.readText("ritual.md"))?.text).toBe("theirs");
+  });
+
+  test("deleting takes along what another device wrote since, short or long", async () => {
+    for (const theirs of ["Two pages of new notes.", "x".repeat(INLINE_TEXT_LIMIT + 1)]) {
+      const space = makeFakeSpace();
+      const { workspace } = await openSpaceWorkspace(space);
+      const fs = workspace.campaigns;
+      const campaign = await createCampaign(fs, { name: "CoS", system: "5e", description: "" });
+      const session = await createSession(fs, campaign, "One");
+      // Read here first, so this page holds the older copy.
+      await fs.readText(session.path);
+      await space.otherDevice.writeText(`campaigns/${session.path}`, theirs);
+
+      await trashSession(fs, campaign, session);
+      expect(await listSessions(fs, campaign)).toEqual([]);
+      expect((await fs.readText("CoS/.scribe/trash/001-one.md"))?.text).toBe(theirs);
+      const reloaded = (await openSpaceWorkspace(space)).workspace.campaigns;
+      expect((await reloaded.readText("CoS/.scribe/trash/001-one.md"))?.text).toBe(theirs);
+    }
+  });
+
+  test("a move that can't look at the server first changes nothing", async () => {
+    const space = makeFakeSpace();
+    const { workspace } = await openSpaceWorkspace(space);
+    await workspace.campaigns.writeText("a.md", "text");
+    const before = space.snapshot();
+    space.failNext("get", new Error("network down"));
+    await expect(workspace.campaigns.move("a.md", "b.md")).rejects.toThrow("network down");
+    expect(space.snapshot()).toEqual(before);
+    expect((await workspace.campaigns.readText("a.md"))?.text).toBe("text");
+  });
+
+  test("a conversation that couldn't be downloaded is an error, and is whole again once it can be", async () => {
+    const space = makeFakeSpace();
+    const messages = [{ role: "user" as const, content: "x".repeat(INLINE_TEXT_LIMIT + 1) }];
+    const first = (await openSpaceWorkspace(space)).workspace.campaigns;
+    const campaign = await createCampaign(first, { name: "CoS", system: "5e", description: "" });
+    await saveChatLog(first, campaign.dir, 1, "plan", messages);
+
+    const fs = (await openSpaceWorkspace(space)).workspace.campaigns;
+    space.failNext("getBlob", new Error("network down"));
+    await expect(loadChatLog(fs, campaign.dir, 1, "plan")).rejects.toThrow("network down");
+    expect(await loadChatLog(fs, campaign.dir, 1, "plan")).toEqual(messages);
+  });
+
+  test("sessions made on two devices, or after a lost reply, get their own numbers", async () => {
+    const space = makeFakeSpace();
+    const mine = (await openSpaceWorkspace(space)).workspace.campaigns;
+    const campaign = await createCampaign(mine, { name: "CoS", system: "5e", description: "" });
+    const theirs = (await openSpaceWorkspace(space)).workspace.campaigns;
+    const theirCampaign = (await loadCampaign(theirs, campaign.dir))!;
+
+    expect((await createSession(theirs, theirCampaign, "Theirs")).number).toBe(1);
+    expect((await createSession(mine, campaign, "Mine")).number).toBe(2);
+
+    // The number was taken, but this page never heard: trying again takes the next.
+    space.loseReply("put", new Error("connection reset"));
+    await expect(createSession(mine, campaign, "Lost")).rejects.toThrow("connection reset");
+    expect((await createSession(mine, campaign, "Lost")).number).toBe(4);
+    // The session was made, but this page never heard.
+    space.loseReply("create", new Error("connection reset"));
+    await expect(createSession(mine, campaign, "Unheard")).rejects.toThrow("connection reset");
+    expect((await createSession(mine, campaign, "Unheard")).number).toBe(6);
+
+    const all = (await openSpaceWorkspace(space)).workspace.campaigns;
+    expect((await listSessions(all, campaign)).map((session) => session.number)).toEqual([1, 2, 4, 5, 6]);
   });
 
   test("deleting a session takes along notes and a conversation too long to be inline, without downloading them", async () => {
@@ -202,7 +268,9 @@ describe("atproto backend", () => {
 
     space.resetCalls();
     await fs.move("CoS/sessions/001-a.md", "CoS/.scribe/trash/001-a.md");
-    expect(space.totalCalls()).toBe(1);
+    // One look at what is there now, then the batch.
+    expect(space.calls.get).toBe(1);
+    expect(space.totalCalls()).toBe(2);
     expect(space.calls.applyWrites).toBe(1);
     expect(space.snapshot().map(({ path, record }) => [path, record.text])).toEqual([["campaigns/CoS/.scribe/trash/001-a.md", "session"]]);
   });

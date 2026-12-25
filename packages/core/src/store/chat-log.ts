@@ -1,4 +1,4 @@
-import { baseName, dirName, joinPath, type ScribeFs } from "../platform/fs.ts";
+import { baseName, dirName, joinPath, UnsafePathError, type ScribeFs } from "../platform/fs.ts";
 import type { ChatMessage } from "../provider/types.ts";
 import { assertCampaignFolder } from "./campaigns.ts";
 
@@ -13,6 +13,10 @@ export function chatLogPath(campaignDir: string, sessionNumber: number, mode: Ch
  * Ignores corrupt lines. Reads through a link at the log's name (a log kept
  * elsewhere and linked in), as the store always has; `saveChatLog` refuses
  * to replace one.
+ *
+ * Empty when there is no log, or something there that Scribe won't open (which
+ * `saveChatLog` won't replace either). Any other failure throws: shown as an
+ * empty conversation, it would be replaced by the next message.
  */
 export async function loadChatLog(
   fs: ScribeFs,
@@ -25,8 +29,9 @@ export async function loadChatLog(
     const read = await fs.readText(chatLogPath(campaignDir, sessionNumber, mode), { followLink: true });
     if (!read) return [];
     raw = read.text;
-  } catch {
-    return [];
+  } catch (error) {
+    if (error instanceof UnsafePathError) return [];
+    throw error;
   }
   const messages: ChatMessage[] = [];
   for (const line of raw.split("\n")) {

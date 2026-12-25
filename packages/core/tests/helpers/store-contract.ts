@@ -10,12 +10,12 @@ import type { ScribeFs, Workspace } from "../../src/platform/fs.ts";
 import { parseFrontmatter, serializeFrontmatter, updateFrontmatterFile } from "../../src/store/frontmatter.ts";
 import {
   appendStorySoFar,
+  claimSessionNumber,
   createCampaign,
   listCampaigns,
   loadCampaign,
   replaceStorySoFar,
   updateCampaignDetails,
-  updateCampaignMeta,
 } from "../../src/store/campaigns.ts";
 import { loadInstructions, loadOneshotInstructions, loadPromptOverride } from "../../src/store/instructions.ts";
 import { createCharacter, listCharacters, trashCharacter, updateCharacter } from "../../src/store/characters.ts";
@@ -190,11 +190,13 @@ export function describeStoreContract(backend: string, make: () => Promise<Store
         expect(await loadCampaign(fs, "random-folder")).toBeNull();
       });
 
-      test("updateCampaignMeta bumps nextSession without touching body", async () => {
+      test("claimSessionNumber moves the counter past the number, and touches nothing else", async () => {
         const campaign = await createCampaign(fs, input);
-        await updateCampaignMeta(fs, campaign, { nextSession: 3 });
+        expect(await claimSessionNumber(fs, campaign, 1)).toBe(1);
+        expect(await claimSessionNumber(fs, campaign, 7)).toBe(7);
+        expect(campaign.nextSession).toBe(8);
         const reloaded = await loadCampaign(fs, campaign.dir);
-        expect(reloaded?.nextSession).toBe(3);
+        expect(reloaded?.nextSession).toBe(8);
         expect(reloaded?.description).toBe("Gothic horror.");
       });
 
@@ -454,10 +456,8 @@ export function describeStoreContract(backend: string, make: () => Promise<Store
     describe("sessions", () => {
       test("a colliding session file keeps its .md extension and stays listable", async () => {
         const campaign = await createCampaign(fs, { name: "CoS", system: "5e", description: "" });
-        await createSession(fs, campaign, "Death House");
-        // Rewind the counter so the next create collides on both number and slug.
-        await updateCampaignMeta(fs, campaign, { nextSession: 1 });
-        campaign.nextSession = 1;
+        // A file that isn't a numbered session, but has the name the first one would take.
+        await fs.makeDir("CoS/sessions/001-death-house.md");
         const dup = await createSession(fs, campaign, "Death House");
 
         expect(dup.path).toBe("CoS/sessions/001-death-house-2.md");
@@ -482,12 +482,44 @@ export function describeStoreContract(backend: string, make: () => Promise<Store
         expect((await loadCampaign(fs, campaign.dir))?.nextSession).toBe(2);
       });
 
+      test("two windows with the same campaign open never give two sessions one number", async () => {
+        const mine = await createCampaign(fs, { name: "CoS", system: "5e", description: "" });
+        const theirs = (await loadCampaign(fs, mine.dir))!;
+        expect((await createSession(fs, mine, "One")).number).toBe(1);
+        // This copy was read before the first session was made.
+        expect(theirs.nextSession).toBe(1);
+        expect((await createSession(fs, theirs, "Two")).number).toBe(2);
+        expect((await createSession(fs, mine, "Three")).number).toBe(3);
+        expect(mine.nextSession).toBe(4);
+      });
+
+      test("a session whose file couldn't be written doesn't cost the next one its own number", async () => {
+        const campaign = await createCampaign(fs, { name: "CoS", system: "5e", description: "" });
+        const failing = {
+          ...fs,
+          writeText: (...args: Parameters<ScribeFs["writeText"]>) =>
+            args[0].includes("/sessions/") ? Promise.reject(new Error("network down")) : fs.writeText(...args),
+        };
+        await expect(createSession(failing, campaign, "One")).rejects.toThrow("network down");
+        const [one, two] = [await createSession(fs, campaign, "One"), await createSession(fs, campaign, "Two")];
+        expect(new Set([one.number, two.number]).size).toBe(2);
+        expect((await listSessions(fs, campaign)).map((session) => session.number)).toEqual([one.number, two.number]);
+      });
+
+      test("a counter left behind the sessions already there is passed over", async () => {
+        // What a create that stopped before moving the counter on used to leave.
+        const campaign = await createCampaign(fs, { name: "CoS", system: "5e", description: "" });
+        await fs.writeText("CoS/sessions/001-one.md", serializeFrontmatter({ number: "1", title: "One" }, ""));
+        expect((await createSession(fs, campaign, "Two")).number).toBe(2);
+        expect((await loadCampaign(fs, campaign.dir))?.nextSession).toBe(3);
+      });
+
       test("latestSession is the last session by number, or null", async () => {
         const campaign = await createCampaign(fs, { name: "Curse of Strahd", system: "5e", description: "" });
         expect(await latestSession(fs, campaign)).toBeNull();
         await fs.writeText(`${campaign.dir}/sessions/notes.md`, "Loose notes.");
-        await fs.writeText(`${campaign.dir}/sessions/1000-finale.md`, "---\nnumber: 1000\ntitle: Finale\n---\n");
         await createSession(fs, campaign, "Arrival");
+        await fs.writeText(`${campaign.dir}/sessions/1000-finale.md`, "---\nnumber: 1000\ntitle: Finale\n---\n");
         await fs.writeText(`${campaign.dir}/sessions/999-eve.md`, "---\nnumber: 999\ntitle: Eve\n---\n");
         expect(await latestSession(fs, campaign)).toEqual((await listSessions(fs, campaign)).at(-1)!);
         expect((await latestSession(fs, campaign))!.title).toBe("Finale");
@@ -623,6 +655,13 @@ export function describeStoreContract(backend: string, make: () => Promise<Store
       test("loads empty when no log exists", async () => {
         const campaign = await setup();
         expect(await loadChatLog(fs, campaign.dir, 1, "report")).toEqual([]);
+      });
+
+      test("a log that can't be read is an error, not an empty conversation", async () => {
+        const campaign = await setup();
+        await saveChatLog(fs, campaign.dir, 1, "plan", [{ role: "user", content: "hi" }]);
+        const failing = { ...fs, readText: () => Promise.reject(new Error("network down")) };
+        await expect(loadChatLog(failing, campaign.dir, 1, "plan")).rejects.toThrow("network down");
       });
 
       test("skips corrupt lines", async () => {
