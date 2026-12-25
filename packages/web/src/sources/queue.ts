@@ -54,11 +54,6 @@ export function statusTone(status: UploadStatus): "ok" | "error" | "muted" {
   return "muted";
 }
 
-/** True once nothing more will happen to the file. */
-export function isSettled(status: UploadStatus): boolean {
-  return status.kind === "done" || status.kind === "failed" || status.kind === "stopped";
-}
-
 /** The run's starting list: a file that isn't a usable PDF has failed already, without reading it. */
 export function queueItems(files: readonly File[]): UploadItem[] {
   return files.map((file) => {

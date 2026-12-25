@@ -1,6 +1,5 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import { errorMessage, formatDollars } from "@scribe/core/format.ts";
-import type { Workspace } from "@scribe/core/platform/fs.ts";
 import { baseUrlProblem, checkProvider } from "@scribe/core/provider/check.ts";
 import { hostOf, listModelInfos } from "@scribe/core/provider/openai.ts";
 import { tokenPrices } from "@scribe/core/provider/pricing.ts";
@@ -8,18 +7,13 @@ import type { ModelInfo } from "@scribe/core/provider/types.ts";
 import type { Settings } from "@scribe/core/store/settings.ts";
 import { forgetKey, hasKey, keyFieldFor, keyFieldUsedAt, OPENROUTER_KEY_REF, PASTED_KEY_REF, setKey, useKeys } from "../model/keys.ts";
 import { disconnectOpenRouter, OPENROUTER_BASE_URL, startOpenRouterConnect } from "../model/openrouter.ts";
-import { WEB_ADVICE } from "../model/provider.ts";
-import { providerProblem, updateWebSettings, usesOpenRouter, type WebSettingsPatch } from "../model/settings.ts";
+import { providerProblem, usesOpenRouter, type AccountSettings, type WebSettingsPatch } from "../model/settings.ts";
 
 /** How many matching OpenRouter models the picker lists at once; the filter narrows the rest. */
 const SHOWN_MODELS = 40;
 
 export interface ModelSettingsProps {
-  workspace: Workspace;
-  /** The current web settings (from `loadWebSettings`). */
-  settings: Settings;
-  /** After a save, with the settings as saved. */
-  onSaved(settings: Settings): void;
+  account: AccountSettings;
   /** Shown at the top, e.g. a failed OpenRouter connect from `completeOpenRouterConnect`. */
   notice?: string | undefined;
 }
@@ -27,22 +21,23 @@ export interface ModelSettingsProps {
 type TestState = { kind: "idle" } | { kind: "testing" } | { kind: "ok" } | { kind: "failed"; message: string };
 
 /** The Model screen: OpenRouter sign-in and model, or another OpenAI-compatible provider. */
-export function ModelSettings({ workspace, settings, onSaved, notice }: ModelSettingsProps) {
-  useKeys();
+export function ModelSettings({ account, notice }: ModelSettingsProps) {
+  const settings = useSyncExternalStore(account.subscribe, account.get);
+  const keys = useKeys();
   const [saveError, setSaveError] = useState<string | null>(null);
   const [test, setTest] = useState<TestState>({ kind: "idle" });
   const testRun = useRef(0);
 
-  // A test result describes the settings it ran on.
+  // A test result describes the settings and the key it ran on.
   useEffect(() => {
     testRun.current++;
     setTest({ kind: "idle" });
-  }, [settings.baseUrl, settings.model, settings.apiKeyEnv]);
+  }, [settings.baseUrl, settings.model, settings.apiKeyEnv, keys]);
 
   const save = async (patch: WebSettingsPatch): Promise<boolean> => {
     setSaveError(null);
     try {
-      onSaved(await updateWebSettings(workspace, patch));
+      await account.update(patch);
       return true;
     } catch (error) {
       setSaveError(`Couldn't save: ${errorMessage(error)}`);
@@ -60,7 +55,7 @@ export function ModelSettings({ workspace, settings, onSaved, notice }: ModelSet
     setTest({ kind: "testing" });
     const failure = await checkProvider(
       { baseUrl: settings.baseUrl, model: settings.model, apiKeyEnv: settings.apiKeyEnv },
-      { reasoningEffort: settings.reasoningEffort, advice: WEB_ADVICE },
+      { reasoningEffort: settings.reasoningEffort },
     );
     if (run !== testRun.current) return;
     setTest(failure ? { kind: "failed", message: failure } : { kind: "ok" });

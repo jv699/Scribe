@@ -476,12 +476,14 @@ export async function makeBenchScreen(renderer: CliRenderer, options: BenchScree
       if (disposed) return;
       disposed = true;
       bench?.cancelAll();
+      const saved = bench?.done;
       for (const unsubscribe of unsubscribes) unsubscribe();
       unsubscribes = [];
       if (ticker) clearInterval(ticker);
       if (pendingRefresh) clearTimeout(pendingRefresh);
       renderer.keyInput.off("keypress", onKeypress);
       closePane();
+      return saved;
     },
   };
 }

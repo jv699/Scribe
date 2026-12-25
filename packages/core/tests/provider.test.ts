@@ -1,7 +1,8 @@
+import { providerAdvice, setProviderAdvice } from "../src/platform/advice.ts";
 import { afterEach, describe, expect, test } from "bun:test";
 import {
   createOpenAIProvider,
-  createProviderFromSettings,
+  createProvider,
   listModelInfos,
   reasoningEffortFields,
   listModels,
@@ -340,29 +341,25 @@ describe("provider client", () => {
     }
   });
 
-  test("an auth failure with no key configured points at Settings", async () => {
+  test("a refused key and an unreachable provider are explained in the host's words", async () => {
     const baseUrl = await startServer("error");
-    const provider = createOpenAIProvider({ baseUrl, model: "m", apiKey: "" });
-    await expect(collect(provider)).rejects.toThrow(/No API key is configured.*Settings.*401/);
-  });
-
-  test("an auth failure names the unset env var", async () => {
-    const baseUrl = await startServer("error");
-    const provider = createProviderFromSettings({
-      campaignsDir: "/tmp/x",
-      oneshotsDir: "/tmp/o",
-      sourcesDir: "/tmp/s",
-      benchDir: "/tmp/b",
-      baseUrl,
-      apiKeyEnv: "SCRIBE_TEST_KEY",
-    });
-    await expect(collect(provider)).rejects.toThrow(/SCRIBE_TEST_KEY is not set/);
-  });
-
-  test("an auth failure with a key set blames the key", async () => {
-    const baseUrl = await startServer("error");
-    const provider = createOpenAIProvider({ baseUrl, model: "m", apiKey: "k", apiKeyEnv: "SCRIBE_TEST_KEY" });
-    await expect(collect(provider)).rejects.toThrow(/rejected the API key from SCRIBE_TEST_KEY/);
+    const failure = (options: Partial<Parameters<typeof createOpenAIProvider>[0]>) =>
+      collect(createOpenAIProvider({ baseUrl, model: "m", apiKey: "", ...options })).then(() => "", (error: Error) => error.message);
+    const asked: unknown[] = [];
+    const before = providerAdvice();
+    setProviderAdvice({ keyRefused: (refusal) => (asked.push(refusal), "Ask the host."), unreachable: "Look at the cable." });
+    try {
+      expect(await failure({ apiKey: "k", apiKeyEnv: "SCRIBE_TEST_KEY" })).toMatch(/^Ask the host\. .*401/);
+      await failure({ apiKeyEnv: "SCRIBE_TEST_KEY" });
+      expect(asked).toEqual([
+        { ref: "SCRIBE_TEST_KEY", set: true, status: 401 },
+        { ref: "SCRIBE_TEST_KEY", set: false, status: 401 },
+      ]);
+      // Port 1 is reserved and never listening.
+      expect(await failure({ baseUrl: "http://127.0.0.1:1/v1" })).toBe("Couldn't reach http://127.0.0.1:1/v1. Look at the cable.");
+    } finally {
+      setProviderAdvice(before);
+    }
   });
 
   test("an unreachable provider's address is shown without a password or a key in it", async () => {
@@ -375,13 +372,7 @@ describe("provider client", () => {
     }
   });
 
-  test("an unreachable provider names the base URL", async () => {
-    // Port 1 is reserved and never listening.
-    const provider = createOpenAIProvider({ baseUrl: "http://127.0.0.1:1/v1", model: "m", apiKey: "k" });
-    await expect(collect(provider)).rejects.toThrow(/Couldn't reach http:\/\/127\.0\.0\.1:1\/v1.*Settings/);
-  });
-
-  test("createProviderFromSettings resolves the key from its env var", async () => {
+  test("createProvider resolves the key from its env var", async () => {
     const baseUrl = await startServer("stream");
     process.env["SCRIBE_TEST_KEY"] = "secret-value";
     const settings: Settings = {
@@ -393,7 +384,7 @@ describe("provider client", () => {
       model: "env-model",
       apiKeyEnv: "SCRIBE_TEST_KEY",
     };
-    const provider = createProviderFromSettings(settings);
+    const provider = createProvider(settings);
     await collect(provider);
     expect(seenAuth).toBe("Bearer secret-value");
   });

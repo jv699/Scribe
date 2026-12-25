@@ -1,4 +1,3 @@
-import type { Settings } from "../store/settings.ts";
 import type {
   ChatEvent,
   ChatMessage,
@@ -10,6 +9,7 @@ import type {
   UsageInfo,
 } from "./types.ts";
 import { errorMessage } from "../format.ts";
+import { providerAdvice } from "../platform/advice.ts";
 import { keyFor } from "../platform/keys.ts";
 import { errorFields, log, logContent, registerSecret, since } from "../platform/logger.ts";
 
@@ -19,21 +19,6 @@ export interface OpenAIProviderOptions {
   apiKey: string;
   /** Name of the env var the key came from, used only to explain failures. */
   apiKeyEnv?: string;
-  /** How to explain failures the user can fix; the terminal app's words when omitted. */
-  advice?: ProviderAdvice;
-}
-
-/** What to tell the user to change when a request fails, in the host app's terms. */
-export interface ProviderAdvice {
-  /**
-   * Goes before the provider's own words when it answers 401 or 403: `ref` is
-   * the key's reference (undefined: none chosen), `set` whether it held a key.
-   * A 403 needn't be about the key: OpenRouter also answers it to a message
-   * its moderation flagged.
-   */
-  keyRefused(refusal: { ref: string | undefined; set: boolean; status: number }): string;
-  /** Follows "Couldn't reach <base URL>." */
-  unreachable: string;
 }
 
 /** A provider answered with a non-2xx status; `status` lets callers spot rate limits. */
@@ -223,16 +208,6 @@ async function errorDetail(response: Response): Promise<string> {
   return text.slice(0, 200);
 }
 
-/** The terminal app's advice: its Settings screen, and keys in environment variables. */
-const SETTINGS_ADVICE: ProviderAdvice = {
-  keyRefused: ({ ref, set }) => {
-    if (!ref) return "No API key is configured. Open Settings and set the API key environment variable.";
-    if (!set) return `The environment variable ${ref} is not set. Export it before starting Scribe, or change it in Settings.`;
-    return `The provider rejected the API key from ${ref}. Check the key, or change it in Settings.`;
-  },
-  unreachable: "Check the base URL in Settings and that the provider is running.",
-};
-
 /**
  * The request fields that carry reasoning effort. OpenAI's `reasoning_effort`
  * is what most compatible providers read (Gemini, Groq, xAI, Ollama, LM
@@ -281,7 +256,6 @@ function registerRequestSecrets(baseUrl: string, apiKey: string): void {
 
 export function createOpenAIProvider(options: OpenAIProviderOptions): ChatProvider {
   const baseUrl = options.baseUrl.replace(/\/+$/, "");
-  const advice = options.advice ?? SETTINGS_ADVICE;
   registerRequestSecrets(baseUrl, options.apiKey);
 
   return {
@@ -324,7 +298,7 @@ export function createOpenAIProvider(options: OpenAIProviderOptions): ChatProvid
           throw err;
         }
         log("chat.unreachable", { ...where, ms: since(started), ...errorFields(err) });
-        throw new Error(`Couldn't reach ${shownAddress(baseUrl)}. ${advice.unreachable}`);
+        throw new Error(`Couldn't reach ${shownAddress(baseUrl)}. ${providerAdvice().unreachable}`);
       }
 
       if (!response.ok) {
@@ -332,7 +306,7 @@ export function createOpenAIProvider(options: OpenAIProviderOptions): ChatProvid
         // The provider's message can quote the prompt back (a moderation error), so it is content.
         log("chat.failed", { ...where, status: response.status, ms: since(started), ...(logContent() ? { detail: failure } : {}) });
         if (response.status === 401 || response.status === 403) {
-          const hint = advice.keyRefused({ ref: options.apiKeyEnv, set: options.apiKey !== "", status: response.status });
+          const hint = providerAdvice().keyRefused({ ref: options.apiKeyEnv, set: options.apiKey !== "", status: response.status });
           throw new ProviderHttpError(`${hint} ${failure}`, response.status);
         }
         throw new ProviderHttpError(failure + effortHint(response.status, effort, failure), response.status);
@@ -522,6 +496,7 @@ export function resolveProvider(fields: ProviderFields): OpenAIProviderOptions {
   };
 }
 
-export function createProviderFromSettings(settings: Settings): ChatProvider {
-  return createOpenAIProvider(resolveProvider(settings));
+/** The client for these fields, for a chat or a benchmark run. */
+export function createProvider(fields: ProviderFields): ChatProvider {
+  return createOpenAIProvider(resolveProvider(fields));
 }

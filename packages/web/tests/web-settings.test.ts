@@ -5,6 +5,7 @@ import { makeMemoryWorkspace } from "@scribe/core/testing/memory-fs.ts";
 import { forgetKey, OPENROUTER_KEY_REF, PASTED_KEY_REF, setKey, webKeySource } from "../src/model/keys.ts";
 import { OPENROUTER_BASE_URL } from "../src/model/openrouter.ts";
 import {
+  AccountSettings,
   loadWebSettings,
   providerProblem,
   providerReady,
@@ -104,6 +105,78 @@ describe("web settings", () => {
     const text = (await workspace.config.readText(WEB_SETTINGS_FILE))!.text;
     expect(text).not.toContain("secret");
     expect(text).toContain('"pasted"');
+  });
+});
+
+describe("the account's settings in use", () => {
+  /** Settings over a workspace whose writes fail while `offline` is set. */
+  async function flaky() {
+    const workspace = makeMemoryWorkspace();
+    const write = workspace.config.writeText;
+    const link = { offline: false, writes: 0 };
+    workspace.config.writeText = async (...args) => {
+      link.writes++;
+      if (link.offline) throw new Error("offline");
+      return write.apply(workspace.config, args);
+    };
+    return { workspace, link, settings: await AccountSettings.open(workspace) };
+  }
+
+  test("a change is in use once it is saved, and everyone hears of it", async () => {
+    const { workspace, settings } = await flaky();
+    let heard = 0;
+    settings.subscribe(() => heard++);
+    await settings.update({ model: "m" });
+    expect([settings.get().model, heard]).toEqual(["m", 1]);
+    expect(await savedFile(workspace)).toEqual({ model: "m" });
+  });
+
+  test("a change that can't be saved changes nothing", async () => {
+    const { settings, link } = await flaky();
+    link.offline = true;
+    await expect(settings.update({ model: "m" })).rejects.toThrow("offline");
+    expect(settings.get().model).toBeUndefined();
+  });
+
+  test("a change made at once stays in use when its save fails, and goes out with the next one", async () => {
+    const { workspace, settings, link } = await flaky();
+    link.offline = true;
+    const saving = settings.updateNow({ showThinkingCampaign: false });
+    expect(settings.get().showThinkingCampaign).toBe(false);
+    await expect(saving).rejects.toThrow("offline");
+    expect(settings.get().showThinkingCampaign).toBe(false);
+
+    link.offline = false;
+    await settings.update({ model: "m" });
+    expect(settings.get()).toMatchObject({ model: "m", showThinkingCampaign: false });
+    expect(await savedFile(workspace)).toEqual({ model: "m", showThinkingCampaign: false });
+  });
+
+  test("the last of several quick changes is what is kept, here and in the file", async () => {
+    const { workspace, settings, link } = await flaky();
+    const flip = [false, true, false].map((show) => settings.updateNow({ showThinkingCampaign: show }));
+    expect(settings.get().showThinkingCampaign).toBe(false);
+    await Promise.all(flip);
+    expect(settings.get().showThinkingCampaign).toBe(false);
+    expect(await savedFile(workspace)).toEqual({ showThinkingCampaign: false });
+    // The first save took all three.
+    expect(link.writes).toBe(1);
+  });
+
+  test("a change made while another saves isn't undone by that save", async () => {
+    const { workspace, settings } = await flaky();
+    const first = settings.updateNow({ showThinkingCampaign: false });
+    const write = workspace.config.writeText;
+    let second: Promise<void> | undefined;
+    workspace.config.writeText = async (...args) => {
+      workspace.config.writeText = write;
+      second = settings.updateNow({ showThinkingCampaign: true });
+      return write.apply(workspace.config, args);
+    };
+    await first;
+    expect(settings.get().showThinkingCampaign).toBe(true);
+    await second;
+    expect(await savedFile(workspace)).toEqual({ showThinkingCampaign: true });
   });
 });
 

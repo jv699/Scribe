@@ -11,7 +11,7 @@ import { dropUnfinishedAssistant, runAgent } from "../agent/loop.ts";
 import { toolLabel, toolPastLabel } from "../agent/tools/index.ts";
 import { errorMessage } from "../format.ts";
 import type { CheckState } from "../provider/check.ts";
-import { baseUrlOrDefault, createOpenAIProvider, modelOrDefault, ProviderHttpError, resolveProvider } from "../provider/openai.ts";
+import { baseUrlOrDefault, createProvider as createProviderDefault, modelOrDefault, ProviderHttpError } from "../provider/openai.ts";
 import { tokenPrices, usageCost } from "../provider/pricing.ts";
 import type { ChatMessage, ChatProvider, ModelInfo, UsageInfo } from "../provider/types.ts";
 import { createBenchRunFolder, writeBenchResult } from "../store/bench.ts";
@@ -122,10 +122,6 @@ export interface StartBenchOptions {
   systemPrompt?: string;
   timeoutMs?: number;
   now?: () => number;
-}
-
-export function providerFor(model: BenchModel): ChatProvider {
-  return createOpenAIProvider(resolveProvider(model));
 }
 
 /** The usual rough estimate, for costing input before any provider has counted it. */
@@ -406,7 +402,7 @@ export async function prepareBenchPrompt(workspace: Workspace): Promise<string> 
 export function startBench(options: StartBenchOptions): Bench {
   const now = options.now ?? Date.now;
   const timeoutMs = options.timeoutMs ?? RUN_TIMEOUT_MS;
-  const createProvider = options.createProvider ?? providerFor;
+  const createProvider = options.createProvider ?? createProviderDefault;
   const runs = options.models.map((model) => makeRun({ ...model }, options.workspace, timeoutMs, now));
   let folder: string | null = null;
 

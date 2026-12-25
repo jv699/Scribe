@@ -11,8 +11,6 @@
  * saves and questions is in `campaign/panes.ts`.
  */
 import { useEffect, useLayoutEffect, useState, type ChangeEvent, type FormEvent, type ReactNode } from "react";
-import Markdown from "react-markdown";
-import remarkGfm from "remark-gfm";
 import {
   campaignDetails,
   characterDirty,
@@ -36,15 +34,21 @@ import {
 } from "@scribe/core/store/characters.ts";
 import {
   CAMPAIGN_GONE,
+  PANE_IDLE,
   PANE_LABELS,
   discardQuestion,
   reloadCampaign,
+  reloadFailure,
+  runEdit,
   saveFailure,
+  type PaneName,
+  type PaneStatus,
   type SaveFailure,
 } from "../campaign/panes.ts";
+import type { OpenPage } from "../chat/leave.ts";
 import { campaignCover, coverText, PLACES, SKY_NAMES } from "../scene.ts";
 import type { OpenedSpace } from "../storage.ts";
-import { MARKDOWN_COMPONENTS } from "./Chat.tsx";
+import { Prose } from "./Prose.tsx";
 import { CoverView } from "./SceneView.tsx";
 
 export interface CampaignPaneProps {
@@ -53,12 +57,20 @@ export interface CampaignPaneProps {
   campaign: Campaign;
   /** True while the view holds unsaved edits; `CampaignView` reads it before any move. */
   dirtyRef: { current: boolean };
+  /** Told of every save, so signing out waits for it. */
+  page: OpenPage;
   /** The campaign object changed (renamed, reloaded): re-render what shows it. */
   onCampaignChange: () => void;
 }
 
-/** Keep `dirtyRef` in step with the view, and clear it when the view goes. */
-function useReportDirty(dirtyRef: { current: boolean }, dirty: boolean): void {
+/**
+ * What the three views share: how the last save, removal or reload went, one
+ * at a time, and whether there are unsaved edits. Each view keeps its own
+ * fields, and says what to do and how a refusal reads.
+ */
+function useEditor(name: PaneName, { dirtyRef, page }: Pick<CampaignPaneProps, "dirtyRef" | "page">, dirty: boolean) {
+  const [status, setStatus] = useState<PaneStatus>(PANE_IDLE);
+  // Kept in step with the view, and cleared when the view goes.
   useLayoutEffect(() => {
     dirtyRef.current = dirty;
   }, [dirtyRef, dirty]);
@@ -68,6 +80,18 @@ function useReportDirty(dirtyRef: { current: boolean }, dirty: boolean): void {
     },
     [dirtyRef],
   );
+  return {
+    ...status,
+    clear: () => setStatus(PANE_IDLE),
+    clearNotice: () => setStatus((now) => ({ ...now, notice: null })),
+    /** Something to put right before it can be saved. */
+    refuse: (message: string) => setStatus({ ...PANE_IDLE, failure: { conflict: false, message } }),
+    /** Save or remove; `work` returns what to say once it is done. */
+    save: (work: () => Promise<string>, refused: (error: unknown) => SaveFailure) => page.land(runEdit(setStatus, work, refused)),
+    reload: (work: () => Promise<string>) => runEdit(setStatus, work, reloadFailure, status),
+    /** Whether the edits may go: true when there are none, or the user agrees. */
+    mayDiscard: () => !dirty || window.confirm(discardQuestion(PANE_LABELS[name])),
+  };
 }
 
 /** A refused save: what happened, and Reload when the file changed elsewhere. */
@@ -91,7 +115,7 @@ function FailureNote({ failure, onReload, busy }: { failure: SaveFailure; onRelo
  * (or a rename from another tab after a refresh) since the campaign list
  * loaded isn't edited from a stale copy. From the index: no network.
  */
-function FreshCampaign({ space, campaign, onCampaignChange, children }: Omit<CampaignPaneProps, "dirtyRef"> & { children: () => ReactNode }) {
+function FreshCampaign({ space, campaign, onCampaignChange, children }: Pick<CampaignPaneProps, "space" | "campaign" | "onCampaignChange"> & { children: () => ReactNode }) {
   const [state, setState] = useState<"loading" | "ready" | string>("loading");
   useEffect(() => {
     let live = true;
@@ -121,17 +145,15 @@ interface CharacterEdit {
   draft: CharacterInput;
 }
 
-export function CharactersPane({ space, campaign, dirtyRef }: CampaignPaneProps) {
+export function CharactersPane(props: CampaignPaneProps) {
+  const { space, campaign } = props;
   const fs = space.workspace.campaigns;
   const [characters, setCharacters] = useState<Character[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [editing, setEditing] = useState<CharacterEdit | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [failure, setFailure] = useState<SaveFailure | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
 
-  const dirty = editing !== null && characterDirty(editing.draft, editing.baseline);
-  useReportDirty(dirtyRef, dirty);
+  const editor = useEditor("characters", props, editing !== null && characterDirty(editing.draft, editing.baseline));
+  const { busy, failure, notice } = editor;
 
   useEffect(() => {
     let live = true;
@@ -147,8 +169,7 @@ export function CharactersPane({ space, campaign, dirtyRef }: CampaignPaneProps)
   const startEdit = (character: Character | null) => {
     const draft = characterDraft(character);
     setEditing({ character, baseline: draft, draft });
-    setFailure(null);
-    setNotice(null);
+    editor.clear();
   };
 
   const setField = (key: keyof CharacterInput) => (event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
@@ -162,80 +183,61 @@ export function CharactersPane({ space, campaign, dirtyRef }: CampaignPaneProps)
     const value = cleanCharacter(editing.draft);
     const problem = characterProblem(value);
     if (problem) {
-      setFailure({ conflict: false, message: problem });
+      editor.refuse(problem);
       return;
     }
-    setBusy(true);
-    setFailure(null);
-    try {
-      const saved = editing.character
-        ? await updateCharacter(fs, campaign, editing.character, value)
-        : await createCharacter(fs, campaign, value);
-      setCharacters(await listCharacters(fs, campaign));
-      setEditing(null);
-      setNotice(`Saved ${saved.name}.`);
-    } catch (e) {
+    await editor.save(
+      async () => {
+        const saved = editing.character
+          ? await updateCharacter(fs, campaign, editing.character, value)
+          : await createCharacter(fs, campaign, value);
+        setCharacters(await listCharacters(fs, campaign));
+        setEditing(null);
+        return `Saved ${saved.name}.`;
+      },
       // A new character keeps its draft through a reload: there is nothing of its own to replace it with.
-      setFailure(
+      (e) =>
         editing.character
           ? saveFailure(e, "This character")
           : saveFailure(e, "The party's characters", { replacesEdits: false }),
-      );
-    } finally {
-      setBusy(false);
-    }
+    );
   };
 
   const cancel = () => {
-    if (dirty && !window.confirm(discardQuestion(PANE_LABELS.characters))) return;
+    if (!editor.mayDiscard()) return;
     setEditing(null);
-    setFailure(null);
+    editor.clear();
   };
 
   const remove = async (character: Character) => {
     if (busy) return;
     if (!window.confirm(`Remove ${character.name}? The character's file moves to the campaign's trash.`)) return;
-    setBusy(true);
-    setFailure(null);
-    setNotice(null);
-    try {
-      await trashCharacter(fs, campaign, character);
-      setCharacters(await listCharacters(fs, campaign));
-      setNotice(`Moved ${character.name} to the campaign's trash.`);
-    } catch (e) {
-      setFailure(saveFailure(e, "This character", { action: "removed", replacesEdits: false }));
-    } finally {
-      setBusy(false);
-    }
+    await editor.save(
+      async () => {
+        await trashCharacter(fs, campaign, character);
+        setCharacters(await listCharacters(fs, campaign));
+        return `Moved ${character.name} to the campaign's trash.`;
+      },
+      (e) => saveFailure(e, "This character", { action: "removed", replacesEdits: false }),
+    );
   };
 
-  const reload = async () => {
-    setBusy(true);
-    try {
+  const reload = () =>
+    editor.reload(async () => {
       await space.refresh();
       const found = await listCharacters(fs, campaign);
       setCharacters(found);
-      setFailure(null);
       const open = editing?.character;
-      if (open) {
-        const fresh = found.find((character) => character.path === open.path);
-        if (fresh) {
-          const draft = characterDraft(fresh);
-          setEditing({ character: fresh, baseline: draft, draft });
-          setNotice("Reloaded: this is the character as it is now.");
-        } else {
-          setEditing(null);
-          setNotice("That character was removed somewhere else.");
-        }
-      } else {
-        setNotice(editing ? "Reloaded. Save again to add the character." : "Reloaded.");
+      if (!open) return editing ? "Reloaded. Save again to add the character." : "Reloaded.";
+      const fresh = found.find((character) => character.path === open.path);
+      if (!fresh) {
+        setEditing(null);
+        return "That character was removed somewhere else.";
       }
-    } catch (e) {
-      setFailure({ conflict: true, message: `Couldn't reload: ${errorMessage(e)}` });
-    } finally {
-      setBusy(false);
-    }
-  };
+      const draft = characterDraft(fresh);
+      setEditing({ character: fresh, baseline: draft, draft });
+      return "Reloaded: this is the character as it is now.";
+    });
 
   if (editing) {
     const title = editing.character ? `Edit ${editing.character.name}` : "Add character";
@@ -338,54 +340,42 @@ export function StoryPane(props: CampaignPaneProps) {
   return <FreshCampaign {...props}>{() => <StoryView {...props} />}</FreshCampaign>;
 }
 
-function StoryView({ space, campaign, dirtyRef, onCampaignChange }: CampaignPaneProps) {
+function StoryView(props: CampaignPaneProps) {
+  const { space, campaign, onCampaignChange } = props;
   const fs = space.workspace.campaigns;
   /** The story as it was when editing began (what a save expects to replace), and the draft. */
   const [editing, setEditing] = useState<{ baseline: string; text: string } | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [failure, setFailure] = useState<SaveFailure | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
 
-  const dirty = editing !== null && storyDirty(editing.text, editing.baseline);
-  useReportDirty(dirtyRef, dirty);
+  const editor = useEditor("story", props, editing !== null && storyDirty(editing.text, editing.baseline));
+  const { busy, failure, notice } = editor;
 
   const save = async (event: FormEvent) => {
     event.preventDefault();
     if (!editing || busy) return;
-    setBusy(true);
-    setFailure(null);
-    try {
-      await replaceStorySoFar(fs, campaign, editing.text, editing.baseline);
-      setEditing(null);
-      setNotice("Saved.");
-    } catch (e) {
+    await editor.save(
+      async () => {
+        await replaceStorySoFar(fs, campaign, editing.text, editing.baseline);
+        setEditing(null);
+        return "Saved.";
+      },
       // The draft stays as typed, so a refused heading can be fixed and saved again.
-      setFailure(saveFailure(e, "The story"));
-    } finally {
-      setBusy(false);
-    }
+      (e) => saveFailure(e, "The story"),
+    );
   };
 
   const cancel = () => {
-    if (dirty && !window.confirm(discardQuestion(PANE_LABELS.story))) return;
+    if (!editor.mayDiscard()) return;
     setEditing(null);
-    setFailure(null);
+    editor.clear();
   };
 
-  const reload = async () => {
-    setBusy(true);
-    try {
+  const reload = () =>
+    editor.reload(async () => {
       await reloadCampaign(space, campaign);
       onCampaignChange();
       setEditing(null);
-      setFailure(null);
-      setNotice("Reloaded: this is the story as it is now.");
-    } catch (e) {
-      setFailure({ conflict: true, message: `Couldn't reload: ${errorMessage(e)}` });
-    } finally {
-      setBusy(false);
-    }
-  };
+      return "Reloaded: this is the story as it is now.";
+    });
 
   if (editing) {
     return (
@@ -427,9 +417,7 @@ function StoryView({ space, campaign, dirtyRef, onCampaignChange }: CampaignPane
       {notice && <p className="ok">{notice}</p>}
       {story ? (
         <div className="story msg assistant">
-          <Markdown remarkPlugins={[remarkGfm]} components={MARKDOWN_COMPONENTS}>
-            {story}
-          </Markdown>
+          <Prose>{story}</Prose>
         </div>
       ) : (
         <p className="muted">Nothing has been recorded yet.</p>
@@ -439,7 +427,7 @@ function StoryView({ space, campaign, dirtyRef, onCampaignChange }: CampaignPane
           type="button"
           onClick={() => {
             setEditing({ baseline: campaign.storySoFar, text: campaign.storySoFar });
-            setNotice(null);
+            editor.clear();
           }}
         >
           {story ? "Edit" : "Add campaign history"}
@@ -455,30 +443,28 @@ export function CampaignSettingsPane(props: CampaignPaneProps) {
   return <FreshCampaign {...props}>{() => <SettingsView {...props} />}</FreshCampaign>;
 }
 
-function SettingsView({ space, campaign, dirtyRef, onCampaignChange }: CampaignPaneProps) {
+function SettingsView(props: CampaignPaneProps) {
+  const { space, campaign, onCampaignChange } = props;
   const fs = space.workspace.campaigns;
   /** The details as last read or saved: what a save expects to find. */
   const [baseline, setBaseline] = useState<Required<CampaignDetails>>(() => campaignDetails(campaign));
   const [draft, setDraft] = useState<Required<CampaignDetails>>(baseline);
-  const [busy, setBusy] = useState(false);
-  const [failure, setFailure] = useState<SaveFailure | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
 
   const dirty = detailsDirty(draft, baseline);
-  useReportDirty(dirtyRef, dirty);
+  const editor = useEditor("settings", props, dirty);
+  const { busy, failure, notice } = editor;
 
   const setField = (key: keyof CampaignDetails) => (event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
     const value = event.target.value;
     setDraft((current) => ({ ...current, [key]: value }));
-    setNotice(null);
+    editor.clearNotice();
   };
 
-  const showSaved = (message: string) => {
+  /** The form stays open: it takes the campaign as it now is. */
+  const showCampaign = () => {
     const next = campaignDetails(campaign);
     setBaseline(next);
     setDraft(next);
-    setFailure(null);
-    setNotice(message);
     onCampaignChange();
   };
 
@@ -488,38 +474,31 @@ function SettingsView({ space, campaign, dirtyRef, onCampaignChange }: CampaignP
     const value = cleanDetails(draft);
     const problem = detailsProblem(value);
     if (problem) {
-      setFailure({ conflict: false, message: problem });
+      editor.refuse(problem);
       return;
     }
-    setBusy(true);
-    setFailure(null);
-    try {
-      await updateCampaignDetails(fs, campaign, value, baseline);
-      showSaved("Saved.");
-    } catch (e) {
-      setFailure(saveFailure(e, "The campaign settings"));
-    } finally {
-      setBusy(false);
-    }
+    await editor.save(
+      async () => {
+        await updateCampaignDetails(fs, campaign, value, baseline);
+        showCampaign();
+        return "Saved.";
+      },
+      (e) => saveFailure(e, "The campaign settings"),
+    );
   };
 
   const revert = () => {
-    if (!window.confirm(discardQuestion(PANE_LABELS.settings))) return;
+    if (!editor.mayDiscard()) return;
     setDraft(baseline);
-    setFailure(null);
+    editor.clear();
   };
 
-  const reload = async () => {
-    setBusy(true);
-    try {
+  const reload = () =>
+    editor.reload(async () => {
       await reloadCampaign(space, campaign);
-      showSaved("Reloaded: these are the settings as they are now.");
-    } catch (e) {
-      setFailure({ conflict: true, message: `Couldn't reload: ${errorMessage(e)}` });
-    } finally {
-      setBusy(false);
-    }
-  };
+      showCampaign();
+      return "Reloaded: these are the settings as they are now.";
+    });
 
   return (
     <section className="campaign-pane">
@@ -572,7 +551,7 @@ function SettingsView({ space, campaign, dirtyRef, onCampaignChange }: CampaignP
           disabled={busy}
           onChange={(cover) => {
             setDraft((current) => ({ ...current, cover }));
-            setNotice(null);
+            editor.clearNotice();
           }}
         />
         {notice && <p className="ok">{notice}</p>}

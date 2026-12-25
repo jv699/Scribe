@@ -15,7 +15,7 @@ import { campaignCompletions, oneshotCompletions } from "@scribe/core/completion
 import { errorMessage } from "@scribe/core/format.ts";
 import type { Workspace } from "@scribe/core/platform/fs.ts";
 import { modelInfoFor } from "@scribe/core/provider/model-info.ts";
-import { createProviderFromSettings, resolveProvider } from "@scribe/core/provider/openai.ts";
+import { createProvider, resolveProvider } from "@scribe/core/provider/openai.ts";
 import type { ReasoningEffort } from "@scribe/core/provider/types.ts";
 import { createCampaign, listCampaigns, loadCampaign, type Campaign } from "@scribe/core/store/campaigns.ts";
 import type { Session } from "@scribe/core/store/sessions.ts";
@@ -65,7 +65,7 @@ export interface App {
 /** The provider and model Settings name. */
 function defaultChatModel(settings: Settings): ChatModel {
   return {
-    provider: createProviderFromSettings(settings),
+    provider: createProvider(settings),
     model: resolveProvider(settings).model,
     modelInfo: modelInfoFor(settings),
   };
