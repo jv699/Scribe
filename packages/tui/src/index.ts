@@ -14,7 +14,7 @@ import { loadSettingsWithStatus, saveReasoningEffort, saveSettings, saveThinking
 import { createCampaign, listCampaigns, loadCampaign, type Campaign } from "@scribe/core/store/campaigns.ts";
 import { apiKeyFrom, createProviderFromSettings, hostOf, listModelInfos, resolveProvider } from "@scribe/core/provider/openai.ts";
 import { errorMessage } from "@scribe/core/format.ts";
-import type { ModelInfo } from "@scribe/core/provider/types.ts";
+import type { ModelInfo, ReasoningEffort } from "@scribe/core/provider/types.ts";
 import { setActivePlan } from "@scribe/core/agent/tools/shared.ts";
 import type { ActiveOneshot } from "@scribe/core/agent/tools/types.ts";
 import { makeAskChannel } from "@scribe/core/agent/ask.ts";
@@ -27,7 +27,7 @@ import { oneshotCommands, thinkingCommand, type ChatThinkingMode, type ThinkingS
 import { logsDir, parseCli } from "./cli.ts";
 import { EXIT_FAILED, PIPED_WAIT_MS, readPiped, runPrint } from "./headless.ts";
 import { makeNames, oneshotSetup, sessionChatLog, sessionSetup } from "@scribe/core/chat-setup.ts";
-import { configureLogging, log, logError, loggingEnabled, logLevelFrom } from "./log.ts";
+import { configureLogging, errorFields, log, loggingEnabled, logLevelFrom, stackFrames } from "./log.ts";
 import { VERSION } from "./version.ts";
 import { bunMarkdown, installNodePlatform } from "./platform/index.ts";
 import { nodeWorkspace } from "./platform/node-workspace.ts";
@@ -53,12 +53,14 @@ const loaded = await loadSettingsWithStatus().catch((error: unknown) => {
   process.exit(1);
 });
 let settings: Settings = loaded.settings;
+/** What the config file holds, as far as this run knows: `settings`, less a /thinking whose save failed. */
+let savedSettings: Settings = settings;
 
 // Print mode never starts the renderer: one turn, printed, then exit.
 if (cli.kind === "print") {
   // No OpenTUI here to catch these, so a stray error must end the run rather than leave it hanging.
   const fatal = (kind: string) => (error: unknown) => {
-    logError(kind, error, { stack: error instanceof Error ? error.stack : undefined });
+    log(kind, { ...errorFields(error), at: stackFrames(error) });
     console.error(`Scribe stopped: ${errorMessage(error)}`);
     process.exit(EXIT_FAILED);
   };
@@ -140,14 +142,14 @@ function logStart(terminal: string | null): void {
   // vanish with the screen. Record them only: debugging must not change
   // what happens to an error, or it changes the bug being chased.
   const record = (kind: string) => (error: unknown) => {
-    logError(kind, error, { stack: error instanceof Error ? error.stack : undefined });
+    log(kind, { ...errorFields(error), at: stackFrames(error) });
   };
   process.on("uncaughtException", record("app.uncaught-error"));
   process.on("unhandledRejection", record("app.unhandled-rejection"));
 }
 
 // Warm the cache without letting indexing failures block startup.
-void indexSources(workspace().sources).catch((error: unknown) => logError("sources.index-failed", error));
+void indexSources(workspace().sources).catch((error: unknown) => log("sources.index-failed", errorFields(error)));
 
 let currentScreen: Screen | null = null;
 
@@ -240,8 +242,8 @@ async function showSettingsScreen(): Promise<void> {
     await makeSettingsScreen(renderer, {
       settings,
       onSaved: async (next) => {
-        await saveSettings(next);
-        settings = next;
+        await saveSettings(next, savedSettings);
+        settings = savedSettings = next;
         for (const chat of sessionChats.all()) chat.setModel(makeChatModel());
       },
       onBack: () => navigate(showMainMenu),
@@ -259,6 +261,11 @@ async function fetchModelInfo(model: string): Promise<ModelInfo | undefined> {
   }
 }
 
+function withEffort(from: Settings, effort: ReasoningEffort | undefined): Settings {
+  const { reasoningEffort: _before, ...rest } = from;
+  return effort ? { ...rest, reasoningEffort: effort } : rest;
+}
+
 /** App-wide, like the model: /effort in any chat changes it for all of them. */
 const reasoningEffort: ChatEffort = {
   get: () => settings.reasoningEffort,
@@ -266,16 +273,14 @@ const reasoningEffort: ChatEffort = {
     const change = { from: settings.reasoningEffort ?? null, to: effort ?? null };
     try {
       // Only this key is written: the rest of the file stays as it is on disk.
-      await saveReasoningEffort(effort);
+      await saveReasoningEffort(effort, savedSettings);
     } catch (error) {
-      logError("settings.effort-failed", error, change);
+      log("settings.effort-failed", { ...change, ...errorFields(error) });
       throw error;
     }
     log("settings.effort", change);
-    const next: Settings = { ...settings };
-    if (effort) next.reasoningEffort = effort;
-    else delete next.reasoningEffort;
-    settings = next;
+    settings = withEffort(settings, effort);
+    savedSettings = withEffort(savedSettings, effort);
   },
 };
 
@@ -297,11 +302,12 @@ function thinkingSetting(mode: ChatThinkingMode): ThinkingSetting {
     set: async (show) => {
       settings = withThinking(settings, mode, show);
       try {
-        await saveThinking(mode, show);
+        await saveThinking(mode, show, savedSettings);
       } catch (error) {
-        logError("settings.thinking-failed", error, { mode, show });
+        log("settings.thinking-failed", { mode, show, ...errorFields(error) });
         throw error;
       }
+      savedSettings = withThinking(savedSettings, mode, show);
       log("settings.thinking", { mode, show });
     },
   };

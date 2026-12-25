@@ -28,7 +28,7 @@ import { makeLogFormatter } from "@scribe/core/platform/log-format.ts";
 import { setLogger, type Logger } from "@scribe/core/platform/logger.ts";
 
 export { shorten } from "@scribe/core/platform/log-format.ts";
-export { since } from "@scribe/core/platform/logger.ts";
+export { errorFields, since, stackFrames } from "@scribe/core/platform/logger.ts";
 
 export type LogLevel = "off" | "debug" | "verbose";
 
@@ -119,13 +119,6 @@ export function log(event: string, fields: Record<string, unknown> = {}): void {
     // A full disk or a vanished folder must not take the app down with it.
     level = "off";
   }
-}
-
-/** Log a failure with the error's message (masked like everything else). */
-export function logError(event: string, error: unknown, fields: Record<string, unknown> = {}): void {
-  if (level === "off") return;
-  const detail = error instanceof Error ? { error: error.message, errorName: error.name } : { error: String(error) };
-  log(event, { ...fields, ...detail });
 }
 
 /** This module as core's logger. */

@@ -58,32 +58,3 @@ export function makeBrowserLogger({ print, send }: BrowserLogDeps): BrowserLogge
     take,
   };
 }
-
-/** `at name (address:line:column)`, as Chrome writes a stack's frames. */
-const CHROME_FRAME = /^at (?:async )?(?:.+ \()?\S+:\d+:\d+\)?$/;
-/** `name@address:line:column`, as Firefox and Safari do. */
-const FIREFOX_FRAME = /^[^\s@]*@\S+:\d+:\d+$/;
-
-/**
- * Where an error was thrown, without its message, which can quote anything.
- * Chrome's stack opens with the message, so it is cut off first; if it can't
- * be found there, nothing of the stack is safe to show.
- */
-export function stackFrames(error: unknown): string[] {
-  if (!(error instanceof Error) || !error.stack) return [];
-  let stack = error.stack;
-  let frame = FIREFOX_FRAME;
-  if (!frame.test(stack.split("\n")[0]!)) {
-    const at = stack.indexOf(error.message);
-    if (at < 0) return [];
-    stack = stack.slice(at + error.message.length);
-    frame = CHROME_FRAME;
-  }
-  return stack
-    .split("\n")
-    .map((line) => line.trim())
-    .filter((line) => frame.test(line))
-    // An address's query can hold a one-time sign-in code.
-    .map((line) => line.replace(/[?#]\S*?(?=:\d+:\d+\)?$)/, ""))
-    .slice(0, 8);
-}

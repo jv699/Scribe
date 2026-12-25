@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { keyVarUnsetProblem } from "../src/provider/check.ts";
+import { baseUrlProblem, keyVarUnsetProblem } from "../src/provider/check.ts";
 import { DEFAULT_BASE_URL, DEFAULT_MODEL, resolveProvider } from "../src/provider/openai.ts";
 import { tokenPrices, usageCost } from "../src/provider/pricing.ts";
 import { CALL_NOT_RUN, answerUnfinishedCalls, dropUnfinishedAssistant, toolCallIds } from "../src/agent/loop.ts";
@@ -37,6 +37,29 @@ describe("resolveProvider", () => {
   test("a named variable that isn't set is no key, but keeps its name for the error", () => {
     delete process.env[VAR];
     expect(resolveProvider({ apiKeyEnv: VAR })).toMatchObject({ apiKey: "", apiKeyEnv: VAR });
+  });
+});
+
+describe("baseUrlProblem", () => {
+  test("takes any plain http(s) address, or none", () => {
+    for (const ok of ["", " https://openrouter.ai/api/v1 ", "http://127.0.0.1:11434/v1", "http://[::1]:8080", "https://host/team@home/v1"]) {
+      expect(baseUrlProblem(ok)).toBeNull();
+    }
+  });
+
+  test("refuses one that could hold a secret or can't work, without repeating it", () => {
+    for (const [url, why] of [
+      ["host/hunter2", "must start with"],
+      ["https://me:hunter2@host/v1", "user name or password"],
+      ["https://hunter2@host/v1", "user name or password"],
+      ["https:///me:hunter2@host/v1", "user name or password"],
+      ["https://host/v1?key=hunter2", "after a ? or #"],
+      ["https://host/v1#hunter2", "after a ? or #"],
+      ["https://me:hunter2@host:99999/v1", "isn't a valid address"],
+    ] as const) {
+      expect(baseUrlProblem(url)).toContain(why);
+      expect(baseUrlProblem(url)).not.toContain("hunter2");
+    }
   });
 });
 

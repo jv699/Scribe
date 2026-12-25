@@ -15,6 +15,8 @@ import type { LeaveCheck } from "../chat/leave.ts";
 /** Model metadata for the header (name, context size, prices), fetched once per provider. */
 const listings = new Map<string, Promise<ModelInfo[]>>();
 export function modelInfoFor(settings: Settings): Promise<ModelInfo | undefined> {
+  // Blank means OpenAI in core, which nobody chose here.
+  if (!settings.baseUrl?.trim()) return Promise.resolve(undefined);
   const { baseUrl, apiKey, model } = resolveProvider(settings);
   let listing = listings.get(baseUrl);
   if (!listing) {

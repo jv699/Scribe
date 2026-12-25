@@ -27,10 +27,24 @@ export function looksLikeApiKey(value: string): boolean {
   return value.length >= 20 && /[a-z]/.test(value) && /\d/.test(value);
 }
 
-/** Why no request could use this base URL (blank means the default), or null. */
+/**
+ * Why this base URL (blank means the default) can't be used, or null. A
+ * password or key in it would be saved and copied into results, and wouldn't
+ * work: requests carry the provider's own key, and add their path at the end.
+ * Never quotes the URL.
+ */
 export function baseUrlProblem(baseUrl: string): string | null {
   const trimmed = baseUrl.trim();
-  if (trimmed !== "" && !/^https?:\/\/\S+$/i.test(trimmed)) return "The base URL must start with http:// or https://";
+  if (trimmed === "") return null;
+  if (!/^https?:\/\/\S+$/i.test(trimmed)) return "The base URL must start with http:// or https://";
+  let url: URL;
+  try {
+    url = new URL(trimmed);
+  } catch {
+    return "The base URL isn't a valid address";
+  }
+  if (url.username !== "" || url.password !== "") return "The base URL can't include a user name or password";
+  if (/[?#]/.test(trimmed)) return "The base URL can't include anything after a ? or #";
   return null;
 }
 
