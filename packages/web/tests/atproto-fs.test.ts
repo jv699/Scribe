@@ -296,6 +296,19 @@ describe("atproto backend", () => {
     expect(space.snapshot().map(({ path, record }) => [path, record.text])).toEqual([["campaigns/CoS/.scribe/trash/001-a.md", "session"]]);
   });
 
+  test("moving a file kept in a blob takes the blob along, without uploading it again", async () => {
+    const space = makeFakeSpace();
+    const { workspace } = await openSpaceWorkspace(space);
+    const large = "x".repeat(INLINE_TEXT_LIMIT + 1);
+    await workspace.sources.writeText("5e/phb.md", large);
+
+    await workspace.sources.move("5e/phb.md", "5e/extracted/phb.md");
+    expect(space.calls.uploadBlob).toBe(1);
+    const reloaded = (await openSpaceWorkspace(space)).workspace.sources;
+    expect((await reloaded.readText("5e/extracted/phb.md"))?.text).toBe(large);
+    expect(await reloaded.readText("5e/phb.md")).toBeNull();
+  });
+
   test("a move onto a name another device just took is a conflict, and changes nothing", async () => {
     const space = makeFakeSpace();
     const { workspace } = await openSpaceWorkspace(space);

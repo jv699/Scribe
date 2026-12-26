@@ -155,8 +155,8 @@ async function storeChecks(records: SpaceRecords): Promise<void> {
       return { ok: isConflict(error), detail: describeError(error) };
     }
   });
+  const big = "the quick brown fox\n".repeat(16 * 1024);
   await check("text over 256 KiB goes in a blob and round-trips", async () => {
-    const big = "the quick brown fox\n".repeat(16 * 1024);
     await fs.writeText(`${dir}/big.md`, big);
     const reopened = await openSpaceWorkspace(records, { blobCache: memoryBlobCache() });
     const read = await reopened.workspace.bench.readText(`${dir}/big.md`);
@@ -174,6 +174,14 @@ async function storeChecks(records: SpaceRecords): Promise<void> {
     const there = await reopened.workspace.bench.readText(`${dir}/moved/notes.md`);
     const gone = await reopened.workspace.bench.readText(`${dir}/notes.md`);
     return { ok: there?.text === "# Notes\n\nmore\n" && gone === null, detail: { there: there?.text, gone: gone === null } };
+  });
+  await check("move carries a file kept in a blob, whose text still downloads", async () => {
+    await fs.move(`${dir}/big.md`, `${dir}/moved-big/big.md`);
+    // A fresh cache, so the text comes from the blob the moved record points at.
+    const reopened = await openSpaceWorkspace(records, { blobCache: memoryBlobCache() });
+    const there = await reopened.workspace.bench.readText(`${dir}/moved-big/big.md`);
+    const gone = await reopened.workspace.bench.readText(`${dir}/big.md`);
+    return { ok: there?.text === big && gone === null, detail: { matched: there?.text === big, gone: gone === null } };
   });
   await check("a reload reports the same versions and modified stamps", async () => {
     const before = await fs.list(`${dir}/moved`);

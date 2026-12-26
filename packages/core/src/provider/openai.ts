@@ -461,10 +461,6 @@ async function fetchModelInfos(baseUrl: string, apiKey: string, signal: AbortSig
   return infos.sort((a, b) => a.id.localeCompare(b.id));
 }
 
-export async function listModels(options: { baseUrl: string; apiKey: string }): Promise<string[]> {
-  return (await listModelInfos(options)).map((info) => info.id);
-}
-
 /**
  * The key a named env var holds (through the host's `KeySource`) for a request
  * to `baseUrl`; no name, or an unset variable, is no key.

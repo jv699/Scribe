@@ -21,7 +21,7 @@ import {
 import { loadInstructions, loadOneshotInstructions, loadPromptOverride } from "../../src/store/instructions.ts";
 import { createCharacter, listCharacters, trashCharacter, updateCharacter } from "../../src/store/characters.ts";
 import { createSession, latestSession, listSessions, readSessionNotes, setSessionStatus, trashSession } from "../../src/store/sessions.ts";
-import { chatLogPath, clearChatLog, openChatLog } from "../../src/store/chat-log.ts";
+import { chatLogPath, openChatLog } from "../../src/store/chat-log.ts";
 import {
   findOneshot,
   listOneshots,
@@ -682,9 +682,8 @@ export function describeStoreContract(backend: string, make: () => Promise<Store
 
         await log.save([{ role: "user", content: "replacement" }]);
         expect(await openChatLog(fs, campaign.dir, 1, "plan").load()).toEqual([{ role: "user", content: "replacement" }]);
-        await clearChatLog(fs, campaign.dir, 1, "plan");
+        await fs.remove(chatLogPath(campaign.dir, 1, "plan"));
         expect(await openChatLog(fs, campaign.dir, 1, "plan").load()).toEqual([]);
-        expect(await fs.readText(chatLogPath(campaign.dir, 1, "plan"))).toBeNull();
       });
 
       test("a log another chat has written to since is refused, and left as it is, until it is loaded again", async () => {

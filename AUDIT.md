@@ -62,7 +62,7 @@ problems sit at the edges, in four patterns:
 ### Order of work
 
 The High findings came first, in five pull requests, tests included. All are in
-`main`. The rest follow in the order suggested below.
+`main`. The rest followed.
 
 | PR | Work | Findings | Status |
 |---|---|---|---|
@@ -79,6 +79,7 @@ The High findings came first, in five pull requests, tests included. All are in
 | 11 | Interrupting a reply | none (decision D5) | Built |
 | 12 | Structure | rest of C4, M4, M5 | Fixed |
 | 13 | Unsent prompts, and quitting while a reply is running | none (decisions D9, D10) | Built |
+| 14 | Docs, unused exports, and checks that keep the rules | rest of S9, N1-N3 (decision D12) | Done |
 
 PRs 1 to 3 go in order, since they share core files. 4 and 5 can run side by side.
 A lower finding joins one of these only when a High fix needs it.
@@ -86,11 +87,8 @@ A lower finding joins one of these only when a High fix needs it.
 A finding's row says **Fixed** once its fix is in, with what was done. "Fix:" in the
 other rows is still a proposal.
 
-Suggested order for the rest:
-
-| Work | Findings |
-|---|---|
-| Docs, unused exports, and checks that keep the rules | N1-N3, rest of S9 |
+That is everything in this audit. What is left is outside it: designing session
+reporting's return (D12), and running the extended `/live-check` signed in (S9).
 
 ### Cross-app comparison
 
@@ -126,7 +124,7 @@ Space. Nothing was run against a real account.
 | S6 | **Conflicts are signalled two ways.** Same as X4. **Fixed (PR 6).** | Medium | S | Read |
 | S7 | **Terminal: a checked write isn't safe against a second write or a crash.** It empties the file, then writes (`tui/src/platform/node-fs.ts`). Two at once both succeeded in 195 of 200 tries, and 81 left mixed text. No ordinary flow inside one app does this; two windows, or the app beside `scribe -p`, can. A crash at the wrong moment would leave the file empty or cut short. **Fixed (PR 6):** a checked write goes to a temporary file that is renamed over the old one, as D3 says, so a crash leaves one or the other whole; permissions, and Finder tags on a Mac, are kept. Changes inside one app run one at a time. Left: two processes saving within half a millisecond of each other can both succeed, and the later one wins, whole (before: 166 of 300 such pairs left mixed text; now none). Closing that needs lock files, which a crash can leave behind. Creating a new file isn't covered: a crash then can leave it cut short. | Medium | S | Race reproduced and measured before and after; now tested |
 | S8 | **Sessions, characters and campaigns choose a free name their own way,** trying once where the other stores move to the next name. Creating "strahd" beside "Strahd" on a Mac always fails with a raw error. **Fixed (PR 1 for sessions, PR 9 for the rest):** characters use `createUniqueMarkdown`, and a campaign, whose folder is what must be free, tries the next name the same way. Names that differ only in letter case count as the same everywhere, on the web too. | Low | S | Campaign case reproduced; now tested |
-| S9 | **Test gaps behind S1 to S4:** the fake Space can't lose a reply after saving, or write a large file from another device, and `/live-check` never moves a large file. **Fake Space fixed (PR 1).** Left: `/live-check`, which needs a real account. | Low | S | Read |
+| S9 | **Test gaps behind S1 to S4:** the fake Space can't lose a reply after saving, or write a large file from another device, and `/live-check` never moves a large file. **Fake Space fixed (PR 1).** **`/live-check` extended (PR 14):** it now moves a large file and reads it back, and a test does the same on the fake Space. Left: running it, which needs a real account. | Low | S | Read |
 
 ### Chat and agent
 
@@ -234,7 +232,8 @@ recommended: D3, D6, D7, D9, D10, D12; and D5, in another form than recommended.
 - **D11 (S1). Decided.** When the web picks up other devices' changes: on opening a
   campaign or the Drafting Table (recommended), or only with a Refresh button.
 - **D12 (N1). Decided.** Session reporting: correct the README now and design its return
-  separately (recommended), or bring it back as part of this work.
+  separately (recommended), or bring it back as part of this work. README and
+  `PLAN.md` corrected in PR 14.
 
 ### Notes
 
@@ -242,9 +241,16 @@ recommended: D3, D6, D7, D9, D10, D12; and D5, in another form than recommended.
   `append_campaign_summary`, `setSessionStatus`) and no screen in either app.
   `PLAN.md` says this is deliberate while the workflow is redesigned, but its
   roadmap still marks it done and the README describes it as working. Until it
-  returns, the Story So Far grows only by hand.
+  returns, the Story So Far grows only by hand. **Corrected (PR 14):** both say so,
+  and `CLAUDE.md` says the back end is parked, not dead.
 - **N2.** Four exports have no use outside tests, apart from the parked report
   code: `providerReady`, `clearChatLog`, `toolNames`, `CORE_ONESHOT_PROMPT`. The
-  models review adds `listModels` in `provider/openai.ts`.
+  models review adds `listModels` in `provider/openai.ts`. **Removed (PR 14)**, with
+  `CORE_ONESHOT_UNATTENDED_PROMPT`, which nothing used at all. A test now fails on
+  an export that only tests use, but for a short list with reasons.
 - **N3.** 21 lines of `CLAUDE.md` hold 56,000 of its 131,000 characters. The file
-  names it mentions in code marks all exist.
+  names it mentions in code marks all exist. **Split (PR 14):** by then the file was
+  149,000 characters, all loaded in every session. Each package now has its own
+  `CLAUDE.md`, loaded when that package is worked on, and the root one keeps what
+  holds everywhere (12,000). The longest entries are broken into parts, and a test
+  checks that the source files the notes name exist.

@@ -30,7 +30,7 @@ import { makeNodeFs, type NodeFs } from "../src/platform/node-fs.ts";
 
 /**
  * End-to-end UI flow test — must live inside the project so @opentui/core
- * resolves to a single module instance (see CLAUDE.md gotchas).
+ * resolves to a single module instance (see the gotchas in this package's CLAUDE.md).
  */
 
 /** This test's scratch folder; nothing outside it is touched. */

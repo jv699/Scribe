@@ -196,11 +196,6 @@ export function oneshotCorePrompt({ unattended = false, pdf = true }: { unattend
   return `${ONESHOT_INTRO}${planning}${RUNNABLE_PLANS}${ONESHOT_RULES}${pdf ? ONESHOT_PDF_RULES : ONESHOT_NO_PDF_RULES}`;
 }
 
-export const CORE_ONESHOT_PROMPT = oneshotCorePrompt();
-
-/** The Drafting Table core for print mode: the same, but it delivers rather than explores. */
-export const CORE_ONESHOT_UNATTENDED_PROMPT = oneshotCorePrompt({ unattended: true });
-
 /**
  * ScribeBench: every model gets this one prompt and no second turn, so it
  * must not wait on the user, and it has nothing to save with.
@@ -222,7 +217,7 @@ ${RUNNABLE_PLANS.trimEnd()}
  * Appended last in print mode (`scribe -p`), after the user's instructions, so
  * it overrides the ask_user rules in every core (and in an override file):
  * there is nobody at the keyboard and ask_user isn't granted. The one-shot
- * core also swaps its collaborative section out (CORE_ONESHOT_UNATTENDED_PROMPT).
+ * core also swaps its collaborative section out (`unattended`).
  */
 export const UNATTENDED_RULES = `## Running from the command line
 
