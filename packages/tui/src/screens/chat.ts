@@ -8,15 +8,14 @@ import {
 } from "@opentui/core";
 import { theme } from "../theme.ts";
 import { createMarkdownSyntaxStyle } from "../markdown-style.ts";
-import { makeTranscript, type TranscriptActivity } from "../components/transcript.ts";
+import { makeTranscript } from "../components/transcript.ts";
 import { makePrompt } from "../components/prompt.ts";
 import { showConfirmDialog } from "../components/confirm-dialog.ts";
 import { showEffortDialog } from "../components/effort-dialog.ts";
 import { makeAskWidget, type AskWidget } from "../components/ask-widget.ts";
 import { makeAutocomplete } from "../components/autocomplete.ts";
-import { ChatController, type ChatControllerOptions, type ChatItem, type ChatModel, type ChatState } from "@scribe/core/chat/controller.ts";
+import { ChatController, type ChatControllerOptions, type ChatModel, type ChatState } from "@scribe/core/chat/controller.ts";
 import { formatDollars, formatTokenCount } from "@scribe/core/format.ts";
-import type { ChatMessage } from "@scribe/core/provider/types.ts";
 import type { AskAnswer } from "@scribe/core/agent/ask.ts";
 import type { Screen } from "./screen.ts";
 
@@ -192,9 +191,6 @@ export async function makeChatScreen(renderer: CliRenderer, options: ChatScreenO
     finishAfterLeaving: true,
   });
 
-  /** The notices and activities the transcript has a row for, and those rows while they can still change. */
-  const pinned = new Set<ChatItem>();
-  const live = new Map<ChatItem, TranscriptActivity>();
   let showsThinking = chat.showThinking;
 
   function updateTranscript(): void {
@@ -202,42 +198,7 @@ export async function makeChatScreen(renderer: CliRenderer, options: ChatScreenO
       showsThinking = chat.showThinking;
       transcript.setShowReasoning(showsThinking);
     }
-    const rows = chat.rows();
-    const shown = new Set(rows);
-    for (const [item, row] of live) {
-      if (shown.has(item)) continue;
-      row.remove();
-      live.delete(item);
-      pinned.delete(item);
-    }
-    // Settled rows never go one by one: the conversation was cleared or reloaded.
-    if (rows.length === 0 || [...pinned].some((item) => !shown.has(item))) {
-      transcript.reset();
-      pinned.clear();
-      live.clear();
-    }
-    const messages: ChatMessage[] = [];
-    for (const item of rows) {
-      if (item.kind === "message") {
-        messages.push(item.message);
-        continue;
-      }
-      if (!pinned.has(item)) {
-        pinned.add(item);
-        // Rows append at the end, so the messages above this one go in first.
-        transcript.sync(messages);
-        if (item.kind === "notice") transcript.addNotice(item.text, item.tone);
-        else live.set(item, transcript.beginActivity(item.activity.present, item.activity.past, item.activity.startedAt));
-      }
-      const row = live.get(item);
-      if (item.kind === "notice" || !row) continue;
-      row.setReasoning(item.activity.reasoning);
-      if (item.activity.endedAt !== undefined) {
-        row.finish(item.activity.endedAt);
-        live.delete(item);
-      }
-    }
-    transcript.sync(messages);
+    transcript.show(chat.rows());
   }
 
   function updateQueueStrip(): void {
@@ -461,8 +422,8 @@ export async function makeChatScreen(renderer: CliRenderer, options: ChatScreenO
     disarmShortcut();
     chat.dispose();
     autocomplete.dispose();
-    // Settle while the transcript is still alive; the owner destroys it afterward.
-    for (const row of live.values()) row.finish();
+    // While the style its rows are built from is still there; it also stops their timers.
+    transcript.reset();
     renderer.keyInput.off("keypress", onKeypress);
     syntaxStyle.destroy();
     return chat.saved();

@@ -76,6 +76,8 @@ The High findings came first, in five pull requests, tests included. All are in
 | 8 | Settings and logging | M3, M6, M7, M8, M9 | Fixed |
 | 9 | Terminal | T2, T1, T3-T8, X5, rest of S8 | Fixed |
 | 10 | Web | W3-W6, X3, M10 | Fixed |
+| 11 | Interrupting a reply | none (decision D5) | Built |
+| 12 | Structure | rest of C4, M4, M5 | Fixed |
 
 PRs 1 to 3 go in order, since they share core files. 4 and 5 can run side by side.
 A lower finding joins one of these only when a High fix needs it.
@@ -87,7 +89,7 @@ Suggested order for the rest:
 
 | Work | Findings |
 |---|---|
-| Structure | rest of C4, M4, M5 |
+| Unsent prompts, and Ctrl+C while a reply is running | none (decisions D9, D10) |
 | Docs, unused exports, and checks that keep the rules | N1-N3, rest of S9 |
 
 ### Cross-app comparison
@@ -136,7 +138,7 @@ with a scripted model.
 | C1 | **After `/clear`, `/save` writes the new plan over the old one.** The active plan lives beside the controller, and nothing resets it on a clear. Plan an abbey, save, clear, plan a heist, save: `abbey.md` holds the heist, with no copy of the abbey. Both apps. **Fixed (PR 2):** the controller reports a clear (`onClear`), and both Drafting Tables drop the active plan and its title through `setActivePlan`. | High | S | Reproduced; now tested, and checked in both apps with a scripted model |
 | C2 | **Web: confirming Clear after sending a message brings the history back.** The prompt stays usable under the Clear question. When the turn ends, the old conversation is saved again and the screen shows nothing. **Fixed (PR 2):** the controller refuses to clear while a turn runs. It joined C1 because a turn finishing after a clear could make its plan the active one again. | Medium | S | Controller reproduced, now tested; web screen read |
 | C3 | **Terminal: reopening a session before its turn finishes can lose the result.** The reopened chat never learns the old turn saved, so its next save replaces the reply. **Fixed (PR 3 and PR 4):** PR 3 has that save refused. Now a session chat left while Scribe is working or waiting on an answer is kept (`tui/src/screens/session-chats.ts`) and is what the session opens on, as D4 says. | High | M | Reproduced; now tested, and checked in the real app with a scripted model |
-| C4 | **The controller has a second way to run a turn that no app uses.** The plain path (no tools) runs only in tests, so turn changes are made twice. **This half is fixed (PR 7):** every turn runs the agent loop. Left: fixed prompt options have one user, the terminal Drafting Table, which therefore misses edited instructions until reopened. Fix: one way in, `loadTurnContext`. | Medium | M | Read |
+| C4 | **The controller has a second way to run a turn that no app uses.** The plain path (no tools) runs only in tests, so turn changes are made twice. **This half is fixed (PR 7):** every turn runs the agent loop. Fixed prompt options had one user, the terminal Drafting Table, which therefore missed edited instructions until reopened. **Now fixed (PR 12):** `loadTurnContext` is the one way in, and the Drafting Table reads its prompt before every message as the other chats do. | Medium | M | Read; now tested |
 | C5 | **An empty or cut-off reply counts as finished.** Nothing reads `finish_reason`. An empty reply shows nothing, is saved, and is sent with every later request; a cut-off one looks complete, and ScribeBench marks it done. **Fixed (PR 7):** the reason a reply ended is read. An empty one is an error that says why, isn't kept, and one in an older conversation is no longer sent. A cut-off one is marked, on screen in both apps, in the saved conversation, in print mode and in ScribeBench (D7). A tool call the reply was cut off in isn't run, and the model is told. | Medium | M | Reproduced, now tested; that some providers refuse empty messages is assumed |
 | C6 | **Whether a tool failed is read from its text,** in `loop.ts` and `headless.ts`, and `export_pdf` hides its failures from it. **Fixed (PR 7):** the loop passes the outcome (`onToolEnd`), and `export_pdf` throws like any other tool. | Low | S | Read; now tested |
 | C7 | **Small ones:** the answer to a question with a line break is missing from the transcript; context use stays after `/clear`; replies that finish before prices load are never counted in the cost; `ToolContext.session` is read by no tool. **Fixed (PR 7),** all four; a cost is now shown even before the context use is known. | Low | S | First three reproduced, now tested |
@@ -152,8 +154,8 @@ well as plans.
 | M1 | **Terminal: a key pasted into `apiKeyEnv` in the config file is logged and printed.** Only the forms check the field. Plain `--debug` logs it whole, in the log documented as safe to attach to a bug report. **Fixed (PR 2):** a value that can't be a variable's name is dropped when the config loads and reported without being quoted: on the menu, or as print mode's refusal. The log names only variables that are set, which also covers keys no pattern recognizes. Left: a key of an unrecognized shape can still be shown on the user's own screen, as the name of a variable that isn't set. | High | S | Reproduced with a fake key; now tested through the real entry point |
 | M2 | **Web: the pasted key can be sent to another provider.** The tab doesn't record which address the key was for. If another device changes provider, this tab can send the old key and the chat to the new address. Typing a new address in the form also lists its models with the old key. **Fixed (PR 2):** each key is held with its address, and core asks for a key by address, so no request elsewhere can get it. The form's key field empties when the address changes. | High | S-M | Two-device case reproduced; now tested, and the form checked in a browser over fake storage |
 | M3 | **Terminal: saving Settings overwrites the whole config file,** dropping hand edits made since startup and replacing a broken file. (It is also emptied and then written, as S7's files were; it may be a link to a file kept elsewhere, which a rename would replace.) `/effort` and `/thinking` already change only their own key. **Fixed (PR 8):** Settings writes only what was changed on its screen, and refuses a file broken by hand. Every config save is now crash-safe, and goes through a link to the file it points at. | Medium | S | Reproduced; now tested |
-| M4 | **`Settings` makes every host carry the terminal's folders,** which core only parses. Fix: core keeps the optional fields; the terminal extends them with its folders. | Medium | M | Read |
-| M5 | **ScribeBench has a second version of the chat's transcript model.** The two have begun to differ. Fix: a small recorder used by both, not the bench on `ChatController`. See decision D6. | Medium | M | Read |
+| M4 | **`Settings` makes every host carry the terminal's folders,** which core only parses. **Fixed (PR 12):** core's `Settings` holds only what every host has. The terminal adds its folders in `TerminalSettings`, and the web's placeholder folders are gone. | Medium | M | Read; now checked by the types |
+| M5 | **ScribeBench has a second version of the chat's transcript model.** The two have begun to differ. **Fixed (PR 12):** both keep their transcript in one `TranscriptRecorder` (`core/src/chat/recorder.ts`), and the terminal draws both with one function. ScribeBench gains the row shown while a model writes a tool call. See decision D6. | Medium | M | Read; now tested |
 | M6 | **Web: opening a chat before choosing a provider contacts OpenAI,** which the privacy page doesn't mention. No key or campaign text is sent. **Fixed (PR 8):** nothing is listed until a provider is chosen. | Medium | S | Reproduced; now tested |
 | M7 | **Two ways to log an error, and the older one can log campaign text.** `logError` always writes the message; `errorFields` is careful. A failed bench save logs a folder named after the prompt. **Fixed (PR 8):** `logError` is gone, and `errorFields` is the one way to log an error. It now gives the system's code (`ENOENT`) too. The terminal's log of an uncaught error also held its stack, which opens with the message; it keeps only the frames, as the web's did. | Medium | S | Bench case reproduced; now tested |
 | M8 | **Listing models has no time limit,** so a hung `/models` leaves a ScribeBench model stuck on "checking". **Fixed (PR 8):** a listing gives up after 20 seconds, body included. | Low | S | Read; now tested |
@@ -216,7 +218,7 @@ recommended: D3, D6, D7, D9, D10, D12; and D5, in another form than recommended.
   the web. In the terminal, leaving with the reply carrying on is now `/back` or
   the sidebar. Built in PR 11.
 - **D6 (M5). Decided.** Share the transcript recorder after the fixes (recommended), or
-  wait until transcripts next change.
+  wait until transcripts next change. Built in PR 12.
 - **D7 (C5). Decided.** In ScribeBench, a cut-off reply gets its own status, rather than
   counting as done with a mark. Built in PR 7.
 - **D8 (W1). Decided.** When the sign-in expires with unsaved text: keep the page up for

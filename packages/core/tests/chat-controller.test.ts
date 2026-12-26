@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { makeAskChannel, ASK_USER_TOOL_NAME } from "../src/agent/ask.ts";
 import { CALL_NOT_RUN, CALL_UNFINISHED, type AgentTool } from "../src/agent/loop.ts";
 import type { ChatEvent, ChatMessage, ChatOptions, ChatProvider, ModelInfo } from "../src/provider/types.ts";
-import { ChatController, INTERRUPTED, type ChatControllerOptions } from "../src/chat/controller.ts";
+import { ChatController, INTERRUPTED, type ChatControllerOptions, type ChatTurnContext } from "../src/chat/controller.ts";
 import { toolsFor } from "../src/agent/agents.ts";
 import { setActivePlan } from "../src/agent/tools/shared.ts";
 import type { ActiveOneshot } from "../src/agent/tools/types.ts";
@@ -68,8 +68,13 @@ async function settle(chat: ChatController, until: () => boolean = () => chat.st
   throw new Error("controller never settled");
 }
 
-async function makeChat(options: Partial<ChatControllerOptions> & { provider: ChatProvider }): Promise<ChatController> {
-  const chat = new ChatController({ tools: [tool("read_session_notes")], ...options });
+/** `tools` and `systemPrompt` are the same for every turn; a test about loading them gives `loadTurnContext`. */
+async function makeChat({
+  tools = [tool("read_session_notes")],
+  systemPrompt,
+  ...options
+}: Partial<ChatControllerOptions> & ChatTurnContext & { provider: ChatProvider }): Promise<ChatController> {
+  const chat = new ChatController({ loadTurnContext: async () => ({ tools, ...(systemPrompt !== undefined ? { systemPrompt } : {}) }), ...options });
   await chat.start();
   return chat;
 }

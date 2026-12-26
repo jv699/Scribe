@@ -89,7 +89,7 @@ describe("a session chat left while Scribe is working", () => {
           ...host,
           title: session.title,
           ask,
-          tools: resolveTools(["ask_user"], { ask }),
+          loadTurnContext: async () => ({ tools: resolveTools(["ask_user"], { ask }) }),
           chatLog: openChatLog(campaigns, campaign.dir, session.number, "plan"),
           provider: { streamChat: (messages) => reply(messages) },
         });

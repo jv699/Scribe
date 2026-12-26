@@ -15,14 +15,14 @@ import {
 import { makeModelCombobox } from "../components/model-combobox.ts";
 import { makeBaseUrlCombobox, refuseKeyVar, showVerdict } from "../components/provider-fields.ts";
 import { makePrompt } from "../components/prompt.ts";
-import { makeTranscript, type TranscriptActivity } from "../components/transcript.ts";
+import { makeTranscript } from "../components/transcript.ts";
 import { makeButton, makeButtonRow, makeFormRows, makeTextField, tabWalk } from "../components/ui.ts";
 import { formatDollars, formatDuration, formatTokenCount, plural, truncate } from "@scribe/core/format.ts";
 import { createMarkdownSyntaxStyle } from "../markdown-style.ts";
 import { baseUrlProblem } from "@scribe/core/provider/check.ts";
 import { DEFAULT_MODEL } from "@scribe/core/provider/openai.ts";
-import type { ChatMessage, ModelInfo } from "@scribe/core/provider/types.ts";
-import { isSettled, modelLabel, type BenchModel, type BenchRun, type RunActivity, type RunStatus } from "@scribe/core/bench/run.ts";
+import type { ModelInfo } from "@scribe/core/provider/types.ts";
+import { isSettled, modelLabel, type BenchModel, type BenchRun, type RunStatus } from "@scribe/core/bench/run.ts";
 import { theme } from "../theme.ts";
 
 export interface BenchPane {
@@ -307,52 +307,10 @@ export function makeRunPane(renderer: CliRenderer, options: RunPaneOptions): Ben
   buttons.add(editButton);
   node.add(buttons);
 
-  // Replay the run's timeline into the transcript, then follow it live. An
-  // assistant message joins the visible list only at its `shown` entry, which
-  // is what puts it below the activity row it streamed after.
-  const messages: ChatMessage[] = [];
-  const shown = new Set<ChatMessage>();
-  const open = new Map<RunActivity, TranscriptActivity>();
-  let cursor = 0;
-  const sync = (): void => transcript.sync(messages.filter((message) => shown.has(message)));
-
-  function follow(): void {
-    const timeline = run.timeline;
-    for (; cursor < timeline.length; cursor++) {
-      const entry = timeline[cursor]!;
-      if (entry.kind === "message") {
-        messages.push(entry.message);
-        if (entry.message.role !== "assistant") shown.add(entry.message);
-        sync();
-      } else if (entry.kind === "shown") {
-        shown.add(entry.message);
-        sync();
-      } else if (entry.kind === "activity") {
-        // Render first so the row lands below the message before it.
-        sync();
-        const { activity } = entry;
-        const row = transcript.beginActivity(activity.present, activity.past, activity.startedAt);
-        if (activity.reasoning) row.setReasoning(activity.reasoning);
-        if (activity.endedAt !== undefined) row.finish(activity.endedAt);
-        else open.set(activity, row);
-      } else {
-        transcript.addNotice(entry.text, entry.tone);
-      }
-    }
-    for (const [activity, row] of open) {
-      // Reasoning grows in place, so the open row catches up with it each time.
-      if (activity.reasoning) row.setReasoning(activity.reasoning);
-      if (activity.endedAt === undefined) continue;
-      row.finish(activity.endedAt);
-      open.delete(activity);
-    }
-    sync();
-  }
-
   let lastSettled: boolean | null = null;
   function refresh(): void {
     if (disposed) return;
-    follow();
+    transcript.show(run.rows());
     summary.content = runSummary(run);
     summary.fg = statusColor(run.status);
     const settled = isSettled(run.status);
@@ -372,8 +330,6 @@ export function makeRunPane(renderer: CliRenderer, options: RunPaneOptions): Ben
     dispose() {
       if (disposed) return;
       disposed = true;
-      for (const row of open.values()) row.finish();
-      open.clear();
       transcript.reset();
       syntaxStyle.destroy();
     },
@@ -425,7 +381,7 @@ export function totalCost(runs: readonly BenchRun[]): { cost: number; priced: nu
 /** The newest activity rows (and a failure's reason), oldest first. */
 export function tileLines(run: BenchRun, now: number = Date.now()): { text: string; fg: string }[] {
   const lines: { text: string; fg: string }[] = [];
-  for (const entry of run.timeline) {
+  for (const entry of run.rows()) {
     if (entry.kind === "activity") {
       const { activity } = entry;
       lines.push(

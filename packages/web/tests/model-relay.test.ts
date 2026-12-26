@@ -9,7 +9,6 @@ import { createOpenAIProvider } from "@scribe/core/provider/openai.ts";
 import { makeMemoryWorkspace } from "@scribe/core/testing/memory-fs.ts";
 import { FAKE_MAP, FAKE_MODEL, fakeReply } from "../dev/fake-model.ts";
 import { ALLOWED_ORIGINS, MAX_REPLY_TOKENS, ceilingPrice, liveModel, makeRelay, type RelayOptions } from "../dev/model-relay.ts";
-import { WEB_DEFAULTS } from "../src/model/settings.ts";
 
 const KEY = "sk-test-not-real";
 const MODEL = "acme/one";
@@ -210,7 +209,7 @@ describe("the fake model", () => {
       const workspace = makeMemoryWorkspace();
       const ask = makeAskChannel();
       ask.attach(async ({ question, options }) => ({ question, answers: [options[0]!.label] }));
-      const { tools: offered } = await oneshotSetup(workspace, WEB_DEFAULTS, { current: null }, { names: makeNameService(), ask });
+      const { tools: offered } = await oneshotSetup(workspace, {}, { current: null }, { names: makeNameService(), ask });
       const provider = createOpenAIProvider({ baseUrl: `${server.url}v1`, model: FAKE_MODEL, apiKey: "" });
       const say = async (content: string) => (await runAgent({ provider, tools: offered }, [{ role: "user", content }])).answer;
 

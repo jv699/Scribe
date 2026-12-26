@@ -1,10 +1,10 @@
 /**
  * A chat's behavior, with no UI: a state machine both apps' chats render (the
  * terminal's `screens/chat.ts`, the web's `ui/Chat.tsx`). It owns the
- * conversation (`messages`, mirrored from `runAgent` by reference), the
- * UI-only rows (activities and notices), the prompt draft, the queue of
- * messages sent mid-turn, the open question, and the slash commands. A view
- * subscribes, shows what it finds here, and calls back what the user does.
+ * conversation and what its transcript shows (a `TranscriptRecorder`), the
+ * prompt draft, the queue of messages sent mid-turn, the open question, and the
+ * slash commands. A view subscribes, shows what it finds here, and calls back
+ * what the user does.
  *
  * What leaving mid-turn does is the host's choice (`finishAfterLeaving`). By
  * default the turn is stopped, what it had done is saved, and any tool call it
@@ -18,8 +18,7 @@ import {
   runAgent,
   type AgentTool,
 } from "../agent/loop.ts";
-import { toolLabel, toolPastLabel } from "../agent/tools/index.ts";
-import { ASK_USER_TOOL_NAME, type AskAnswer, type AskChannel, type AskQuestion } from "../agent/ask.ts";
+import type { AskAnswer, AskChannel, AskQuestion } from "../agent/ask.ts";
 import type { ChatCommand, ChatCommandContext } from "../commands.ts";
 import type { CompletionSource } from "../completions.ts";
 import { errorMessage } from "../format.ts";
@@ -27,6 +26,7 @@ import { isConflict } from "../platform/fs.ts";
 import { errorFields, log, since } from "../platform/logger.ts";
 import { tokenPrices, usageCost } from "../provider/pricing.ts";
 import type { ChatMessage, ChatProvider, ModelInfo, ReasoningEffort, UsageInfo } from "../provider/types.ts";
+import { TranscriptRecorder, type TranscriptItem } from "./recorder.ts";
 
 export type ChatState = "idle" | "working" | "awaiting-answer";
 
@@ -43,6 +43,7 @@ export interface ChatEffort {
   set(effort: ReasoningEffort | undefined): Promise<void>;
 }
 
+/** What one turn runs with; without `tools` it is a plain exchange. */
 export interface ChatTurnContext {
   systemPrompt?: string;
   tools?: AgentTool[];
@@ -63,9 +64,7 @@ export interface ChatModel {
 }
 
 export interface ChatControllerOptions extends ChatModel {
-  systemPrompt?: string;
-  tools?: AgentTool[];
-  /** Reload mutable context just before each turn. */
+  /** Called before every turn, so an edit to the campaign or the user's instructions counts from the next one. */
   loadTurnContext?: () => Promise<ChatTurnContext>;
   chatLog?: ChatLogStore;
   /** Must be the same channel the tools were given. */
@@ -90,23 +89,6 @@ export interface ChatControllerOptions extends ChatModel {
   now?: () => number;
 }
 
-/** A UI-only row: never a `ChatMessage`, so it reaches neither the model nor the log. */
-export type ChatItem =
-  | { kind: "message"; message: ChatMessage }
-  | { kind: "activity"; activity: Activity }
-  | { kind: "notice"; text: string; tone: "muted" | "danger" };
-
-export interface Activity {
-  present: string;
-  past: string;
-  startedAt: number;
-  endedAt?: number;
-  /** The reasoning streamed under a "thinking" row. */
-  reasoning: string;
-  /** Shown only while it goes on: the row that follows it says what came of it. */
-  transient?: boolean;
-}
-
 /** A dialog the view must show; the controller waits for the matching call. */
 export type ChatDialog = { kind: "confirm-clear" } | { kind: "effort"; current: ReasoningEffort | undefined };
 
@@ -123,9 +105,9 @@ function draftHere(): ChatDraft {
 }
 
 export class ChatController {
-  readonly messages: ChatMessage[] = [];
-  /** Messages and UI rows in the order they appeared. Message rows may hold messages since dropped: see `rows`. */
-  private items: ChatItem[] = [];
+  private readonly transcript: TranscriptRecorder;
+  /** The conversation, by reference to the messages a turn in flight is writing. */
+  readonly messages: ChatMessage[];
   queued: string[] = [];
   state: ChatState = "idle";
   question: AskQuestion | null = null;
@@ -159,8 +141,6 @@ export class ChatController {
   private running = false;
   /** The turn was interrupted, and ends once the tool it is running, if any, returns. */
   stopping = false;
-  private live: Activity | null = null;
-  private thinking = false;
   private answerQuestion: ((answer: AskAnswer | null) => void) | null = null;
   private detachAsk: (() => void) | undefined;
   private abort: AbortController | null = null;
@@ -172,10 +152,14 @@ export class ChatController {
   private lastSave: Promise<void> = Promise.resolve();
   private listeners = new Set<() => void>();
   private version = 0;
-  private readonly now: () => number;
 
   constructor(private readonly options: ChatControllerOptions) {
-    this.now = options.now ?? Date.now;
+    this.transcript = new TranscriptRecorder({
+      onChange: () => this.changed(),
+      labels: { thinking: "Scribe is thinking", writing: "Scribe is writing" },
+      ...(options.now ? { now: options.now } : {}),
+    });
+    this.messages = this.transcript.messages;
     this.prompt = options.draft ?? draftHere();
     this.showThinking = options.showThinking ?? true;
     const effort = options.effort;
@@ -258,12 +242,10 @@ export class ChatController {
   }
 
   private show(saved: ChatMessage[]): void {
-    this.messages.splice(0, this.messages.length, ...saved);
-    this.items = saved.map((message) => ({ kind: "message", message }));
     this.logged = JSON.stringify(saved);
     this.lastUsage = null;
     this.changedElsewhere = false;
-    this.changed();
+    this.transcript.replace(saved);
   }
 
   // ── Subscription (React's useSyncExternalStore) ──
@@ -283,9 +265,8 @@ export class ChatController {
   }
 
   /** What the transcript shows, in order: the dropped messages of a failed turn left out. */
-  rows(): ChatItem[] {
-    const present = new Set(this.messages);
-    return this.items.filter((item) => item.kind !== "message" || present.has(item.message));
+  rows(): TranscriptItem[] {
+    return this.transcript.rows();
   }
 
   get isBusy(): boolean {
@@ -303,7 +284,7 @@ export class ChatController {
    * there).
    */
   get settled(): boolean {
-    return !this.unsaved && this.items.at(-1)?.kind !== "notice";
+    return !this.unsaved && !this.transcript.endsInNotice;
   }
 
   /** Whether a reply is still being written, so a view can hold back what needs all of it. */
@@ -426,7 +407,7 @@ export class ChatController {
 
   private presentQuestion(question: AskQuestion): Promise<AskAnswer | null> {
     return new Promise((resolve) => {
-      this.endActivity();
+      this.transcript.endActivity();
       this.question = question;
       this.questionId++;
       this.answerQuestion = (answer) => {
@@ -500,13 +481,9 @@ export class ChatController {
       this.changed();
       return;
     }
-    this.messages.length = 0;
-    this.items = [];
     this.lastUsage = null;
-    this.live = null;
-    this.thinking = false;
     this.options.onClear?.();
-    this.changed();
+    this.transcript.replace([]);
     void this.save().catch((error) => this.saveFailed(error));
   }
 
@@ -562,12 +539,7 @@ export class ChatController {
   // ── Transcript rows ──
 
   notice(text: string, tone: "muted" | "danger" = "muted"): void {
-    if (this.disposed) return;
-    // The same notice hammered while it is still the last row is shown once.
-    const last = this.items[this.items.length - 1];
-    if (last?.kind === "notice" && last.text === text && last.tone === tone) return;
-    this.items.push({ kind: "notice", text, tone });
-    this.changed();
+    if (!this.disposed) this.transcript.notice(text, tone);
   }
 
   private refuseBusy(what: string): void {
@@ -585,68 +557,6 @@ export class ChatController {
       return;
     }
     this.notice(`Couldn't save this conversation: ${errorMessage(error)}`, "danger");
-  }
-
-  private beginActivity(present: string, past: string, transient = false): void {
-    if (this.disposed) return;
-    this.endActivity();
-    this.live = { present, past, startedAt: this.now(), reasoning: "", ...(transient && { transient }) };
-    this.items.push({ kind: "activity", activity: this.live });
-    this.thinking = false;
-    this.changed();
-  }
-
-  private endActivity(): void {
-    const live = this.live;
-    if (live) {
-      live.endedAt = this.now();
-      if (live.transient) this.items = this.items.filter((item) => item.kind !== "activity" || item.activity !== live);
-      this.live = null;
-      this.changed();
-    }
-    this.thinking = false;
-  }
-
-  private beginThinking(): void {
-    this.beginActivity("Scribe is thinking", "Thought");
-    this.thinking = true;
-  }
-
-  /** The model is writing a tool call, such as a whole plan to save: nothing else shows until it is done. */
-  private beginWriting(): void {
-    if (!this.live?.transient) this.beginActivity("Scribe is writing", "Wrote", true);
-  }
-
-  private appendReasoning(delta: string): void {
-    if (this.disposed) return;
-    if (!this.thinking) this.beginThinking();
-    if (!this.live) return;
-    this.live.reasoning += delta;
-    this.changed();
-  }
-
-  private appendStreamed(delta: string): void {
-    this.endActivity();
-    const last = this.messages[this.messages.length - 1];
-    if (last?.role === "assistant" && !last.tool_calls) {
-      if (last.content.trim() === "") this.showLast(last);
-      last.content += delta;
-    } else this.pushMessage({ role: "assistant", content: delta });
-    this.changed();
-  }
-
-  private pushMessage(message: ChatMessage): void {
-    this.messages.push(message);
-    this.items.push({ kind: "message", message });
-  }
-
-  /**
-   * A reply is announced empty, before the thinking that leads to it. Its row
-   * goes last once it has text, so the thought reads above its reply.
-   */
-  private showLast(message: ChatMessage): void {
-    const at = this.items.findLastIndex((item) => item.kind === "message" && item.message === message);
-    if (at >= 0) this.items.push(...this.items.splice(at, 1));
   }
 
   private recordUsage(usage: UsageInfo): void {
@@ -717,9 +627,8 @@ export class ChatController {
     }
     // Only what was sent goes: the prompt can be typed in while the turn is prepared.
     if (origin === "prompt") this.setDraft(this.draft.startsWith(sent) ? this.draft.slice(sent.length).trimStart() : this.draft);
-    this.pushMessage({ role: "user", content: text });
-    const tools = turnContext.tools ?? this.options.tools ?? [];
-    const systemPrompt = turnContext.systemPrompt ?? this.options.systemPrompt;
+    this.transcript.add({ role: "user", content: text });
+    const { tools = [], systemPrompt } = turnContext;
     const reasoningEffort = this.options.effort?.get();
     this.changed();
 
@@ -734,21 +643,7 @@ export class ChatController {
           tools,
           signal: abort.signal,
           ...(reasoningEffort ? { reasoningEffort } : {}),
-          onText: (delta) => this.appendStreamed(delta),
-          onReasoning: (delta) => this.appendReasoning(delta),
-          // Same objects as the result's, so nothing is rebuilt at the end.
-          onMessage: (message) => {
-            this.pushMessage(message);
-            this.changed();
-            if (message.role === "assistant") this.beginThinking();
-          },
-          onToolCallDelta: () => this.beginWriting(),
-          onTool: (name) => {
-            // The question and its answer row already stand for ask_user.
-            if (name === ASK_USER_TOOL_NAME) this.endActivity();
-            else this.beginActivity(toolLabel(name), toolPastLabel(name));
-          },
-          onToolEnd: () => this.endActivity(),
+          ...this.transcript.hooks,
           onUsage: (usage) => this.recordUsage(usage),
         },
         this.messages.slice(),
@@ -762,13 +657,13 @@ export class ChatController {
       dropUnfinishedAssistant(this.messages);
       answerUnfinishedCalls(this.messages);
       if (!this.disposed) {
-        this.endActivity();
+        this.transcript.endActivity();
         // `ended` and the notice below already say why the turn stopped.
         if (this.ended === null && !this.stopping) this.notice(`Error: ${errorMessage(error)}`, "danger");
       }
     } finally {
       this.abort = null;
-      this.endActivity();
+      this.transcript.endActivity();
       const interrupted = this.stopping;
       this.running = false;
       this.stopping = false;
