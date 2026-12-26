@@ -5,6 +5,7 @@ import { errorMessage } from "@scribe/core/format.ts";
 import { errorFields, log, logContent, since } from "@scribe/core/platform/logger.ts";
 import type { Campaign } from "@scribe/core/store/campaigns.ts";
 import { accountHandle, isSessionError, makeOAuthClient, makeSignOuts, resumeSession, type SignOuts } from "../auth.ts";
+import { rememberCampaign } from "../campaign/recent.ts";
 import { LEAVE_ENDED, OpenPage } from "../chat/leave.ts";
 import { forgetAllKeys, hasKey, OPENROUTER_KEY_REF, useKeys } from "../model/keys.ts";
 import { completeOpenRouterConnect, type OpenRouterConnectResult } from "../model/openrouter.ts";
@@ -16,6 +17,7 @@ import { agreesTo } from "./chat-shell.tsx";
 import { CampaignView } from "./CampaignView.tsx";
 import { DraftingTable } from "./DraftingTable.tsx";
 import { Campaigns } from "./Campaigns.tsx";
+import { Home } from "./Home.tsx";
 import { ModelSettings } from "./ModelSettings.tsx";
 import { SceneView } from "./SceneView.tsx";
 import { Shell } from "./Shell.tsx";
@@ -49,7 +51,7 @@ const GATE: Scene = { seed: "gate-6", place: "camp", sky: "ember" };
 const SESSION_LOST = "Your sign-in expired or was revoked. Sign in again to continue.";
 
 /** Where a signed-in user is. */
-type View = { kind: "campaigns" } | { kind: "campaign"; campaign: Campaign } | { kind: "oneshot" } | { kind: "sources" } | { kind: "model" } | { kind: "data" };
+type View = { kind: "home" } | { kind: "campaigns"; creating?: boolean } | { kind: "campaign"; campaign: Campaign } | { kind: "oneshot" } | { kind: "sources" } | { kind: "model" } | { kind: "data" };
 
 export function App() {
   const [state, setState] = useState<State>({ kind: "starting" });
@@ -63,7 +65,7 @@ export function App() {
   /** Set while everything is being deleted: the page stays put, so how it went is always seen. */
   const deleting = useRef(false);
   const [busyDeleting, setBusyDeleting] = useState(false);
-  const [view, setViewState] = useState<View>({ kind: "campaigns" });
+  const [view, setViewState] = useState<View>({ kind: "home" });
   /** How the OpenRouter connect this page came back from went, until it has been shown. */
   const [connect, setConnect] = useState<OpenRouterConnectResult>({ kind: "none" });
   /** Go somewhere; leaving the Model screen retires the connect result it showed. */
@@ -207,7 +209,7 @@ export function App() {
       await forgetAccount(session.did);
       current.current = null;
       leaving.current = false;
-      setView({ kind: "campaigns" });
+      setView({ kind: "home" });
       setState({ kind: "signed-out", ...(done !== undefined && { done }) });
     }
   };
@@ -328,6 +330,14 @@ function Ready({
   const { space, settings, unsent } = state;
   const modelProblem = providerProblem(useSyncExternalStore(settings.subscribe, settings.get));
 
+  const openCampaign = (campaign: Campaign) => {
+    void rememberCampaign(space.workspace, campaign.dir);
+    setView({ kind: "campaign", campaign });
+  };
+
+  if (view.kind === "home") {
+    return <Home space={space} onOpen={openCampaign} onCreate={() => setView({ kind: "campaigns", creating: true })} />;
+  }
   if (view.kind === "model") {
     return (
       <>
@@ -375,5 +385,5 @@ function Ready({
       />
     );
   }
-  return <Campaigns space={space} page={page} onOpen={(campaign) => setView({ kind: "campaign", campaign })} />;
+  return <Campaigns space={space} page={page} startCreating={view.creating ?? false} onOpen={openCampaign} />;
 }

@@ -23,7 +23,7 @@
 body { margin: 0; }
 main { max-width: 48rem; margin: 0 auto; padding: 2rem 1rem 3rem; }
 h1, h2 { color: var(--text); font-weight: 600; margin: 0 0 1rem; }
-h1, .campaign-pane > h2, .chat-title, ul.campaigns .name {
+h1, .campaign-pane > h2, .chat-title, ul.campaigns .name, .home .panel h2 {
   font-family: var(--title-font);
   /* The title font has one weight; this one is for the digits, which the text font draws. */
   font-weight: 600; font-synthesis-weight: none; font-style: normal; line-height: 1.05;
@@ -91,8 +91,11 @@ button.ghost:hover:enabled, button.ghost:active:enabled { color: var(--text); ba
 ::file-selector-button { font: inherit; border: 0; margin: 2px 1rem 2px 2px; padding: 0.35rem 0.9rem; cursor: pointer; }
 button:disabled { opacity: 0.55; cursor: default; }
 /* Buttons that are a row, a card or an icon: no frame of their own. */
-button:is(.row, .icon, .campaign-open), button:is(.row, .icon, .campaign-open):is(:hover, :active):enabled { box-shadow: none; }
-button:is(.row, .icon, .campaign-open) { margin: 0; font-weight: 400; }
+button:is(.row, .icon, .campaign-open, .logo, .spot), button:is(.row, .icon, .campaign-open, .logo, .spot):is(:hover, :active):enabled { box-shadow: none; }
+button:is(.row, .icon, .campaign-open, .logo, .spot) { margin: 0; font-weight: 400; }
+button:is(.logo, .spot) { padding: 0; background: transparent; }
+/* Not dimmed: it is still the logo while there is nowhere to go. */
+button.logo:disabled { opacity: 1; }
 /* With `icon`: a small icon button that stays out of the way of the text it belongs to. */
 button.quiet { color: var(--text-muted); width: 2rem; min-height: 2rem; }
 button.quiet svg { width: 1.1rem; height: 1.1rem; }
@@ -111,6 +114,51 @@ button.quiet:focus-visible { outline-offset: -2px; }
 
 .panel { background: var(--surface); margin: 2px; padding: 1.25rem; box-shadow: var(--frame), inset 0 0 0 4px var(--surface), inset 0 0 0 5px var(--surface-active); }
 .panel > :last-child { margin-bottom: 0; }
+
+/*
+ * Home: the campfire fills the page (ui/Campfire.tsx). Its words go around the clearing the fire is laid in: above and
+ * below it, or, where there is room, above and to the left.
+ */
+.shell > main:has(> .home) { display: flex; max-width: none; min-height: 100dvh; padding: 0; container: home / inline-size; }
+.home {
+  position: relative; isolation: isolate; flex: 1; min-width: 0; box-sizing: border-box; padding: 1.5rem 1rem 1rem; overflow-x: clip;
+  display: grid; grid-template: "title" auto "clearing" minmax(15rem, 1fr) "words" auto / minmax(0, 1fr);
+}
+.home > .backdrop-scene { position: absolute; inset: 0; z-index: -1; width: 100%; height: 100%; object-fit: fill; }
+.home > h1 { grid-area: title; margin: 0; font-size: 3rem; text-shadow: var(--outline); }
+.home > .clearing { grid-area: clearing; }
+.home > .panel { grid-area: words; align-self: end; }
+@container home (width >= 60rem) {
+  .home { padding: 2.5rem; column-gap: 1rem; grid-template: "title title" auto "words clearing" minmax(24rem, 1fr) / 29rem minmax(0, 1fr); }
+  .home > h1 { font-size: 4.5rem; }
+  /* The ground runs on to the foot of the page. */
+  .home > .clearing { margin: 0 -2.5rem -2.5rem 0; }
+}
+.home .panel p { margin-bottom: 0.6rem; }
+.home .panel h2 { margin: 0 0 0.6rem; font-size: 2.2rem; color: var(--text); overflow-wrap: anywhere; }
+.home .panel .campaign { color: var(--gold); font-size: 0.9rem; overflow-wrap: anywhere; }
+.home .panel .blurb { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; }
+.home .panel .buttons { margin-top: 1rem; }
+/* Something in the scene to click, by its foot (Campfire.tsx gives its place and size, which are the drawing's), and its name over it. */
+.spot { position: absolute; transform: translate(-50%, -100%); }
+.spot .tag {
+  position: absolute; bottom: 100%; left: 50%; transform: translateX(-50%); width: max-content; max-width: 11rem; box-sizing: border-box; padding: 0.2rem 0.6rem;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.85rem; color: var(--text); background: var(--surface); border: 2px solid var(--line); opacity: 0;
+}
+/* An outer tent's name runs in towards the fire: centered, it would pass the page's side, and even unseen make it scroll. */
+.spot.left .tag { left: 0; transform: none; }
+.spot.right .tag { left: auto; right: 0; transform: none; }
+.spot:is(:hover, :focus-visible) { z-index: 1; }
+.spot:is(:hover, :focus-visible) .tag { opacity: 1; }
+/* Without a pointer to hover with, a tent says whose it is all the time: the outer ones over the inner. */
+@media (hover: none) {
+  .spot:not(.fire) .tag { opacity: 1; max-width: 9rem; }
+  .spot.outer .tag { bottom: calc(100% + 2.2rem); }
+}
+.previously { box-sizing: border-box; width: min(38rem, 100% - 1rem); max-width: none; max-height: calc(100dvh - 2rem); padding: 0; border: 0; background: transparent; }
+.previously::backdrop { background: var(--scrim); }
+.previously .story { margin: 4px; }
+.previously h2:focus { outline: none; }
 
 /* Campaigns */
 .shell > main:has(.campaigns-page) { max-width: none; padding: 0 0 3rem; }
@@ -220,6 +268,8 @@ ul.campaigns .latest::before { content: ""; display: block; height: 0.75rem; }
   .account-button { padding-block: 0.35rem; }
   html:has(.drawer-open) { overflow: hidden; }
   .hero h1 { font-size: 3rem; }
+  /* What the top bar leaves of the window. */
+  .shell > main:has(> .home) { min-height: 0; }
 }
 
 /*
@@ -353,7 +403,7 @@ ul.characters .buttons { margin: auto 0 0; }
 
 /* Forced colors (Windows' contrast themes) drop shadows and backgrounds, which draw every frame and mark what is chosen. */
 @media (forced-colors: active) {
-  button:not(.row, .icon, .campaign-open), input, textarea, .panel, .gate > main, ul.campaigns li, ul.models, .msg.user, .msg.assistant pre,
+  button:not(.row, .icon, .campaign-open, .logo, .spot), input, textarea, .panel, .gate > main, ul.campaigns li, ul.models, .msg.user, .msg.assistant pre,
   .msg.story, .msg.plan-body, .plan-map, .account-menu, .completions, ul.uploads li, ul.source-docs li { border: 1px solid; }
   .row[aria-current]:not(.inside), .completions li.selected, ul.models button[aria-pressed="true"] { outline: 2px solid Highlight; outline-offset: -2px; }
   .cover-choice:has(:checked) .cover { outline: 4px solid Highlight; }

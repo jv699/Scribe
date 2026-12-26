@@ -47,7 +47,7 @@ function hash(text: string): number {
 }
 
 /** Numbers in [0, 1), the same ones for the same seed (mulberry32). */
-function randomFrom(seed: number): () => number {
+export function randomFrom(seed: number): () => number {
   return () => {
     seed = (seed + 0x6d2b79f5) | 0;
     let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
@@ -58,12 +58,30 @@ function randomFrom(seed: number): () => number {
 
 /** Ordered dithering: how far between two shades each pixel of a 4×4 block turns to the brighter one. */
 const DITHER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map((n) => (n + 0.5) / 16);
-const dither = (x: number, y: number) => DITHER[(y % 4) * 4 + (x % 4)]!;
+export const dither = (x: number, y: number) => DITHER[(y % 4) * 4 + (x % 4)]!;
 
 /** The scene as RGBA pixels, row by row. The size is part of the picture: another size moves the moon. */
-export function drawScene({ seed, place, sky }: Scene, width: number, height: number): Uint8ClampedArray<ArrayBuffer> {
+export function drawScene({ sky, ...scene }: Scene, width: number, height: number): Uint8ClampedArray<ArrayBuffer> {
+  return colorShades(sceneShades(scene, width, height), sky);
+}
+
+/** Shades as RGBA pixels in a sky's colors. */
+export function colorShades(shades: Uint8Array, sky: Sky): Uint8ClampedArray<ArrayBuffer> {
+  const colors = SKIES[sky].map(rgb);
+  const pixels = new Uint8ClampedArray(shades.length * 4);
+  shades.forEach((shade, i) => pixels.set([...colors[shade]!, 255], i * 4));
+  return pixels;
+}
+
+/** `#RRGGBB` as its three numbers. */
+export function rgb(color: string): [number, number, number] {
+  const at = (start: number) => parseInt(color.slice(start, start + 2), 16);
+  return [at(1), at(3), at(5)];
+}
+
+/** The scene before its sky colors it: a shade for each pixel, 0 the darkest, 6 the brightest. */
+export function sceneShades({ seed, place }: Omit<Scene, "sky">, width: number, height: number): Uint8Array {
   const random = randomFrom(hash(seed));
-  // Each pixel is a shade: 0 the darkest, 6 the brightest.
   const shades = new Uint8Array(width * height);
   const dot = (x: number, y: number, shade: number) => {
     if (x >= 0 && x < width && y >= 0 && y < height) shades[y * width + x] = shade;
@@ -181,8 +199,5 @@ export function drawScene({ seed, place, sky }: Scene, width: number, height: nu
       }
   }
 
-  const colors = SKIES[sky].map((color) => [1, 3, 5].map((at) => parseInt(color.slice(at, at + 2), 16)));
-  const pixels = new Uint8ClampedArray(width * height * 4);
-  shades.forEach((shade, i) => pixels.set([...colors[shade]!, 255], i * 4));
-  return pixels;
+  return shades;
 }

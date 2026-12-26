@@ -1,7 +1,8 @@
 /**
  * The signed-in app's frame: one sidebar beside the page. From the top it
- * holds the app's destinations, the open page's own section (a campaign's
- * sessions, the Drafting Table's plans), then Model and the account menu.
+ * holds the logo, which goes home, the app's destinations, the open page's own
+ * section (a campaign's sessions, the Drafting Table's plans), then Model and
+ * the account menu.
  *
  * The page renders its section with `SidebarSection`, a portal, so the section
  * stays part of the page (its state, its unmounting) while it shows in the
@@ -15,7 +16,7 @@ import { createPortal } from "react-dom";
 import { Sprite } from "./Sprite.tsx";
 
 /** Where the sidebar can go. */
-export type Destination = "campaigns" | "oneshot" | "sources" | "model" | "data";
+export type Destination = "home" | "campaigns" | "oneshot" | "sources" | "model" | "data";
 
 /** From this width the sidebar is always shown. Keep it the same as the media queries in `styles.css`. */
 const WIDE = "(min-width: 48rem)";
@@ -98,7 +99,13 @@ export function Shell({ account, place, disabled, onGo, onSignOut, children }: S
     setOpen(false);
     onGo(to);
   };
-  const link = (to: Destination, label: string) => {
+  /** The logo: the way home, once there is one. */
+  const logo = (picture: ReactNode) => (
+    <button type="button" className="logo" aria-label="Scribe home" aria-current={place === "home" ? "page" : undefined} disabled={disabled || place === null} onClick={() => go("home")}>
+      {picture}
+    </button>
+  );
+  const link = (to: Exclude<Destination, "home">, label: string) => {
     // A campaign is inside Campaigns, and a page with its own section marks its place there: both quieter.
     const inside = (to === "campaigns" && place === "campaign") || (to === "oneshot" && place === "oneshot");
     return (
@@ -126,13 +133,13 @@ export function Shell({ account, place, disabled, onGo, onSignOut, children }: S
               <path d="M4 6h16M4 12h16M4 18h16" />
             </svg>
           </button>
-          <Sprite name="candle" label="Scribe" />
+          {logo(<Sprite name="candle" />)}
           <span className="topbar-status" ref={setStatus} />
         </div>
         <div className="backdrop" onClick={() => setOpen(false)} />
         <aside id="sidebar" className="sidebar" ref={sidebar} aria-label="Scribe">
           <div className="sidebar-head">
-            <Sprite name="wordmark" scale={2} label="Scribe" />
+            {logo(<Sprite name="wordmark" scale={2} />)}
             <button ref={closeButton} type="button" className="icon close" aria-label="Close menu" onClick={() => setOpen(false)}>
               <svg viewBox="0 0 24 24" aria-hidden="true">
                 <path d="M6 6l12 12M18 6L6 18" />

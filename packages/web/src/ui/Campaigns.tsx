@@ -14,10 +14,13 @@ const HERO: Scene = { seed: "hearth", place: "camp", sky: "ember" };
 export function Campaigns({
   space,
   page,
+  startCreating,
   onOpen,
 }: {
   space: OpenedSpace;
   page: OpenPage;
+  /** Open on the New campaign form: the home page's way in, for someone with no campaigns. */
+  startCreating: boolean;
   onOpen: (campaign: Campaign) => void;
 }) {
   const fs = space.workspace.campaigns;
@@ -26,7 +29,7 @@ export function Campaigns({
   const [latest, setLatest] = useState<Record<string, string>>({});
   const loads = useRef(0);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [creating, setCreating] = useState(false);
+  const [creating, setCreating] = useState(startCreating);
 
   const load = useCallback(async () => {
     const load = ++loads.current;
