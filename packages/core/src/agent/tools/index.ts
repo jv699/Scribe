@@ -38,8 +38,6 @@ export const registry = {
 
 export type ToolName = keyof typeof registry;
 
-export const toolNames = Object.keys(registry) as ToolName[];
-
 export function toolLabel(name: string): string {
   return (registry as Record<string, ToolSpec | undefined>)[name]?.label ?? name;
 }

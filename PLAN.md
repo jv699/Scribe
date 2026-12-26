@@ -120,7 +120,7 @@ tools.**
   and the source-document tools `list_sources` / `search_sources` /
   `read_source_pages` (granted to planning and one-shot, not report), and
   `generate_names` (planning, one-shot, and bench; see below). See
-  `CLAUDE.md` for the full current tool list and per-agent grants.
+  `packages/core/CLAUDE.md` for the full current tool list and per-agent grants.
 - **Names** — models reach for the same few names, so `generate_names(culture,
   count, gender, kind, surnames)` supplies them instead. Real and historical
   cultures come from the Behind the Name API when the user has a key (env var
@@ -145,7 +145,7 @@ tools.**
   - *Report*: "The user played session N. Ask what happened, then append a
     concise summary via `append_campaign_summary`."
 - **System prompt is code-owned, layered with an optional user file** — the
-  core prompts (`CORE_CAMPAIGN_PROMPT` / `CORE_ONESHOT_PROMPT`) live in
+  core prompts (`CORE_CAMPAIGN_PROMPT`, `oneshotCorePrompt()`) live in
   `packages/core/src/agent/prompts.ts` and are never written to disk, so prompt changes
   always ship current rather than freezing at whatever version a user file was
   created from. `packages/core/src/agent/context.ts` composes each mode's system prompt in
@@ -194,12 +194,12 @@ Each phase leaves the app runnable.
 | **0. Persistence** | Markdown store; campaign home + manual session CRUD; "System" field; settings store | ✅ done |
 | **1. Provider client** | Settings screen + OpenAI-compatible streaming chat | ✅ done |
 | **2. Planning mode** | Agent loop + campaign tools + system-prompt file → agent writes `sessions/00N.md` | ✅ done |
-| **3. Report mode** | Outcome chat → summary appended; session → `played` | ✅ done |
+| **3. Report mode** | Outcome chat → summary appended; session → `played` | Core only: no screen while it is redesigned (see below) |
 | **4. Polish** | Resume conversations, status guards (trash confirm), error handling, tests | ✅ done |
 | **5. Interaction** | `ask_user` question widget (agent asks, turn blocks) + prompt completion popup (`/` commands, `@` campaign mentions) | ✅ done |
 | **6. Source documents** | `~/Scribe/Sources` PDF library, cached as page-marked markdown; `list_sources` / `search_sources` / `read_source_pages` for the planning and one-shot agents | ✅ done |
 
-Roadmap complete through phase 6. **ScribeBench v1** has shipped since: a
+Roadmap complete through phase 6, but for report mode's screen. **ScribeBench v1** has shipped since: a
 campaign-less benchmark that runs one prompt on several models (any mix of
 providers) with the same system prompt and the read-only `bench` agent (source
 tools only — it never asks or saves), results written to `~/Scribe/Bench/`. Remaining ideas are in **Deferred / future
@@ -208,7 +208,8 @@ ideas** below.
 Campaign workflow note: the current workspace intentionally exposes one planning-capable
 chat for every session. Reporting, status-transition, trash, and archive controls are
 temporarily absent while their replacement workflow is redesigned; the underlying store
-and agent capabilities remain available for that future work.
+and agent capabilities remain available for that future work. Until reporting returns, the
+user writes "The Story So Far" by hand, in the view of that name in either app.
 
 Phase 0 is a useful campaign organizer with zero AI risk and is fully testable
 headlessly (`createTestRenderer` + temp dirs). Phases 2–3 are thin once 0–1
@@ -256,7 +257,7 @@ exist.
 - **Full-page maps for campaign sessions.** `draw_map` and `/map` are
   Drafting Table only today. Bringing them to campaign sessions needs: the
   `## Map` schematic rules added to `CORE_CAMPAIGN_PROMPT` (they live only in
-  `CORE_ONESHOT_PROMPT` now); a session-scoped map file (e.g.
+  `oneshotCorePrompt()` now); a session-scoped map file (e.g.
   `sessions/00N-slug.map.md`, which `listSessions` must then skip, as
   `listOneshots` skips `.map.md`); a planning-agent variant of the tool that
   resolves the session by identity; and `commands` passed to the workspace's

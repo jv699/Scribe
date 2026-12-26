@@ -185,8 +185,3 @@ export function providerProblem(settings: Settings): string | null {
   }
   return null;
 }
-
-/** Whether a chat can run on these settings right now. */
-export function providerReady(settings: Settings): boolean {
-  return providerProblem(settings) === null;
-}

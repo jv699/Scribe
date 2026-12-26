@@ -5,7 +5,6 @@ import {
   createProvider,
   listModelInfos,
   reasoningEffortFields,
-  listModels,
   ProviderHttpError,
 } from "../src/provider/openai.ts";
 import { modelInfoFor } from "../src/provider/model-info.ts";
@@ -425,10 +424,10 @@ describe("provider client", () => {
     expect(withTools.length).toBeGreaterThan(0);
   });
 
-  test("listModels fetches and sorts ids, dropping entries without one", async () => {
+  test("listModelInfos fetches and sorts ids, dropping entries without one", async () => {
     const baseUrl = await startServer("models");
-    const models = await listModels({ baseUrl, apiKey: "test-key" });
-    expect(models).toEqual(["gpt-4o", "gpt-4o-mini"]);
+    const models = await listModelInfos({ baseUrl, apiKey: "test-key" });
+    expect(models.map((model) => model.id)).toEqual(["gpt-4o", "gpt-4o-mini"]);
     expect(seenAuth).toBe("Bearer test-key");
   });
 
@@ -510,9 +509,9 @@ describe("provider client", () => {
     await expect(list()).rejects.toThrow("didn't list its models");
   });
 
-  test("listModels throws a readable error on non-2xx", async () => {
+  test("listModelInfos throws a readable error on non-2xx", async () => {
     const baseUrl = await startServer("models-error");
-    await expect(listModels({ baseUrl, apiKey: "k" })).rejects.toThrow(/401/);
+    await expect(listModelInfos({ baseUrl, apiKey: "k" })).rejects.toThrow(/401/);
   });
 
   test("listModelInfos reads name, context length, and pricing when present", async () => {

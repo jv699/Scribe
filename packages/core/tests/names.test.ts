@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { toolsFor } from "../src/agent/agents.ts";
-import { CORE_BENCH_PROMPT, CORE_CAMPAIGN_PROMPT, CORE_ONESHOT_PROMPT, NAMING_RULE } from "../src/agent/prompts.ts";
+import { CORE_BENCH_PROMPT, CORE_CAMPAIGN_PROMPT, NAMING_RULE, oneshotCorePrompt } from "../src/agent/prompts.ts";
 import { generateNamesTool, MAX_NAMES, namesInConversation } from "../src/agent/tools/generate-names.ts";
 import type { ChatMessage } from "../src/provider/types.ts";
 import type { AgentTool } from "../src/agent/loop.ts";
@@ -364,7 +364,7 @@ describe("generate_names tool", () => {
   });
 
   test("the cores with the tool tell the model to use it; the campaign core, shared with report, doesn't", () => {
-    expect(CORE_ONESHOT_PROMPT).toContain(NAMING_RULE);
+    expect(oneshotCorePrompt()).toContain(NAMING_RULE);
     expect(CORE_BENCH_PROMPT).toContain(NAMING_RULE);
     expect(CORE_CAMPAIGN_PROMPT).not.toContain("generate_names");
   });

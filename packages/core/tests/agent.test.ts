@@ -13,7 +13,7 @@ import {
   type AskChannel,
   type AskQuestion,
 } from "../src/agent/ask.ts";
-import { registry, resolveTools, toolLabel, toolNames, toolPastLabel } from "../src/agent/tools/index.ts";
+import { registry, resolveTools, toolLabel, toolPastLabel, type ToolName } from "../src/agent/tools/index.ts";
 import { EmptyReplyError } from "../src/provider/finish.ts";
 import type { ChatEvent, ChatMessage, ChatProvider } from "../src/provider/types.ts";
 import { createCampaign, loadCampaign, type Campaign } from "../src/store/campaigns.ts";
@@ -1144,7 +1144,7 @@ describe("tool registry", () => {
 
   test("campaign tools decline a context with no campaign", () => {
     // The property the Drafting Table depends on: resolving is safe, not fatal.
-    expect(resolveTools(toolNames, {})).toEqual([]);
+    expect(resolveTools(Object.keys(registry) as ToolName[], {})).toEqual([]);
   });
 });
 

@@ -121,12 +121,3 @@ function parseMessages(text: string): ChatMessage[] {
   }
   return messages;
 }
-
-export async function clearChatLog(
-  fs: ScribeFs,
-  campaignDir: string,
-  sessionNumber: number,
-  mode: ChatLogMode,
-): Promise<void> {
-  await fs.remove(chatLogPath(campaignDir, sessionNumber, mode));
-}

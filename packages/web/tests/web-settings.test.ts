@@ -8,7 +8,6 @@ import {
   AccountSettings,
   loadWebSettings,
   providerProblem,
-  providerReady,
   updateWebSettings,
   WEB_SETTINGS_FILE,
 } from "../src/model/settings.ts";
@@ -182,7 +181,7 @@ describe("the account's settings in use", () => {
 describe("whether a chat can run", () => {
   test("needs a base URL and a model", () => {
     expect(providerProblem({})).toBe("Choose a model first.");
-    expect(providerReady({ baseUrl: "http://127.0.0.1:11434/v1", model: "llama3" })).toBe(true);
+    expect(providerProblem({ baseUrl: "http://127.0.0.1:11434/v1", model: "llama3" })).toBeNull();
     expect(providerProblem({ baseUrl: "127.0.0.1:11434", model: "llama3" })).toContain("http");
   });
 
@@ -191,12 +190,12 @@ describe("whether a chat can run", () => {
     const openrouter = { baseUrl: OPENROUTER_BASE_URL, model: "m", apiKeyEnv: OPENROUTER_KEY_REF };
     expect(providerProblem(openrouter)).toContain("Connect OpenRouter");
     setKey(OPENROUTER_KEY_REF, "k", OPENROUTER_BASE_URL);
-    expect(providerReady(openrouter)).toBe(true);
+    expect(providerProblem(openrouter)).toBeNull();
 
     const pasted = { baseUrl: "https://other/v1", model: "m", apiKeyEnv: PASTED_KEY_REF };
     expect(providerProblem(pasted)).toContain("Enter the API key again");
     setKey(PASTED_KEY_REF, "k2", "https://other/v1");
-    expect(providerReady(pasted)).toBe(true);
+    expect(providerProblem(pasted)).toBeNull();
   });
 
   test("a key held for another provider isn't this one's: another device may have changed it", async () => {
@@ -204,7 +203,7 @@ describe("whether a chat can run", () => {
     const workspace = makeMemoryWorkspace();
     const X = { baseUrl: "https://x.example/v1", model: "x-model", apiKeyEnv: PASTED_KEY_REF };
     setKey(PASTED_KEY_REF, "x-key", X.baseUrl);
-    expect(providerReady(await updateWebSettings(workspace, X))).toBe(true);
+    expect(providerProblem(await updateWebSettings(workspace, X))).toBeNull();
 
     // The other device's save, then a change made here that merges with it.
     await updateWebSettings(workspace, { ...X, baseUrl: "https://y.example/v1", model: "y-model" });

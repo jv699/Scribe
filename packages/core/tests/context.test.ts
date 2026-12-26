@@ -8,7 +8,7 @@ import {
   buildPlanningSystemPrompt,
   buildReportSystemPrompt,
 } from "../src/agent/context.ts";
-import { CORE_BENCH_PROMPT, CORE_CAMPAIGN_PROMPT, CORE_ONESHOT_PROMPT } from "../src/agent/prompts.ts";
+import { CORE_BENCH_PROMPT, CORE_CAMPAIGN_PROMPT, oneshotCorePrompt } from "../src/agent/prompts.ts";
 import { makeNames, oneshotSetup } from "../src/chat-setup.ts";
 import { makeAskChannel } from "../src/agent/ask.ts";
 import { bunMarkdown } from "./helpers/platform.ts";
@@ -121,7 +121,7 @@ describe("prompt assembly", () => {
     await writeConfigFile("oneshot-instructions.md", "Prefer four-hour adventures.\n");
     const prompt = await buildOneshotSystemPrompt(workspace, settings);
 
-    expect(prompt).toContain(CORE_ONESHOT_PROMPT.trim());
+    expect(prompt).toContain(oneshotCorePrompt().trim());
     expect(prompt).toContain("Prefer four-hour adventures.");
     // The campaign instructions layer must not leak into one-shot mode.
     expect(prompt).not.toContain("CAMPAIGN ONLY.");
