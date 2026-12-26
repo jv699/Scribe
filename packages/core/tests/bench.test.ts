@@ -139,14 +139,29 @@ describe("bench runs", () => {
     expect(await textOf(results, `${folder}/a.md`)).toContain("Answer A");
   });
 
-  test("the timeline shows the reply only after the Thought row it followed", async () => {
+  test("a cut-off answer has its own status, and is saved as far as it goes", async () => {
+    const provider: ChatProvider = {
+      async *streamChat() {
+        yield { type: "text", delta: "Act one: the" };
+        yield { type: "finish", reason: "length" };
+      },
+    };
+    const bench = startBench({ workspace, prompt: "hi", models: [model("a")], createProvider: () => provider });
+    await bench.done;
+    expect(bench.runs[0]).toMatchObject({ status: "cut-off", answer: "Act one: the", error: null });
+    const saved = await textOf(results, `${bench.folder()}/a.md`);
+    expect(saved).toContain("status: cut-off");
+    expect(saved).toContain("Act one: the");
+  });
+
+  test("the reply shows only after the Thought row it followed", async () => {
     const bench = startBench({ workspace, prompt: "hi", models: [model("a")], createProvider: () => replying("Hello") });
     await bench.done;
-    const kinds = bench.runs[0]!.timeline.map((entry) =>
+    const kinds = bench.runs[0]!.rows().map((entry) =>
       entry.kind === "activity" ? `activity:${entry.activity.past}` : `${entry.kind}:${"message" in entry ? entry.message.role : ""}`,
     );
-    expect(kinds).toEqual(["message:user", "message:assistant", "activity:Thought", "shown:assistant"]);
-    const thought = bench.runs[0]!.timeline[2];
+    expect(kinds).toEqual(["message:user", "activity:Thought", "message:assistant"]);
+    const thought = bench.runs[0]!.rows()[1];
     expect(thought?.kind === "activity" && thought.activity.endedAt !== undefined).toBe(true);
   });
 
@@ -161,7 +176,7 @@ describe("bench runs", () => {
     const bench = startBench({ workspace, prompt: "hi", models: [model("a")], createProvider: () => provider });
     await bench.done;
     const run = bench.runs[0]!;
-    const thoughts = run.timeline.flatMap((entry) => (entry.kind === "activity" ? [entry.activity] : []));
+    const thoughts = run.rows().flatMap((entry) => (entry.kind === "activity" ? [entry.activity] : []));
     expect(thoughts.map((activity) => [activity.past, activity.reasoning])).toEqual([["Thought", "Sky, barge."]]);
     expect(run.messages.at(-1)).toMatchObject({ role: "assistant", content: "Hello", reasoning: "Sky, barge." });
   });
@@ -180,14 +195,34 @@ describe("bench runs", () => {
     // Whenever the run says it's writing, no thinking row may still be open.
     let openWhileWriting = false;
     run.subscribe(() => {
-      const last = run.timeline.findLast((entry) => entry.kind === "activity");
+      const last = run.rows().findLast((entry) => entry.kind === "activity");
       if (run.status === "writing" && last?.kind === "activity" && last.activity.endedAt === undefined) openWhileWriting = true;
     });
     await bench.done;
     expect(openWhileWriting).toBe(false);
-    const reasoning = run.timeline.flatMap((entry) => (entry.kind === "activity" ? [entry.activity.reasoning] : []));
+    const reasoning = run.rows().flatMap((entry) => (entry.kind === "activity" ? [entry.activity.reasoning] : []));
     expect(reasoning).toEqual(["Plan it.", "Now the ending."]);
     expect(run.answer).toBe("Part one. Part two.");
+  });
+
+  test("a tool call being written says so, with the status to match, and leaves no row behind", async () => {
+    let turn = 0;
+    const provider: ChatProvider = {
+      async *streamChat() {
+        if (turn++ === 0) yield { type: "tool_call", toolCall: { index: 0, id: "c1", name: "list_sources", arguments: "{}" } };
+        else yield text("Done.");
+      },
+    };
+    const bench = startBench({ workspace, prompt: "hi", models: [model("a")], createProvider: () => provider });
+    const run = bench.runs[0]!;
+    const seen = new Set<string>();
+    run.subscribe(() => {
+      const last = run.rows().at(-1);
+      if (last?.kind === "activity" && last.activity.transient) seen.add(`${last.activity.present}: ${run.status}`);
+    });
+    await bench.done;
+    expect([...seen]).toEqual(["Writing: writing"]);
+    expect(run.rows().some((row) => row.kind === "activity" && row.activity.transient)).toBe(false);
   });
 
   test("tool calls record activity rows with the tool's labels", async () => {
@@ -206,7 +241,7 @@ describe("bench runs", () => {
     const run = bench.runs[0]!;
     expect(run.status).toBe("done");
     expect(run.toolCalls).toBe(1);
-    const pasts = run.timeline.flatMap((entry) => (entry.kind === "activity" ? [entry.activity.past] : []));
+    const pasts = run.rows().flatMap((entry) => (entry.kind === "activity" ? [entry.activity.past] : []));
     expect(pasts).toEqual(["Thought", expect.not.stringMatching(/^list_sources$/), "Thought"]);
   });
 
@@ -254,7 +289,7 @@ describe("bench runs", () => {
     const [broken, fine] = bench.runs;
     expect(broken!.status).toBe("failed");
     expect(broken!.error).toBe("Couldn't start: no such provider");
-    expect(broken!.timeline.at(-1)).toEqual({ kind: "notice", text: "Couldn't start: no such provider", tone: "danger" });
+    expect(broken!.rows().at(-1)).toEqual({ kind: "notice", text: "Couldn't start: no such provider", tone: "danger" });
     expect(fine!.status).toBe("done");
   });
 
@@ -291,7 +326,7 @@ describe("bench runs", () => {
     });
     await bench.done;
     expect(bench.runs.map((run) => run.status)).toEqual(["rate-limited", "failed"]);
-    expect(bench.runs[1]!.timeline.at(-1)).toEqual({ kind: "notice", text: "boom", tone: "danger" });
+    expect(bench.runs[1]!.rows().at(-1)).toEqual({ kind: "notice", text: "boom", tone: "danger" });
   });
 
   test("the minimum cost is the first request's input at the prompt price", () => {

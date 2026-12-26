@@ -9,9 +9,8 @@
  * Like the terminal app's, the conversation lives only as long as the page:
  * what lasts is the saved plan. So leaving one that has begun asks first.
  */
-import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
-import Markdown from "react-markdown";
-import remarkGfm from "remark-gfm";
+import { useCallback, useEffect, useState, type Dispatch, type SetStateAction } from "react";
+import { setActivePlan } from "@scribe/core/agent/tools/shared.ts";
 import type { ActiveOneshot } from "@scribe/core/agent/tools/types.ts";
 import { oneshotSetup } from "@scribe/core/chat-setup.ts";
 import { oneshotCommands } from "@scribe/core/commands.ts";
@@ -19,13 +18,14 @@ import { oneshotCompletions } from "@scribe/core/completions.ts";
 import { errorMessage } from "@scribe/core/format.ts";
 import { findOneshot, listOneshots, readOneshotMap, trashOneshot, type SavedOneshot } from "@scribe/core/store/oneshots.ts";
 import type { ChatController } from "@scribe/core/chat/controller.ts";
-import { oneshotLeaveQuestions, type LeaveCheck } from "../chat/leave.ts";
+import { refreshProblem } from "../campaign/panes.ts";
+import { oneshotLeaveQuestions, type OpenPage } from "../chat/leave.ts";
 import type { OpenedSpace } from "../storage.ts";
-import { MARKDOWN_COMPONENTS } from "./Chat.tsx";
-import { ChatActivity, useLeaveCheck } from "./chat-shell.tsx";
+import { agreesTo, ChatActivity, useLeaveCheck } from "./chat-shell.tsx";
 import { CopyButton } from "./CopyButton.tsx";
 import { DeleteButton } from "./DeleteButton.tsx";
 import { PdfButton } from "./PdfButton.tsx";
+import { Prose } from "./Prose.tsx";
 import { ScribeChat, type ChatPageProps } from "./ScribeChat.tsx";
 import { SidebarSection, TopBarStatus, useCloseDrawer } from "./Shell.tsx";
 
@@ -33,11 +33,9 @@ const TITLE = "Drafting Table";
 
 export interface DraftingTableProps extends ChatPageProps {
   space: OpenedSpace;
-  /** Set while mounted to what leaving would lose, so the app's buttons and the tab ask first. */
-  leaveRef: { current: LeaveCheck | null };
 }
 
-export function DraftingTable({ space, settings, updateSettings, modelProblem, chatRef, leaveRef, onOpenModel, onBack }: DraftingTableProps) {
+export function DraftingTable({ space, settings, modelProblem, page, unsent, ended, onOpenModel, onBack }: DraftingTableProps) {
   const fs = space.workspace.oneshots;
   const closeDrawer = useCloseDrawer();
   const [plans, setPlans] = useState<SavedOneshot[] | null>(null);
@@ -48,19 +46,12 @@ export function DraftingTable({ space, settings, updateSettings, modelProblem, c
   const [active, setActive] = useState<SavedOneshot | null>(null);
   /** The conversation once it has loaded. */
   const [chat, setChat] = useState<ChatController | null>(null);
-  const chatNow = useRef(chat);
-  chatNow.current = chat;
 
-  /** The conversation has no log: leaving one that has begun loses it, so every way out asks first. */
-  const leaveQuestions = useCallback(
-    () =>
-      oneshotLeaveQuestions({
-        hasMessages: (chatNow.current?.messages.length ?? 0) > 0,
-        busy: chatNow.current?.isBusy ?? false,
-      }),
-    [],
-  );
-  useLeaveCheck(leaveRef, leaveQuestions);
+  // The conversation has no log: leaving one that has begun loses it, so every way out asks first.
+  useLeaveCheck(page, {
+    questions: () => oneshotLeaveQuestions({ hasMessages: (page.chat?.messages.length ?? 0) > 0, busy: page.chat?.isBusy ?? false }),
+    unsaved: () => page.chat?.unsaved ?? false,
+  });
 
   const load = useCallback(async () => {
     try {
@@ -71,9 +62,16 @@ export function DraftingTable({ space, settings, updateSettings, modelProblem, c
     }
   }, [fs]);
 
+  /** List the plans again with what other devices did since the account was last listed. */
+  const relist = useCallback(async () => {
+    const problem = await refreshProblem(space);
+    await load();
+    if (problem) setListError(problem);
+  }, [load, space]);
+
   useEffect(() => {
-    void load();
-  }, [load]);
+    void load().then(relist);
+  }, [load, relist]);
 
   /** Pick from the sidebar: a plan by slug, or null for the conversation. */
   const read = (slug: string | null) => {
@@ -83,15 +81,14 @@ export function DraftingTable({ space, settings, updateSettings, modelProblem, c
 
   /** Back to the campaign list (/back), asking first. */
   const back = () => {
-    for (const question of leaveQuestions()) if (!window.confirm(question)) return;
-    onBack();
+    if (agreesTo(page.questions())) onBack();
   };
 
   const onActive = useCallback(
-    (plan: SavedOneshot) => {
+    (plan: SavedOneshot | null) => {
       setActive(plan);
       // A save makes a new plan active: list it.
-      void load();
+      if (plan) void load();
     },
     [load],
   );
@@ -151,8 +148,9 @@ export function DraftingTable({ space, settings, updateSettings, modelProblem, c
           <OneshotChat
             space={space}
             settings={settings}
-            updateSettings={updateSettings}
-            chatRef={chatRef}
+            page={page}
+            unsent={unsent}
+            ended={ended}
             onChat={setChat}
             modelProblem={modelProblem}
             title={active ? `${TITLE} • ${active.displayName}` : TITLE}
@@ -162,7 +160,7 @@ export function DraftingTable({ space, settings, updateSettings, modelProblem, c
           />
         </div>
         {reading !== null && (
-          <PlanReader key={reading} space={space} slug={reading} onClose={() => setReading(null)} onDeleted={onDeleted} />
+          <PlanReader key={reading} space={space} slug={reading} page={page} relist={relist} onClose={() => setReading(null)} onDeleted={onDeleted} />
         )}
       </div>
     </>
@@ -171,13 +169,14 @@ export function DraftingTable({ space, settings, updateSettings, modelProblem, c
 
 function OneshotChat({
   space,
+  unsent,
   onActive,
   ...page
 }: ChatPageProps & {
   space: OpenedSpace;
   onChat: Dispatch<SetStateAction<ChatController | null>>;
   title: string;
-  onActive: (plan: SavedOneshot) => void;
+  onActive: (plan: SavedOneshot | null) => void;
 }) {
   const { workspace } = space;
   return (
@@ -185,12 +184,14 @@ function OneshotChat({
       {...page}
       mode="oneshot"
       setup={({ settings, names, ask }) => {
-        const activeOneshot: ActiveOneshot = { current: null, onRead: onActive };
+        const activeOneshot: ActiveOneshot = { current: null, onChange: onActive };
         return {
           // No renderMarkdown: export_pdf, /pdf, and the prompt's PDF rules drop out.
           loadTurnContext: () => oneshotSetup(workspace, settings(), activeOneshot, { ask, names }),
           completions: oneshotCompletions(workspace),
           commands: oneshotCommands(workspace, activeOneshot),
+          onClear: () => setActivePlan(activeOneshot, null),
+          unsent: unsent.of(TITLE),
         };
       }}
       emptyHint="Describe what you have in mind and Scribe will help shape it. Type / for commands (/save keeps the plan in your account, /map draws it) and @ to bring in a saved plan."
@@ -204,11 +205,16 @@ function OneshotChat({
 function PlanReader({
   space,
   slug,
+  page,
+  relist,
   onClose,
   onDeleted,
 }: {
   space: OpenedSpace;
   slug: string;
+  page: OpenPage;
+  /** Check the account for changes; the page says when it couldn't. */
+  relist: () => Promise<void>;
   onClose: () => void;
   onDeleted: (slug: string) => void;
 }) {
@@ -243,7 +249,7 @@ function PlanReader({
     setDeleting(true);
     setDeleteError(null);
     try {
-      await trashOneshot(fs, plan);
+      await page.land(trashOneshot(fs, plan));
       onDeleted(plan.slug);
     } catch (e) {
       setDeleteError(`Couldn't delete this plan: ${errorMessage(e)}`);
@@ -257,7 +263,7 @@ function PlanReader({
         <button type="button" className="ghost" onClick={onClose}>
           ← Back to the conversation
         </button>
-        <button type="button" className="ghost" onClick={() => void load()}>
+        <button type="button" className="ghost" onClick={() => void relist().then(load)}>
           Reload
         </button>
         {/* Up here because a plan is long. Copying takes the plan as its file holds it, without the frontmatter. */}
@@ -277,9 +283,7 @@ function PlanReader({
         <>
           <h1>{state.plan.displayName}</h1>
           <div className="msg assistant plan-body">
-            <Markdown remarkPlugins={[remarkGfm]} components={MARKDOWN_COMPONENTS}>
-              {state.plan.body}
-            </Markdown>
+            <Prose>{state.plan.body}</Prose>
           </div>
           {state.map !== null && (
             <>

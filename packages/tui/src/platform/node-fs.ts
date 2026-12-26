@@ -15,17 +15,21 @@
  *
  * Files are opened with O_NOFOLLOW (unless a read asks to follow a link at
  * the file's own name) and checked to be regular files, reads use O_NONBLOCK
- * so a FIFO can't hang them, an unconditional write replaces the file
- * atomically through an exclusively created sibling temporary (rename
- * replaces a symlink rather than following it), an `expected: null` write is
- * an exclusive create, and an `expected` version write checks and rewrites
- * the file in place through one descriptor, so the file can't be swapped
- * between the check and the write. A version is the SHA-256 of the file's
- * bytes.
+ * so a FIFO can't hang them, and an `expected: null` write is an exclusive
+ * create. Every other write goes to a sibling temporary, which is then renamed
+ * over the file, so a crash leaves the old file or the new one, never part of
+ * one (rename replaces a symlink rather than following it). An `expected`
+ * version is compared just before that rename. A version is the SHA-256 of the
+ * file's bytes.
+ *
+ * Changes run one at a time across every store in the process, so none can
+ * come between another's check and its rename. Another process still can (a
+ * second window, or `scribe -p`): the time between the two is all that is left
+ * open, and the later of two writes that both land in it wins, whole.
  */
 import { createHash, randomUUID } from "node:crypto";
 import { constants, type Stats } from "node:fs";
-import { lstat, mkdir, open, readdir, rename, unlink, type FileHandle } from "node:fs/promises";
+import { copyFile, lstat, mkdir, open, readdir, rename, unlink, type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
 import {
   ConflictError,
@@ -36,7 +40,11 @@ import {
   type ScribeFs,
   type WriteOptions,
 } from "@scribe/core/platform/fs.ts";
+import { makeSerial } from "@scribe/core/serial.ts";
 import { abbreviateHome } from "./home.ts";
+
+/** For the whole process, not each store: the app builds a new one over the same folder whenever it needs it. */
+const serial = makeSerial();
 
 function errorCode(error: unknown): string | undefined {
   return (error as NodeJS.ErrnoException | null)?.code;
@@ -75,14 +83,49 @@ async function openRegular(path: string, name: string, flags: number, mode?: num
   }
 }
 
-/** Write all of `bytes` at the start of an open, already truncated file. */
-async function writeAll(file: FileHandle, bytes: Uint8Array, name: string): Promise<void> {
-  let offset = 0;
-  while (offset < bytes.length) {
-    const { bytesWritten } = await file.write(bytes, offset, bytes.length - offset, offset);
-    if (bytesWritten === 0) throw new Error(`could not finish writing ${name}`);
-    offset += bytesWritten;
+/** Refuse a file that isn't there, isn't a regular file, can't be written, or isn't at version `expected`. */
+async function assertVersion(target: string, name: string, expected: string): Promise<void> {
+  let file: FileHandle;
+  try {
+    // Opened for writing too: the rename would replace even a read-only file.
+    file = await openRegular(target, name, constants.O_RDWR);
+  } catch (error) {
+    if (errorCode(error) === "ENOENT") throw new ConflictError(`${name} is no longer there`);
+    throw error;
   }
+  try {
+    if (versionOf(await file.readFile()) !== expected) throw new ConflictError(`${name} changed since it was read`);
+  } finally {
+    await file.close();
+  }
+}
+
+/**
+ * Copy a file for its permissions, which the new contents then keep. A clone
+ * keeps what a Mac holds beside a file too (Finder tags), where the disk can.
+ */
+async function copyWithAttributes(from: string, to: string): Promise<void> {
+  await copyFile(from, to, constants.COPYFILE_FICLONE_FORCE).catch(() => copyFile(from, to));
+}
+
+/** How long to wait before each new try at a file another program is holding: about a second in all. */
+const HELD_DELAYS_MS = [10, 40, 150, 300, 500];
+
+/**
+ * Runs `replace`, again after a pause while it fails because another program
+ * has the file open. Windows refuses to rename over such a file, and virus
+ * scanners, indexers and sync clients open one for a moment after each change.
+ */
+export async function retryWhileHeld(replace: () => Promise<void>, delays: readonly number[] = HELD_DELAYS_MS): Promise<void> {
+  for (const delay of delays) {
+    try {
+      return await replace();
+    } catch (error) {
+      if (!["EPERM", "EACCES", "EBUSY"].includes(errorCode(error) ?? "")) throw error;
+      await new Promise((resolve) => setTimeout(resolve, delay));
+    }
+  }
+  return replace();
 }
 
 export interface NodeFs extends ScribeFs {
@@ -184,34 +227,27 @@ export function makeNodeFs(root: string, options: NodeFsOptions = {}): NodeFs {
       return versionOf(bytes);
     }
 
-    if (typeof opts.expected === "string") {
-      let file: FileHandle;
-      try {
-        file = await openRegular(target, name, constants.O_RDWR);
-      } catch (error) {
-        if (errorCode(error) === "ENOENT") throw new ConflictError(`${name} is no longer there`);
-        throw error;
-      }
-      try {
-        // One descriptor for the check and the write: nothing can be swapped in between.
-        if (versionOf(await file.readFile()) !== opts.expected) throw new ConflictError(`${name} changed since it was read`);
-        await file.truncate(0);
-        await writeAll(file, bytes, name);
-        return versionOf(bytes);
-      } finally {
-        await file.close();
-      }
-    }
-
-    const temporary = join(dir, `.${name}.${process.pid}-${randomUUID()}.tmp`);
+    const { expected } = opts;
+    if (expected !== undefined) await assertVersion(target, name, expected);
+    // Not named after the file, whose own name may be as long as the disk allows.
+    const temporary = join(dir, `.scribe-${randomUUID()}.tmp`);
     let file: FileHandle | undefined;
     try {
-      file = await openRegular(temporary, name, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL, 0o666);
+      if (expected !== undefined) await copyWithAttributes(target, temporary);
+      const create = expected === undefined ? constants.O_CREAT | constants.O_EXCL : constants.O_TRUNC;
+      file = await openRegular(temporary, name, constants.O_WRONLY | create, 0o666);
       await file.writeFile(bytes);
+      // On the disk before the name is: a power cut must not leave the name on an empty file.
+      await file.sync();
       await file.close();
       file = undefined;
-      // rename replaces a destination symlink instead of following it.
-      await rename(temporary, target);
+      const replace = async (): Promise<void> => {
+        // Again, now that nothing slow is left to do: another process may have written meanwhile.
+        if (expected !== undefined) await assertVersion(target, name, expected);
+        // rename replaces a destination symlink instead of following it.
+        await rename(temporary, target);
+      };
+      await (process.platform === "win32" ? retryWhileHeld(replace) : replace());
       return versionOf(bytes);
     } finally {
       await file?.close();
@@ -233,11 +269,11 @@ export function makeNodeFs(root: string, options: NodeFsOptions = {}): NodeFs {
     },
 
     writeText(path, text, opts) {
-      return write(path, Buffer.from(text, "utf8"), opts);
+      return serial(() => write(path, Buffer.from(text, "utf8"), opts));
     },
 
     writeBytes(path, bytes, opts) {
-      return write(path, bytes, opts);
+      return serial(() => write(path, bytes, opts));
     },
 
     async list(dirPath) {
@@ -279,26 +315,30 @@ export function makeNodeFs(root: string, options: NodeFsOptions = {}): NodeFs {
       await directory(pathSegments(dirPath, pathOptions), true);
     },
 
-    async move(from, to) {
-      const source = fileSegments(from, pathOptions);
-      const destination = fileSegments(to, pathOptions);
-      const fromDir = await directory(source.parents, false);
-      // A missing folder means a missing file: lstat says so the way rename would.
-      const sourcePath = join(fromDir ?? join(root, ...source.parents), source.name);
-      if (!(await lstat(sourcePath)).isFile()) throw new UnsafePathError(`${source.name} is not a regular file`);
-      const toDir = (await directory(destination.parents, true))!;
-      await rename(sourcePath, join(toDir, destination.name));
+    move(from, to) {
+      return serial(async () => {
+        const source = fileSegments(from, pathOptions);
+        const destination = fileSegments(to, pathOptions);
+        const fromDir = await directory(source.parents, false);
+        // A missing folder means a missing file: lstat says so the way rename would.
+        const sourcePath = join(fromDir ?? join(root, ...source.parents), source.name);
+        if (!(await lstat(sourcePath)).isFile()) throw new UnsafePathError(`${source.name} is not a regular file`);
+        const toDir = (await directory(destination.parents, true))!;
+        await rename(sourcePath, join(toDir, destination.name));
+      });
     },
 
-    async remove(path) {
-      const { parents, name } = fileSegments(path, pathOptions);
-      const dir = await directory(parents, false);
-      if (dir === null) return;
-      try {
-        await unlink(join(dir, name));
-      } catch (error) {
-        if (errorCode(error) !== "ENOENT") throw error;
-      }
+    remove(path) {
+      return serial(async () => {
+        const { parents, name } = fileSegments(path, pathOptions);
+        const dir = await directory(parents, false);
+        if (dir === null) return;
+        try {
+          await unlink(join(dir, name));
+        } catch (error) {
+          if (errorCode(error) !== "ENOENT") throw error;
+        }
+      });
     },
 
     describe(path) {

@@ -7,6 +7,7 @@
  * (uncounted, as another device's requests would be).
  */
 import { recordKeyFor } from "../../src/platform/atproto-fs.ts";
+import { INLINE_TEXT_LIMIT } from "../../src/platform/nsid.ts";
 import {
   RecordExistsError,
   RecordMissingError,
@@ -29,7 +30,9 @@ export interface FakeSpace extends SpaceRecords {
   failNext(operation: SpaceOperation, error: Error): void;
   /** Every stored record by full path, sorted, for assertions. */
   snapshot(): Array<{ path: string; cid: string; record: FileRecord }>;
-  /** Writes from another device: same key scheme, no counted calls. */
+  /** Let the next `create` or `put` land, then throw `error`: the reply was lost on its way back. */
+  loseReply(operation: "create" | "put", error: Error): void;
+  /** Writes from another device: same key scheme, blobs past the inline limit, no counted calls. */
   otherDevice: {
     writeText(path: string, text: string): Promise<string>;
     makeDir(path: string): Promise<string>;
@@ -44,6 +47,7 @@ export function makeFakeSpace(): FakeSpace {
   const blobs = new Map<string, Uint8Array>();
   let counter = 0;
   const failures = new Map<SpaceOperation, Error>();
+  const lostReplies = new Map<SpaceOperation, Error>();
 
   const operations: SpaceOperation[] = ["listAll", "get", "create", "put", "delete", "applyWrites", "uploadBlob", "getBlob", "deleteSpace"];
   const calls = Object.fromEntries(operations.map((op) => [op, 0])) as Record<SpaceOperation, number>;
@@ -55,6 +59,20 @@ export function makeFakeSpace(): FakeSpace {
       failures.delete(operation);
       throw failure;
     }
+  }
+
+  /** Throw in place of the reply to a write that landed, when a test asked for that. */
+  function reply(operation: SpaceOperation, cid: string): string {
+    const lost = lostReplies.get(operation);
+    lostReplies.delete(operation);
+    if (lost) throw lost;
+    return cid;
+  }
+
+  function storeBlob(bytes: Uint8Array): BlobRef {
+    const ref = `blob${++counter}`;
+    blobs.set(ref, new Uint8Array(bytes));
+    return { $type: "blob", ref, size: bytes.length };
   }
 
   const freshCid = (): string => `bafyfake${++counter}`;
@@ -79,6 +97,9 @@ export function makeFakeSpace(): FakeSpace {
     failNext(operation, error) {
       failures.set(operation, error);
     },
+    loseReply(operation, error) {
+      lostReplies.set(operation, error);
+    },
     snapshot() {
       return [...records.values()]
         .map(({ cid, value }) => ({ path: value.path, cid, record: copy(value) }))
@@ -100,11 +121,11 @@ export function makeFakeSpace(): FakeSpace {
     async create(rkey, value) {
       call("create");
       if (records.has(rkey)) throw new RecordExistsError(rkey);
-      return store(rkey, value);
+      return reply("create", store(rkey, value));
     },
     async put(rkey, value) {
       call("put");
-      return store(rkey, value);
+      return reply("put", store(rkey, value));
     },
     async delete(rkey) {
       call("delete");
@@ -126,9 +147,7 @@ export function makeFakeSpace(): FakeSpace {
     },
     async uploadBlob(bytes) {
       call("uploadBlob");
-      const ref = `blob${++counter}`;
-      blobs.set(ref, new Uint8Array(bytes));
-      return { $type: "blob", ref, size: bytes.length };
+      return storeBlob(bytes);
     },
     async getBlob(ref: BlobRef) {
       call("getBlob");
@@ -145,8 +164,9 @@ export function makeFakeSpace(): FakeSpace {
 
     otherDevice: {
       async writeText(path, text) {
-        const size = new TextEncoder().encode(text).length;
-        return store(await recordKeyFor(path), { path, text, size, modifiedAt: new Date().toISOString() });
+        const bytes = new TextEncoder().encode(text);
+        const content = bytes.length > INLINE_TEXT_LIMIT ? { blob: storeBlob(bytes) } : { text };
+        return store(await recordKeyFor(path), { path, ...content, size: bytes.length, modifiedAt: new Date().toISOString() });
       },
       async makeDir(path) {
         return store(await recordKeyFor(path), { path, dir: true, size: 0, modifiedAt: new Date().toISOString() });

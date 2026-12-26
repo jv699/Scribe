@@ -3,21 +3,21 @@
  * Behavior lives in the controller; this file only lays it out.
  */
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
-import Markdown, { type Components } from "react-markdown";
-import remarkGfm from "remark-gfm";
 import { ASK_USER_TOOL_NAME, parseAskResult, type AskQuestion } from "@scribe/core/agent/ask.ts";
 import { toolCallIds } from "@scribe/core/agent/loop.ts";
 import type { CompletionItem } from "@scribe/core/completions.ts";
 import { formatDollars, formatTokenCount } from "@scribe/core/format.ts";
+import { cutOffNote, type CutOff } from "@scribe/core/provider/finish.ts";
 import { REASONING_EFFORTS, type ReasoningEffort } from "@scribe/core/provider/types.ts";
-import type { ChatController, ChatItem } from "@scribe/core/chat/controller.ts";
+import type { ChatController } from "@scribe/core/chat/controller.ts";
+import type { TranscriptItem } from "@scribe/core/chat/recorder.ts";
 import { activeCompletion, applyCompletion, type ActiveCompletion } from "@scribe/core/chat/completion.ts";
 import { CopyButton } from "./CopyButton.tsx";
+import { Prose } from "./Prose.tsx";
 
 export interface ChatProps {
   chat: ChatController;
   title: string;
-  model: string;
   /** Shown while the conversation is empty. */
   emptyHint?: string;
   /** Shown in the prompt's place when no turn can run (no model, no key): the conversation stays readable. */
@@ -26,20 +26,27 @@ export interface ChatProps {
   actions?: ReactNode;
 }
 
-export function Chat({ chat, title, model, emptyHint, blocked, actions }: ChatProps) {
+/** The line above a conversation. Also shown without one, when it couldn't be loaded. */
+export function ChatHeader({ title, model, actions }: { title: string; model?: string; actions?: ReactNode }) {
+  return (
+    <div className="chat-header">
+      <span className="chat-title">{title}</span>
+      <span className="chat-side">
+        {model && <span className="chat-model">{model}</span>}
+        {actions}
+      </span>
+    </div>
+  );
+}
+
+export function Chat({ chat, title, emptyHint, blocked, actions }: ChatProps) {
   useSyncExternalStore(chat.subscribe, chat.getVersion);
   const rows = chat.rows();
   const askIds = toolCallIds(chat.messages, ASK_USER_TOOL_NAME);
 
   return (
     <section className="chat">
-      <div className="chat-header">
-        <span className="chat-title">{title}</span>
-        <span className="chat-side">
-          <span className="chat-model">{modelLine(chat, model)}</span>
-          {actions}
-        </span>
-      </div>
+      <ChatHeader title={title} model={modelLine(chat)} actions={actions} />
       <Transcript chat={chat} rows={rows} askIds={askIds} emptyHint={emptyHint} />
       {chat.queued.length > 0 && (
         <p className="queued muted">
@@ -47,6 +54,16 @@ export function Chat({ chat, title, model, emptyHint, blocked, actions }: ChatPr
           {chat.queued.length > 1 ? ` (+${chat.queued.length - 1} more)` : ""}
           {chat.question ? "" : " · ↑ to edit"}
         </p>
+      )}
+      {chat.changedElsewhere && chat.ended === null && (
+        <div className="panel chat-dialog">
+          <p>Reload this conversation to go on.</p>
+          <div className="buttons">
+            <button type="button" onClick={() => void chat.reload()}>
+              Reload conversation
+            </button>
+          </div>
+        </div>
       )}
       {chat.dialog?.kind === "confirm-clear" && (
         <div className="panel chat-dialog" role="dialog" aria-label="Clear this conversation?">
@@ -66,14 +83,30 @@ export function Chat({ chat, title, model, emptyHint, blocked, actions }: ChatPr
       {chat.dialog?.kind === "effort" && (
         <EffortDialog chat={chat} current={chat.dialog.current} />
       )}
+      {chat.ended !== null && <Ended why={chat.ended} draft={chat.draft} />}
       {chat.question ? (
         <AskPanel key={chat.questionId} chat={chat} question={chat.question} />
-      ) : blocked ? (
+      ) : chat.ended !== null ? null : blocked ? (
         blocked
       ) : (
         <Prompt chat={chat} />
       )}
     </section>
+  );
+}
+
+/** In the prompt's place once the conversation can't go on: why, and what was typed but never sent. */
+function Ended({ why, draft }: { why: string; draft: string }) {
+  return (
+    <div className="panel">
+      <p>{why}</p>
+      {draft !== "" && (
+        <div className="field">
+          <label htmlFor="unsent">Not sent</label>
+          <textarea id="unsent" readOnly rows={3} value={draft} />
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -103,8 +136,10 @@ function EffortDialog({ chat, current }: { chat: ChatController; current: Reason
   );
 }
 
-function modelLine(chat: ChatController, model: string): string {
-  const parts = [chat.modelInfo?.name ?? model];
+/** The model answering this chat, its effort, and what it has used; no name while none is chosen. */
+function modelLine(chat: ChatController): string {
+  const model = chat.modelInfo?.name ?? chat.model;
+  const parts = model ? [model] : [];
   if (chat.effort) parts.push(`${chat.effort} effort`);
   const usage = chat.lastUsage;
   if (usage) {
@@ -114,8 +149,8 @@ function modelLine(chat: ChatController, model: string): string {
         ? `${formatTokenCount(usage.totalTokens)}/${formatTokenCount(context)} ctx (${Math.min(100, Math.round((usage.totalTokens / context) * 100))}%)`
         : `${formatTokenCount(usage.totalTokens)} tokens`,
     );
-    if (chat.cost > 0) parts.push(formatDollars(chat.cost));
   }
+  if (chat.cost > 0) parts.push(formatDollars(chat.cost));
   return parts.join("  |  ");
 }
 
@@ -126,7 +161,7 @@ function Transcript({
   emptyHint,
 }: {
   chat: ChatController;
-  rows: ChatItem[];
+  rows: TranscriptItem[];
   askIds: Set<string>;
   emptyHint: string | undefined;
 }) {
@@ -174,7 +209,7 @@ function Transcript({
 /** Stable keys: a row's object identity, numbered on first sight. */
 const keys = new WeakMap<object, number>();
 let nextKey = 0;
-function rowKey(row: ChatItem, index: number): string | number {
+function rowKey(row: TranscriptItem, index: number): string | number {
   const target = row.kind === "message" ? row.message : row.kind === "activity" ? row.activity : null;
   if (!target) return `notice-${index}`;
   let key = keys.get(target);
@@ -194,7 +229,7 @@ function Row({
   showThinking,
   streaming,
 }: {
-  row: ChatItem;
+  row: TranscriptItem;
   askIds: Set<string>;
   showThinking: boolean;
   streaming: boolean;
@@ -214,7 +249,7 @@ function Row({
   }
   const message = row.message;
   if (message.role === "user") return <UserRow content={message.content} />;
-  if (message.role === "assistant") return <AssistantRow content={message.content} streaming={streaming} />;
+  if (message.role === "assistant") return <AssistantRow content={message.content} cutOff={message.cutOff} streaming={streaming} />;
   if (message.role === "tool" && message.tool_call_id && askIds.has(message.tool_call_id)) return <AnswerRow content={message.content} />;
   return null;
 }
@@ -223,23 +258,21 @@ const UserRow = memo(function UserRow({ content }: { content: string }) {
   return <div className="msg user">{content}</div>;
 });
 
-/**
- * Model text never loads anything by itself: an image is shown as its alt
- * text, because a reply steered by text it read (a source, a shared
- * campaign) could otherwise send conversation content out in an image URL.
- */
-export const MARKDOWN_COMPONENTS: Components = {
-  img: ({ alt }) => <span className="muted">[image{alt ? `: ${alt}` : ""}]</span>,
-};
-
 /** A reply, and once it is all there, what can be done with it. Copying takes the markdown the model wrote. */
-const AssistantRow = memo(function AssistantRow({ content, streaming }: { content: string; streaming: boolean }) {
+const AssistantRow = memo(function AssistantRow({
+  content,
+  cutOff,
+  streaming,
+}: {
+  content: string;
+  cutOff: CutOff | undefined;
+  streaming: boolean;
+}) {
   if (content.trim() === "") return null;
   return (
     <div className="msg assistant">
-      <Markdown remarkPlugins={[remarkGfm]} components={MARKDOWN_COMPONENTS}>
-        {content}
-      </Markdown>
+      <Prose>{content}</Prose>
+      {cutOff && <p className="error">{cutOffNote(cutOff)}</p>}
       {!streaming && (
         <div className="msg-actions">
           <CopyButton text={content} label="Copy reply as markdown" />
@@ -290,6 +323,9 @@ const ActivityRow = memo(function ActivityRow({
   );
 });
 
+/** How soon the second Escape must follow the first to interrupt a reply, as in the terminal app. */
+const DOUBLE_PRESS_MS = 750;
+
 function Prompt({ chat }: { chat: ChatController }) {
   const input = useRef<HTMLTextAreaElement>(null);
   const [cursor, setCursor] = useState(0);
@@ -319,7 +355,22 @@ function Prompt({ chat }: { chat: ChatController }) {
     // Keyed on the trigger and query only: the item list depends on nothing else.
   }, [activeKey]);
 
-  useEffect(() => input.current?.focus(), []);
+  // At the end of what is there already, typed before the chat was last left.
+  useEffect(() => {
+    const el = input.current;
+    if (!el) return;
+    el.focus();
+    el.setSelectionRange(el.value.length, el.value.length);
+    setCursor(el.value.length);
+  }, []);
+
+  /** Escape was pressed once while Scribe was replying. */
+  const [escaped, setEscaped] = useState(false);
+  useEffect(() => {
+    if (!escaped) return;
+    const timer = setTimeout(() => setEscaped(false), DOUBLE_PRESS_MS);
+    return () => clearTimeout(timer);
+  }, [escaped]);
 
   const pick = (item: CompletionItem, completion: ActiveCompletion) => {
     const next = applyCompletion(chat.draft, completion, item);
@@ -355,6 +406,13 @@ function Prompt({ chat }: { chat: ChatController }) {
         return;
       }
     }
+    // A held key isn't a second press, and Escape may belong to an input method.
+    if (event.key === "Escape" && !event.repeat && !event.nativeEvent.isComposing) {
+      setEscaped(!escaped && chat.interruptible);
+      if (escaped) chat.interrupt();
+      return;
+    }
+    if (escaped && !event.repeat) setEscaped(false);
     if (event.key === "ArrowUp" && chat.draft === "" && chat.queued.length > 0) {
       event.preventDefault();
       chat.editQueue();
@@ -400,7 +458,26 @@ function Prompt({ chat }: { chat: ChatController }) {
         onKeyDown={onKeyDown}
         rows={3}
       />
-      <p className="hint">Enter sends · Shift+Enter for a new line</p>
+      <div className="prompt-foot">
+        <p className="hint">
+          {escaped && chat.interruptible
+            ? "Press Escape again to interrupt"
+            : `Enter sends · Shift+Enter for a new line${chat.interruptible ? " · Esc twice to interrupt" : ""}`}
+        </p>
+        {(chat.interruptible || chat.stopping) && (
+          <button
+            type="button"
+            className="ghost"
+            disabled={chat.stopping}
+            onClick={() => {
+              chat.interrupt();
+              input.current?.focus();
+            }}
+          >
+            {chat.stopping ? "Stopping…" : "Stop"}
+          </button>
+        )}
+      </div>
     </div>
   );
 }

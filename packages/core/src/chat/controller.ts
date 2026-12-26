@@ -1,10 +1,10 @@
 /**
  * A chat's behavior, with no UI: a state machine both apps' chats render (the
  * terminal's `screens/chat.ts`, the web's `ui/Chat.tsx`). It owns the
- * conversation (`messages`, mirrored from `runAgent` by reference), the
- * UI-only rows (activities and notices), the prompt draft, the queue of
- * messages sent mid-turn, the open question, and the slash commands. A view
- * subscribes, shows what it finds here, and calls back what the user does.
+ * conversation and what its transcript shows (a `TranscriptRecorder`), the
+ * prompt draft, the queue of messages sent mid-turn, the open question, and the
+ * slash commands. A view subscribes, shows what it finds here, and calls back
+ * what the user does.
  *
  * What leaving mid-turn does is the host's choice (`finishAfterLeaving`). By
  * default the turn is stopped, what it had done is saved, and any tool call it
@@ -18,19 +18,21 @@ import {
   runAgent,
   type AgentTool,
 } from "../agent/loop.ts";
-import { toolLabel, toolPastLabel } from "../agent/tools/index.ts";
-import { ASK_USER_TOOL_NAME, type AskAnswer, type AskChannel, type AskQuestion } from "../agent/ask.ts";
+import type { AskAnswer, AskChannel, AskQuestion } from "../agent/ask.ts";
 import type { ChatCommand, ChatCommandContext } from "../commands.ts";
 import type { CompletionSource } from "../completions.ts";
 import { errorMessage } from "../format.ts";
+import { isConflict } from "../platform/fs.ts";
 import { errorFields, log, since } from "../platform/logger.ts";
 import { tokenPrices, usageCost } from "../provider/pricing.ts";
 import type { ChatMessage, ChatProvider, ModelInfo, ReasoningEffort, UsageInfo } from "../provider/types.ts";
+import { TranscriptRecorder, type TranscriptItem } from "./recorder.ts";
 
 export type ChatState = "idle" | "working" | "awaiting-answer";
 
 export interface ChatLogStore {
   load(): Promise<ChatMessage[]>;
+  /** A `ConflictError` when the log isn't what this chat last loaded or saved. */
   save(messages: ChatMessage[]): Promise<void>;
 }
 
@@ -41,23 +43,28 @@ export interface ChatEffort {
   set(effort: ReasoningEffort | undefined): Promise<void>;
 }
 
+/** What one turn runs with; without `tools` it is a plain exchange. */
 export interface ChatTurnContext {
   systemPrompt?: string;
   tools?: AgentTool[];
 }
 
-/** Where the prompt's text lives, for a view whose own text field holds it. */
+/** Where a prompt's text is held: a view's own text field, or what keeps it while there is no chat. */
 export interface ChatDraft {
   get(): string;
   set(text: string): void;
 }
 
-export interface ChatControllerOptions {
+/** What answers a chat's turns. */
+export interface ChatModel {
   provider: ChatProvider;
-  systemPrompt?: string;
-  /** Non-empty tools run the agent loop; otherwise plain streaming. */
-  tools?: AgentTool[];
-  /** Reload mutable context just before each turn. */
+  /** The model's ID, for a view to show until `modelInfo` gives its name. */
+  model?: string;
+  modelInfo?: Promise<ModelInfo | undefined>;
+}
+
+export interface ChatControllerOptions extends ChatModel {
+  /** Called before every turn, so an edit to the campaign or the user's instructions counts from the next one. */
   loadTurnContext?: () => Promise<ChatTurnContext>;
   chatLog?: ChatLogStore;
   /** Must be the same channel the tools were given. */
@@ -67,11 +74,14 @@ export interface ChatControllerOptions {
   commands?: ChatCommand[];
   effort?: ChatEffort;
   showThinking?: boolean;
-  modelInfo?: Promise<ModelInfo | undefined>;
+  /** The conversation was cleared: let go of whatever outside the chat belonged to it. */
+  onClear?: () => void;
   /** `/back`. The owner decides what leaving means and calls `dispose`. */
   onBack?: () => void;
   /** Omitted, the controller holds the draft. */
   draft?: ChatDraft;
+  /** Where what was typed and not sent goes when the chat is left, and comes back from when it is opened again. */
+  unsent?: ChatDraft;
   /**
    * Let a turn in flight carry on after `dispose` and save what came of it,
    * rather than stopping it: for a host that outlives its chat screens.
@@ -81,25 +91,18 @@ export interface ChatControllerOptions {
   now?: () => number;
 }
 
-/** A UI-only row: never a `ChatMessage`, so it reaches neither the model nor the log. */
-export type ChatItem =
-  | { kind: "message"; message: ChatMessage }
-  | { kind: "activity"; activity: Activity }
-  | { kind: "notice"; text: string; tone: "muted" | "danger" };
-
-export interface Activity {
-  present: string;
-  past: string;
-  startedAt: number;
-  endedAt?: number;
-  /** The reasoning streamed under a "thinking" row. */
-  reasoning: string;
-  /** Shown only while it goes on: the row that follows it says what came of it. */
-  transient?: boolean;
-}
-
 /** A dialog the view must show; the controller waits for the matching call. */
 export type ChatDialog = { kind: "confirm-clear" } | { kind: "effort"; current: ReasoningEffort | undefined };
+
+const CHANGED_ELSEWHERE =
+  "This conversation was changed somewhere else (another window, tab or device), so what was said here since isn't saved. " +
+  "Copy anything you want to keep, then type /reload to see it as it is now.";
+
+/** Below a reply the user interrupted. */
+export const INTERRUPTED = "Interrupted. What should Scribe do next?";
+
+/** Where a turn's message came from. */
+type TurnOrigin = "prompt" | "command" | "queue";
 
 function draftHere(): ChatDraft {
   let text = "";
@@ -107,9 +110,9 @@ function draftHere(): ChatDraft {
 }
 
 export class ChatController {
-  readonly messages: ChatMessage[] = [];
-  /** Messages and UI rows in the order they appeared. Message rows may hold messages since dropped: see `rows`. */
-  private items: ChatItem[] = [];
+  private readonly transcript: TranscriptRecorder;
+  /** The conversation, by reference to the messages a turn in flight is writing. */
+  readonly messages: ChatMessage[];
   queued: string[] = [];
   state: ChatState = "idle";
   question: AskQuestion | null = null;
@@ -118,16 +121,32 @@ export class ChatController {
   dialog: ChatDialog | null = null;
   showThinking: boolean;
   modelInfo: ModelInfo | undefined;
+  private using: ChatModel;
+  /** Replies of the model in use that ended before its prices were known; null once they are. */
+  private uncosted: UsageInfo[] | null = null;
+  /** Set mid-turn: a turn ends on the model it began with. */
+  private nextModel: ChatModel | null = null;
+  /** The latest request's, which says how full the context is; null for a conversation nothing was asked in yet. */
   lastUsage: UsageInfo | null = null;
   cost = 0;
-  readonly commands: ChatCommand[];
+  /**
+   * The saved conversation was changed somewhere else, so nothing said here is
+   * saved until `reload`, and nothing more can be said.
+   */
+  changedElsewhere = false;
+  /** Why nothing more can be said or saved here, once `end` was called. What is here stays to be read and copied. */
+  ended: string | null = null;
 
+  private readonly builtInAndOwn: ChatCommand[];
   private readonly prompt: ChatDraft;
   private busy = false;
-  private preparingPrompt = false;
+  /** The message whose turn is being prepared: not in the conversation yet. */
+  private preparing: { text: string; origin: TurnOrigin } | null = null;
   private disposed = false;
-  private live: Activity | null = null;
-  private thinking = false;
+  /** There is a turn to interrupt: not once it is over and only being saved. */
+  private running = false;
+  /** The turn was interrupted, and ends once the tool it is running, if any, returns. */
+  stopping = false;
   private answerQuestion: ((answer: AskAnswer | null) => void) | null = null;
   private detachAsk: (() => void) | undefined;
   private abort: AbortController | null = null;
@@ -139,14 +158,20 @@ export class ChatController {
   private lastSave: Promise<void> = Promise.resolve();
   private listeners = new Set<() => void>();
   private version = 0;
-  private readonly now: () => number;
 
   constructor(private readonly options: ChatControllerOptions) {
-    this.now = options.now ?? Date.now;
+    this.transcript = new TranscriptRecorder({
+      onChange: () => this.changed(),
+      labels: { thinking: "Scribe is thinking", writing: "Scribe is writing" },
+      ...(options.now ? { now: options.now } : {}),
+    });
+    this.messages = this.transcript.messages;
     this.prompt = options.draft ?? draftHere();
+    const unsent = options.unsent?.get();
+    if (unsent) this.prompt.set(unsent);
     this.showThinking = options.showThinking ?? true;
     const effort = options.effort;
-    this.commands = [
+    this.builtInAndOwn = [
       { name: "clear", description: "Start this conversation over", run: () => this.openDialog({ kind: "confirm-clear" }) },
       { name: "back", description: "Leave the chat", whileBusy: true, run: () => options.onBack?.() },
       ...(effort
@@ -155,22 +180,80 @@ export class ChatController {
       ...(options.commands ?? []),
     ];
     this.detachAsk = options.ask?.attach((question) => this.presentQuestion(question));
-    void options.modelInfo?.then((info) => {
+    this.using = options;
+    this.loadModelInfo();
+  }
+
+  /** The model in use, by ID. */
+  get model(): string | undefined {
+    return this.using.model;
+  }
+
+  /** Answer with another model from the next turn on. */
+  setModel(model: ChatModel): void {
+    if (this.busy) {
+      this.nextModel = model;
+      return;
+    }
+    this.nextModel = null;
+    this.using = model;
+    this.modelInfo = undefined;
+    this.loadModelInfo();
+    this.changed();
+  }
+
+  private loadModelInfo(): void {
+    const { using } = this;
+    const waiting: UsageInfo[] = [];
+    this.uncosted = using.modelInfo ? waiting : null;
+    void using.modelInfo?.then((info) => {
       if (this.disposed) return;
-      this.modelInfo = info;
+      // Even when another model has taken over since: these are this one's.
+      for (const usage of waiting) this.addCost(info, usage);
+      if (this.using === using) {
+        this.modelInfo = info;
+        this.uncosted = null;
+      }
       this.changed();
     });
+  }
+
+  private endTurn(): void {
+    this.busy = false;
+    this.running = false;
+    this.stopping = false;
+    if (this.nextModel) this.setModel(this.nextModel);
   }
 
   /** Load the saved conversation. Call once, before showing the chat. */
   async start(): Promise<void> {
     if (!this.options.chatLog) return;
     const saved = await this.options.chatLog.load();
-    if (this.disposed) return;
-    this.messages.push(...saved);
+    if (!this.disposed) this.show(saved);
+  }
+
+  /** Replace what is here with the conversation as it is saved now. The draft stays. */
+  async reload(): Promise<void> {
+    if (!this.options.chatLog) return;
+    if (this.busy) {
+      this.refuseBusy("reload");
+      return;
+    }
+    let saved: ChatMessage[];
+    try {
+      saved = await this.options.chatLog.load();
+    } catch (error) {
+      this.notice(`Couldn't reload this conversation: ${errorMessage(error)}`, "danger");
+      return;
+    }
+    if (!this.disposed) this.show(saved);
+  }
+
+  private show(saved: ChatMessage[]): void {
     this.logged = JSON.stringify(saved);
-    for (const message of saved) this.items.push({ kind: "message", message });
-    this.changed();
+    this.lastUsage = null;
+    this.changedElsewhere = false;
+    this.transcript.replace(saved);
   }
 
   // ── Subscription (React's useSyncExternalStore) ──
@@ -190,13 +273,26 @@ export class ChatController {
   }
 
   /** What the transcript shows, in order: the dropped messages of a failed turn left out. */
-  rows(): ChatItem[] {
-    const present = new Set(this.messages);
-    return this.items.filter((item) => item.kind !== "message" || present.has(item.message));
+  rows(): TranscriptItem[] {
+    return this.transcript.rows();
   }
 
   get isBusy(): boolean {
     return this.busy;
+  }
+
+  /** Whether there is anything here that is saved nowhere: a turn running, text in the prompt, or messages its log doesn't hold. */
+  get unsaved(): boolean {
+    return this.busy || this.draft !== "" || JSON.stringify(this.messages) !== this.logged;
+  }
+
+  /**
+   * Whether loading the saved conversation again would show all there is here:
+   * nothing unsaved, and no notice at the end (a turn that failed says so only
+   * there).
+   */
+  get settled(): boolean {
+    return !this.unsaved && !this.transcript.endsInNotice;
   }
 
   /** Whether a reply is still being written, so a view can hold back what needs all of it. */
@@ -207,6 +303,13 @@ export class ChatController {
 
   get effort(): ReasoningEffort | undefined {
     return this.options.effort?.get();
+  }
+
+  /** The slash commands that can be used now. */
+  get commands(): ChatCommand[] {
+    if (!this.changedElsewhere) return this.builtInAndOwn;
+    const reload = { name: "reload", description: "See this conversation as it is now", run: () => this.reload() };
+    return [reload, ...this.builtInAndOwn];
   }
 
   /** The slash commands as a completion source, then the screen's own sources. */
@@ -245,7 +348,11 @@ export class ChatController {
    */
   send(): void {
     const text = this.draft.trim();
-    if (text === "" || this.preparingPrompt) return;
+    if (text === "" || this.preparing?.origin === "prompt") return;
+    if (this.ended !== null) {
+      this.notice(this.ended, "danger");
+      return;
+    }
     const command = /^\/(\S+)$/.exec(text) && this.commands.find((c) => `/${c.name}` === text);
     if (command) {
       this.setDraft("");
@@ -257,7 +364,29 @@ export class ChatController {
       this.setDraft("");
       return;
     }
-    void this.submit(text, "prompt");
+    if (this.changedElsewhere) this.sayChangedElsewhere();
+    else void this.submit(text, "prompt");
+  }
+
+  /** Whether `interrupt` would stop something now. */
+  get interruptible(): boolean {
+    return this.running && !this.stopping && !this.disposed && this.ended === null;
+  }
+
+  /**
+   * Stop the turn in flight and stay in the chat. What it has done is kept and
+   * saved; a tool already running finishes, and nothing after it runs. What
+   * was queued comes back to the prompt, since it was written for a reply that
+   * won't come. What is sent from here on goes out once the turn has ended.
+   */
+  interrupt(): void {
+    if (!this.interruptible) return;
+    this.stopping = true;
+    this.editQueue();
+    // Before the question goes, so the turn doesn't carry on without an answer.
+    this.abort?.abort(new Error(INTERRUPTED));
+    this.answer(null);
+    this.changed();
   }
 
   /** Up on an empty prompt: queued messages come back for editing. Returns whether it took any. */
@@ -276,6 +405,12 @@ export class ChatController {
     return text;
   }
 
+  /** All that was typed and not sent, in that order. A prompt's text stays in the draft until its turn is prepared. */
+  private get typed(): string {
+    const preparing = this.preparing?.origin === "queue" ? [this.preparing.text] : [];
+    return [...preparing, ...this.queued, this.draft].filter((text) => text.trim() !== "").join("\n\n");
+  }
+
   /** Text back into the prompt beside any draft: ahead of it unless the draft is older. */
   private restoreToPrompt(text: string, draftFirst = false): void {
     const draft = this.draft.trim();
@@ -286,7 +421,7 @@ export class ChatController {
 
   private presentQuestion(question: AskQuestion): Promise<AskAnswer | null> {
     return new Promise((resolve) => {
-      this.endActivity();
+      this.transcript.endActivity();
       this.question = question;
       this.questionId++;
       this.answerQuestion = (answer) => {
@@ -309,7 +444,9 @@ export class ChatController {
   private readonly commandContext: ChatCommandContext = {
     send: (text) => {
       if (this.disposed) return;
-      if (this.busy) this.refuseBusy("send that");
+      if (this.ended !== null) this.notice(this.ended, "danger");
+      else if (this.busy) this.refuseBusy("send that");
+      else if (this.changedElsewhere) this.sayChangedElsewhere();
       else void this.submit(text, "command");
     },
     notice: (text, tone) => this.notice(text, tone),
@@ -345,18 +482,32 @@ export class ChatController {
   /** The clear confirmation's Clear: the saved history goes too. */
   clearConversation(): void {
     this.dialog = null;
-    this.messages.length = 0;
-    this.items = [];
-    this.live = null;
-    this.thinking = false;
-    this.changed();
+    // A view may leave the prompt usable under the question. The turn would
+    // bring back what was cleared: its messages, and the plan it saves or opens.
+    if (this.busy) {
+      this.refuseBusy("clear");
+      this.changed();
+      return;
+    }
+    // It would delete messages this chat has never shown.
+    if (this.changedElsewhere) {
+      this.sayChangedElsewhere();
+      this.changed();
+      return;
+    }
+    this.lastUsage = null;
+    this.options.onClear?.();
+    this.transcript.replace([]);
     void this.save().catch((error) => this.saveFailed(error));
   }
 
-  /** Save the conversation, if it has a log that doesn't hold it already: on the web every save is a network write. */
+  /**
+   * Save the conversation, if it has a log that doesn't hold it already (on the
+   * web every save is a network write) and that is still the one seen here.
+   */
   private save(conversation: ChatMessage[] = this.messages): Promise<void> {
     const serialized = JSON.stringify(conversation);
-    if (!this.options.chatLog || serialized === this.logged) return Promise.resolve();
+    if (!this.options.chatLog || this.changedElsewhere || this.ended !== null || serialized === this.logged) return Promise.resolve();
     const before = this.logged;
     this.logged = serialized;
     this.lastSave = this.write(this.options.chatLog, conversation).catch((error) => {
@@ -377,16 +528,6 @@ export class ChatController {
       log("chat.save-failed", { ...about, ms: since(started), ...errorFields(error) });
       throw error;
     }
-  }
-
-  /**
-   * A turn that outlived the chat saves what it went on to do, unless the
-   * conversation was opened again and has saved since: that one wins.
-   */
-  private async saveAfterLeaving(): Promise<void> {
-    if (!this.options.chatLog) return;
-    await this.saved();
-    if (JSON.stringify(await this.options.chatLog.load()) === this.logged) await this.save();
   }
 
   /** The effort picker's choice. Never rejects: a failed save is a notice. */
@@ -412,89 +553,36 @@ export class ChatController {
   // ── Transcript rows ──
 
   notice(text: string, tone: "muted" | "danger" = "muted"): void {
-    if (this.disposed) return;
-    // The same notice hammered while it is still the last row is shown once.
-    const last = this.items[this.items.length - 1];
-    if (last?.kind === "notice" && last.text === text && last.tone === tone) return;
-    this.items.push({ kind: "notice", text, tone });
-    this.changed();
+    if (!this.disposed) this.transcript.notice(text, tone);
   }
 
   private refuseBusy(what: string): void {
     this.notice(`Can't ${what} while Scribe is working — wait for the reply.`);
   }
 
+  private sayChangedElsewhere(): void {
+    this.notice(CHANGED_ELSEWHERE, "danger");
+  }
+
   private saveFailed(error: unknown): void {
-    this.notice(`Couldn't save this conversation: ${errorMessage(error)}`, "danger");
-  }
-
-  private beginActivity(present: string, past: string, transient = false): void {
-    if (this.disposed) return;
-    this.endActivity();
-    this.live = { present, past, startedAt: this.now(), reasoning: "", ...(transient && { transient }) };
-    this.items.push({ kind: "activity", activity: this.live });
-    this.thinking = false;
-    this.changed();
-  }
-
-  private endActivity(): void {
-    const live = this.live;
-    if (live) {
-      live.endedAt = this.now();
-      if (live.transient) this.items = this.items.filter((item) => item.kind !== "activity" || item.activity !== live);
-      this.live = null;
-      this.changed();
+    if (isConflict(error)) {
+      this.changedElsewhere = true;
+      this.sayChangedElsewhere();
+      return;
     }
-    this.thinking = false;
-  }
-
-  private beginThinking(): void {
-    this.beginActivity("Scribe is thinking", "Thought");
-    this.thinking = true;
-  }
-
-  /** The model is writing a tool call, such as a whole plan to save: nothing else shows until it is done. */
-  private beginWriting(): void {
-    if (!this.live?.transient) this.beginActivity("Scribe is writing", "Wrote", true);
-  }
-
-  private appendReasoning(delta: string): void {
-    if (this.disposed) return;
-    if (!this.thinking) this.beginThinking();
-    if (!this.live) return;
-    this.live.reasoning += delta;
-    this.changed();
-  }
-
-  private appendStreamed(delta: string): void {
-    this.endActivity();
-    const last = this.messages[this.messages.length - 1];
-    if (last?.role === "assistant" && !last.tool_calls) {
-      if (last.content.trim() === "") this.showLast(last);
-      last.content += delta;
-    } else this.pushMessage({ role: "assistant", content: delta });
-    this.changed();
-  }
-
-  private pushMessage(message: ChatMessage): void {
-    this.messages.push(message);
-    this.items.push({ kind: "message", message });
-  }
-
-  /**
-   * A reply is announced empty, before the thinking that leads to it. Its row
-   * goes last once it has text, so the thought reads above its reply.
-   */
-  private showLast(message: ChatMessage): void {
-    const at = this.items.findLastIndex((item) => item.kind === "message" && item.message === message);
-    if (at >= 0) this.items.push(...this.items.splice(at, 1));
+    this.notice(`Couldn't save this conversation: ${errorMessage(error)}`, "danger");
   }
 
   private recordUsage(usage: UsageInfo): void {
     this.lastUsage = usage;
-    const prices = tokenPrices(this.modelInfo);
-    if (prices) this.cost += usageCost(prices, usage);
+    if (this.uncosted) this.uncosted.push(usage);
+    else this.addCost(this.modelInfo, usage);
     this.changed();
+  }
+
+  private addCost(info: ModelInfo | undefined, usage: UsageInfo): void {
+    const prices = tokenPrices(info);
+    if (prices) this.cost += usageCost(prices, usage);
   }
 
   private setState(state: ChatState): void {
@@ -508,7 +596,7 @@ export class ChatController {
    * A prompt turn clears the draft once it starts; command and queue turns
    * leave the draft alone. A queue turn that can't start goes back to the prompt.
    */
-  private submit(text: string, origin: "prompt" | "command" | "queue"): Promise<void> {
+  private submit(text: string, origin: TurnOrigin): Promise<void> {
     const turn = this.runTurn(text, origin);
     this.turn = turn;
     void turn.finally(() => {
@@ -517,9 +605,11 @@ export class ChatController {
     return turn;
   }
 
-  private async runTurn(text: string, origin: "prompt" | "command" | "queue"): Promise<void> {
+  private async runTurn(text: string, origin: TurnOrigin): Promise<void> {
     this.busy = true;
-    this.preparingPrompt = origin === "prompt";
+    this.running = true;
+    this.preparing = { text, origin };
+    const sent = this.draft;
     this.setState("working");
     const started = performance.now();
     // Both ends are logged: a turn that hangs has only the first.
@@ -527,121 +617,118 @@ export class ChatController {
     let turnContext: ChatTurnContext = {};
     try {
       turnContext = (await this.options.loadTurnContext?.()) ?? {};
+      if (this.ended !== null) throw new Error(this.ended);
+      if (this.stopping) throw new Error(INTERRUPTED);
     } catch (error) {
-      log("chat.turn-end", { outcome: "not-prepared", ms: since(started), ...errorFields(error) });
-      this.busy = false;
-      this.preparingPrompt = false;
+      const interrupted = this.stopping && this.ended === null;
+      log("chat.turn-end", { outcome: interrupted ? "interrupted" : "not-prepared", ms: since(started), ...(!interrupted && errorFields(error)) });
+      this.preparing = null;
+      this.endTurn();
       if (this.disposed) return;
       this.setState("idle");
       // It would fail again, so nothing queued is sent: it goes back to the prompt in typed order.
       const rest = this.takeQueue();
       if (origin === "queue") this.restoreToPrompt(rest === null ? text : `${text}\n\n${rest}`);
       else if (rest !== null) this.restoreToPrompt(rest, origin === "prompt");
-      this.notice(`Couldn't prepare this turn: ${errorMessage(error)}`, "danger");
+      if (interrupted) this.notice(INTERRUPTED);
+      else this.notice(`Couldn't prepare this turn: ${errorMessage(error)}`, "danger");
       return;
     }
-    this.preparingPrompt = false;
+    this.preparing = null;
     if (this.disposed) {
-      this.busy = false;
+      this.endTurn();
       return;
     }
-    if (origin === "prompt") this.setDraft("");
-    this.pushMessage({ role: "user", content: text });
-    const tools = turnContext.tools ?? this.options.tools;
-    const systemPrompt = turnContext.systemPrompt ?? this.options.systemPrompt;
-    const agentTools = tools && tools.length > 0 ? tools : null;
+    // Only what was sent goes: the prompt can be typed in while the turn is prepared.
+    if (origin === "prompt") this.setDraft(this.draft.startsWith(sent) ? this.draft.slice(sent.length).trimStart() : this.draft);
+    this.transcript.add({ role: "user", content: text });
+    const { tools = [], systemPrompt } = turnContext;
     const reasoningEffort = this.options.effort?.get();
-    if (!agentTools) this.pushMessage({ role: "assistant", content: "" });
     this.changed();
 
     const abort = new AbortController();
     this.abort = abort;
     let failed = false;
     try {
-      if (agentTools) {
-        const result = await runAgent(
-          {
-            provider: this.options.provider,
-            ...(systemPrompt !== undefined ? { systemPrompt } : {}),
-            tools: agentTools,
-            signal: abort.signal,
-            ...(reasoningEffort ? { reasoningEffort } : {}),
-            onText: (delta) => this.appendStreamed(delta),
-            onReasoning: (delta) => this.appendReasoning(delta),
-            // Same objects as the result's, so nothing is rebuilt at the end.
-            onMessage: (message) => {
-              this.pushMessage(message);
-              this.changed();
-              if (message.role === "assistant") this.beginThinking();
-            },
-            onToolCallDelta: () => this.beginWriting(),
-            onTool: (name) => {
-              // The question and its answer row already stand for ask_user.
-              if (name === ASK_USER_TOOL_NAME) this.endActivity();
-              else this.beginActivity(toolLabel(name), toolPastLabel(name));
-            },
-            onToolEnd: () => this.endActivity(),
-            onUsage: (usage) => this.recordUsage(usage),
-          },
-          this.messages.slice(),
-        );
-        this.messages.splice(0, this.messages.length, ...result.messages.filter((m) => m.role !== "system"));
-      } else {
-        const context: ChatMessage[] =
-          systemPrompt && systemPrompt.trim() !== "" ? [{ role: "system", content: systemPrompt }, ...this.messages] : this.messages;
-        this.beginThinking();
-        for await (const event of this.options.provider.streamChat(context, {
+      const result = await runAgent(
+        {
+          provider: this.using.provider,
+          ...(systemPrompt !== undefined ? { systemPrompt } : {}),
+          tools,
           signal: abort.signal,
           ...(reasoningEffort ? { reasoningEffort } : {}),
-        })) {
-          if (event.type === "text") this.appendStreamed(event.delta);
-          else if (event.type === "reasoning") {
-            const last = this.messages[this.messages.length - 1];
-            if (last?.role === "assistant") last.reasoning = (last.reasoning ?? "") + event.delta;
-            this.appendReasoning(event.delta);
-          } else if (event.type === "usage") this.recordUsage(event.usage);
-        }
-      }
+          ...this.transcript.hooks,
+          onUsage: (usage) => this.recordUsage(usage),
+        },
+        this.messages.slice(),
+      );
+      this.messages.splice(0, this.messages.length, ...result.messages.filter((m) => m.role !== "system"));
       log("chat.turn-end", { outcome: "done", ms: since(started), messages: this.messages.length });
     } catch (error) {
       failed = true;
-      if (abort.signal.aborted) log("chat.turn-end", { outcome: "stopped", ms: since(started) });
+      if (abort.signal.aborted) log("chat.turn-end", { outcome: this.stopping ? "interrupted" : "stopped", ms: since(started) });
       else log("chat.turn-end", { outcome: "failed", ms: since(started), ...errorFields(error) });
       dropUnfinishedAssistant(this.messages);
       answerUnfinishedCalls(this.messages);
       if (!this.disposed) {
-        this.endActivity();
-        this.notice(`Error: ${errorMessage(error)}`, "danger");
+        this.transcript.endActivity();
+        // `ended` and the notice below already say why the turn stopped.
+        if (this.ended === null && !this.stopping) this.notice(`Error: ${errorMessage(error)}`, "danger");
       }
     } finally {
       this.abort = null;
-      this.endActivity();
+      this.transcript.endActivity();
+      const interrupted = this.stopping;
+      this.running = false;
+      this.stopping = false;
+      if (interrupted && this.ended === null) this.notice(INTERRUPTED);
       this.changed();
-      // Saved even when the chat was left mid-turn: what the turn did is kept.
+      // Saved even when the chat was left mid-turn: what the turn did is kept, unless
+      // the conversation was opened again and has saved since. That one wins.
       // Still busy through the save, so anything sent meanwhile queues.
       try {
-        await (this.disposed && this.options.finishAfterLeaving ? this.saveAfterLeaving() : this.save());
+        await this.save();
       } catch (error) {
         this.saveFailed(error);
       }
-      this.busy = false;
+      this.endTurn();
       if (!this.disposed) {
         const next = this.takeQueue();
-        // A provider that just failed would likely fail again: let the user resend.
-        if (next !== null && failed) this.restoreToPrompt(next);
-        if (next !== null && !failed) void this.submit(next, "queue");
+        // A provider that just failed would likely fail again, a conversation changed
+        // somewhere else has to be reloaded, and an ended one is over: let the user resend.
+        const held = (failed && !interrupted) || this.changedElsewhere || this.ended !== null;
+        if (next !== null && held) this.restoreToPrompt(next);
+        if (next !== null && !held) void this.submit(next, "queue");
         else this.setState("idle");
       }
     }
   }
 
   /**
-   * Leave the chat. An open question is dismissed. A turn in flight is stopped
-   * and saves what it had done, or with `finishAfterLeaving` carries on.
+   * The conversation can't go on (the account it is saved in has gone, say),
+   * but stays on screen with its draft, to be copied. A turn in flight is
+   * stopped, and nothing more is sent or saved. An open question stays too: it
+   * may hold a typed answer.
+   */
+  end(why: string): void {
+    if (this.disposed || this.ended !== null) return;
+    this.ended = why;
+    this.dialog = null;
+    // Queued before what is in the prompt was typed, and shown in full only there.
+    this.editQueue();
+    this.abort?.abort(new Error(why));
+    this.changed();
+  }
+
+  /**
+   * Leave the chat. An open question is dismissed, and what was typed and not
+   * sent goes to `unsent`. A turn in flight is stopped and saves what it had
+   * done, or with `finishAfterLeaving` carries on.
    */
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.options.unsent?.set(this.typed);
     this.listeners.clear();
     this.detachAsk?.();
     if (this.abort && !this.options.finishAfterLeaving) {

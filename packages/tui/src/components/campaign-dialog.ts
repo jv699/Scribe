@@ -12,7 +12,8 @@ import { makeButton, makeButtonRow, makeTextField, TEXT_FIELD_KEYS } from "./ui.
 import type { NewCampaign } from "@scribe/core/store/campaigns.ts";
 
 export interface CampaignDialogOptions {
-  onSubmit: (campaign: NewCampaign) => void;
+  /** Create it. The form closes once this resolves; a rejection is shown in it, and nothing typed is lost. */
+  onSubmit: (campaign: NewCampaign) => Promise<void>;
   onCancel: () => void;
 }
 
@@ -26,7 +27,7 @@ export function makeCampaignDialog(renderer: CliRenderer, options: CampaignDialo
   const dialog = makeFormDialog(renderer, {
     width: 52,
     focusChain: () => focusChain,
-    onEscape: cancel,
+    onCancel: options.onCancel,
   });
 
   const title = new TextRenderable(renderer, {
@@ -53,10 +54,8 @@ export function makeCampaignDialog(renderer: CliRenderer, options: CampaignDialo
     marginBottom: 1,
   });
 
-  const hint = new TextRenderable(renderer, { content: "", fg: theme.danger, height: 1 });
-
   const createButton = makeButton(renderer, { label: "Create", variant: "primary", onClick: submit });
-  const cancelButton = makeButton(renderer, { label: "Cancel", onClick: cancel });
+  const cancelButton = makeButton(renderer, { label: "Cancel", onClick: dialog.cancel });
 
   const buttonRow = makeButtonRow(renderer, [createButton, cancelButton]);
 
@@ -69,7 +68,7 @@ export function makeCampaignDialog(renderer: CliRenderer, options: CampaignDialo
   dialog.content.add(systemInput);
   dialog.content.add(label("Background (optional)"));
   dialog.content.add(descInput);
-  dialog.content.add(hint);
+  dialog.content.add(dialog.hint);
   dialog.content.add(buttonRow);
 
   const focusChain: Renderable[] = [nameInput, systemInput, descInput, createButton, cancelButton];
@@ -77,28 +76,18 @@ export function makeCampaignDialog(renderer: CliRenderer, options: CampaignDialo
   function submit(): void {
     const name = nameInput.value.trim();
     if (name === "") {
-      hint.content = "Name is required";
+      dialog.hint.content = "Name is required";
       nameInput.focus();
       return;
     }
-    options.onSubmit({
-      name,
-      system: systemInput.value.trim(),
-      description: descInput.plainText.trim(),
-    });
-    dialog.close();
-  }
-
-  function cancel(): void {
-    options.onCancel();
-    dialog.close();
+    const campaign = { name, system: systemInput.value.trim(), description: descInput.plainText.trim() };
+    dialog.submit(() => options.onSubmit(campaign));
   }
 
   function open(): void {
     nameInput.value = "";
     systemInput.value = "";
     descInput.clear();
-    hint.content = "";
     dialog.open();
     nameInput.focus();
   }

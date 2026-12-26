@@ -57,6 +57,9 @@ export const SKIES = {
   bone: ["#100E0D", "#211C19", "#40362D", "#6E5B46", "#A68A62", "#D8BF8C", "#FFF1C9"],
 } as const;
 
+/** The tents by the home page's fire (`campfire.ts`): their canvas, and the side the fire lights as it flickers. */
+export const TENT = { canvas: "#8A6A40", dim: "#B08F5C", lit: theme.gold } as const;
+
 /** `accentHover` → `--accent-hover`. */
 export function cssVariable(name: string): string {
   return `--${name.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)}`;

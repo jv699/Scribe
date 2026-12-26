@@ -1,3 +1,5 @@
+import type { CutOff } from "./finish.ts";
+
 export type ChatRole = "system" | "user" | "assistant" | "tool";
 
 /**
@@ -31,6 +33,8 @@ export interface ChatMessage {
    * whether (and under which name) they accept it.
    */
   reasoning?: string;
+  /** An assistant reply that stopped before its end, and why. Shown and logged, never sent. */
+  cutOff?: CutOff;
 }
 
 export interface ToolDefinition {
@@ -68,7 +72,9 @@ export type ChatEvent =
   | { type: "text"; delta: string }
   | { type: "reasoning"; delta: string }
   | { type: "tool_call"; toolCall: ToolCallDelta }
-  | { type: "usage"; usage: UsageInfo };
+  | { type: "usage"; usage: UsageInfo }
+  /** Why the reply ended, in the provider's own word ("stop", "length"…). Not every provider says. */
+  | { type: "finish"; reason: string };
 
 /** Per-token prices in US dollars. */
 export interface ModelPricing {

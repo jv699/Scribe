@@ -8,28 +8,31 @@ import {
 } from "@opentui/core";
 import { theme } from "../theme.ts";
 import { createMarkdownSyntaxStyle } from "../markdown-style.ts";
-import { makeTranscript, type TranscriptActivity } from "../components/transcript.ts";
+import { makeTranscript } from "../components/transcript.ts";
 import { makePrompt } from "../components/prompt.ts";
 import { showConfirmDialog } from "../components/confirm-dialog.ts";
 import { showEffortDialog } from "../components/effort-dialog.ts";
 import { makeAskWidget, type AskWidget } from "../components/ask-widget.ts";
 import { makeAutocomplete } from "../components/autocomplete.ts";
-import { ChatController, type ChatControllerOptions, type ChatItem, type ChatState } from "@scribe/core/chat/controller.ts";
+import { ChatController, type ChatControllerOptions, type ChatModel, type ChatState } from "@scribe/core/chat/controller.ts";
 import { formatDollars, formatTokenCount } from "@scribe/core/format.ts";
-import type { ChatMessage } from "@scribe/core/provider/types.ts";
 import type { AskAnswer } from "@scribe/core/agent/ask.ts";
 import type { Screen } from "./screen.ts";
 
 const DOUBLE_PRESS_MS = 750;
 const QUIT_HINT = "Press Ctrl+C again to quit";
 const BACK_HINT = "Press Escape again to go back";
+const INTERRUPT_HINT = "Press Escape again to interrupt";
+/** While a tool that was already running finishes. */
+const STOPPING_HINT = "Stopping…";
+/** For a conversation with no log. It takes longer to read, so the second press gets longer too. */
+const LOSE_HINT = "This conversation isn't saved. Press Escape again to leave it.";
+const LOSE_PRESS_MS = 2500;
 /** Narrower than this, the model name is a stub not worth showing. */
 const MIN_MODEL_WIDTH = 16;
 
 /** What the conversation runs on is the controller's; the rest is how this screen shows it. */
 export interface ChatScreenOptions extends Omit<ChatControllerOptions, "draft" | "finishAfterLeaving" | "now" | "onBack"> {
-  /** Shown on the right of the title bar, until `modelInfo` gives its name. */
-  model?: string;
   /** Left of the title bar. Defaults to "Drafting Table". */
   title?: string;
   /** Shown in place of the transcript while the conversation is empty. */
@@ -45,6 +48,10 @@ export interface ChatScreenOptions extends Omit<ChatControllerOptions, "draft" |
 
 export interface ChatScreen extends Screen {
   setTitle(title: string): void;
+  /** Answer with another model once any turn in flight has ended. */
+  setModel(model: ChatModel): void;
+  /** Whether making this chat again from its saved conversation would lose nothing (`ChatController.settled`). */
+  readonly settled: boolean;
 }
 
 /**
@@ -109,7 +116,7 @@ export async function makeChatScreen(renderer: CliRenderer, options: ChatScreenO
   function updateModelHeader(): void {
     if (!options.model) return;
     const { modelInfo, lastUsage, effort, cost } = chat;
-    const parts = [modelInfo?.name ?? options.model];
+    const parts = [modelInfo?.name ?? chat.model ?? ""];
     if (effort) parts.push(`${effort} effort`);
     if (lastUsage) {
       const contextLength = modelInfo?.contextLength;
@@ -118,8 +125,8 @@ export async function makeChatScreen(renderer: CliRenderer, options: ChatScreenO
           ? `${formatTokenCount(lastUsage.totalTokens)}/${formatTokenCount(contextLength)} ctx (${Math.min(100, Math.round((lastUsage.totalTokens / contextLength) * 100))}%)`
           : `${formatTokenCount(lastUsage.totalTokens)} tokens`,
       );
-      if (cost > 0) parts.push(formatDollars(cost));
     }
+    if (cost > 0) parts.push(formatDollars(cost));
     const content = parts.join("  |  ");
     if (content === modelContent) return;
     modelContent = content;
@@ -184,9 +191,6 @@ export async function makeChatScreen(renderer: CliRenderer, options: ChatScreenO
     finishAfterLeaving: true,
   });
 
-  /** The notices and activities the transcript has a row for, and those rows while they can still change. */
-  const pinned = new Set<ChatItem>();
-  const live = new Map<ChatItem, TranscriptActivity>();
   let showsThinking = chat.showThinking;
 
   function updateTranscript(): void {
@@ -194,41 +198,7 @@ export async function makeChatScreen(renderer: CliRenderer, options: ChatScreenO
       showsThinking = chat.showThinking;
       transcript.setShowReasoning(showsThinking);
     }
-    const rows = chat.rows();
-    if (rows.length === 0) {
-      transcript.reset();
-      pinned.clear();
-      live.clear();
-    }
-    const shown = new Set(rows);
-    for (const [item, row] of live) {
-      if (shown.has(item)) continue;
-      row.remove();
-      live.delete(item);
-      pinned.delete(item);
-    }
-    const messages: ChatMessage[] = [];
-    for (const item of rows) {
-      if (item.kind === "message") {
-        messages.push(item.message);
-        continue;
-      }
-      if (!pinned.has(item)) {
-        pinned.add(item);
-        // Rows append at the end, so the messages above this one go in first.
-        transcript.sync(messages);
-        if (item.kind === "notice") transcript.addNotice(item.text, item.tone);
-        else live.set(item, transcript.beginActivity(item.activity.present, item.activity.past, item.activity.startedAt));
-      }
-      const row = live.get(item);
-      if (item.kind === "notice" || !row) continue;
-      row.setReasoning(item.activity.reasoning);
-      if (item.activity.endedAt !== undefined) {
-        row.finish(item.activity.endedAt);
-        live.delete(item);
-      }
-    }
-    transcript.sync(messages);
+    transcript.show(chat.rows());
   }
 
   function updateQueueStrip(): void {
@@ -268,7 +238,8 @@ export async function makeChatScreen(renderer: CliRenderer, options: ChatScreenO
     prompt.input.blur();
     // A hidden prompt takes no layout space, so the question fills its slot.
     container.add(widget.node);
-    if (!options.isInputActive || options.isInputActive()) widget.focus();
+    // An open dialog keeps the keyboard; closing it gives it to the question.
+    if (!modalOpen && (!options.isInputActive || options.isInputActive())) widget.focus();
   }
 
   /** True while a dialog owns the keyboard. */
@@ -282,7 +253,8 @@ export async function makeChatScreen(renderer: CliRenderer, options: ChatScreenO
       modalOpen = false;
       if (disposed) return;
       chat.closeDialog();
-      prompt.input.focus();
+      if (!askWidget) focusPrompt();
+      else if (!options.isInputActive || options.isInputActive()) askWidget.focus();
     };
     if (dialog.kind === "confirm-clear") {
       showConfirmDialog(renderer, {
@@ -318,16 +290,24 @@ export async function makeChatScreen(renderer: CliRenderer, options: ChatScreenO
     }
     updateQuestion();
     updateDialog();
+    prompt.setEscape(chat.interruptible ? "interrupt" : "go back");
+    // The press it asks for would do nothing once the reply has ended.
+    if (pendingShortcut === null || (pendingShortcut === "interrupt" && !chat.interruptible)) showRestingHint();
   }
+
+  /** The hint while no second press is awaited. */
+  function showRestingHint(): void {
+    prompt.setHint(chat.stopping ? STOPPING_HINT : undefined);
+  }
+
+  let pendingShortcut: "quit" | "back" | "interrupt" | null = null;
+  let shortcutDeadline = 0;
+  let shortcutTimer: ReturnType<typeof setTimeout> | undefined;
 
   chat.subscribe(update);
   // What there is before anything happens: a saved effort shows from the start.
   update();
   await chat.start();
-
-  let pendingShortcut: "quit" | "back" | null = null;
-  let shortcutDeadline = 0;
-  let shortcutTimer: ReturnType<typeof setTimeout> | undefined;
 
   function disarmShortcut(): void {
     pendingShortcut = null;
@@ -336,20 +316,20 @@ export async function makeChatScreen(renderer: CliRenderer, options: ChatScreenO
       clearTimeout(shortcutTimer);
       shortcutTimer = undefined;
     }
-    prompt.setHint();
+    showRestingHint();
   }
 
-  function armShortcut(shortcut: "quit" | "back", hint: string): void {
+  function armShortcut(shortcut: "quit" | "back" | "interrupt", hint: string, forMs = DOUBLE_PRESS_MS): void {
     disarmShortcut();
     pendingShortcut = shortcut;
     prompt.setHint(hint);
-    shortcutDeadline = Date.now() + DOUBLE_PRESS_MS;
+    shortcutDeadline = Date.now() + forMs;
     shortcutTimer = setTimeout(() => {
       shortcutTimer = undefined;
       pendingShortcut = null;
       shortcutDeadline = 0;
-      if (!disposed) prompt.setHint();
-    }, DOUBLE_PRESS_MS);
+      if (!disposed) showRestingHint();
+    }, forMs);
   }
 
   function handleInterrupt(): "handled" | "quit" {
@@ -365,14 +345,26 @@ export async function makeChatScreen(renderer: CliRenderer, options: ChatScreenO
     return "handled";
   }
 
-  function handleBack(): void {
+  /** Escape stops the reply while there is one, and leaves the chat when there isn't. */
+  function handleEscape(): void {
     const now = Date.now();
+    // Also when the reply has ended since the first press: this one wasn't meant to leave the chat.
+    if (pendingShortcut === "interrupt" && shortcutDeadline > now) {
+      disarmShortcut();
+      chat.interrupt();
+      return;
+    }
     if (pendingShortcut === "back" && shortcutDeadline > now) {
       disarmShortcut();
       options.onBack();
       return;
     }
-    armShortcut("back", BACK_HINT);
+    if (chat.interruptible) {
+      armShortcut("interrupt", INTERRUPT_HINT);
+      return;
+    }
+    if (!options.chatLog && chat.messages.length > 0) armShortcut("back", LOSE_HINT, LOSE_PRESS_MS);
+    else armShortcut("back", BACK_HINT);
   }
 
   const autocomplete = makeAutocomplete(renderer, {
@@ -384,7 +376,7 @@ export async function makeChatScreen(renderer: CliRenderer, options: ChatScreenO
   const onKeypress = (key: KeyEvent): void => {
     if (options.isInputActive && !options.isInputActive()) return;
 
-    // Let the confirmation dialog's later listener receive the key.
+    // A dialog keeps its keys to itself; a picked effort is still being saved after it.
     if (modalOpen) {
       disarmShortcut();
       return;
@@ -415,7 +407,7 @@ export async function makeChatScreen(renderer: CliRenderer, options: ChatScreenO
       key.preventDefault();
       // A held key is not a deliberate second press when the terminal reports repeats.
       if (key.eventType === "repeat" || key.repeated) return;
-      handleBack();
+      handleEscape();
       return;
     }
 
@@ -430,8 +422,8 @@ export async function makeChatScreen(renderer: CliRenderer, options: ChatScreenO
     disarmShortcut();
     chat.dispose();
     autocomplete.dispose();
-    // Settle while the transcript is still alive; the owner destroys it afterward.
-    for (const row of live.values()) row.finish();
+    // While the style its rows are built from is still there; it also stops their timers.
+    transcript.reset();
     renderer.keyInput.off("keypress", onKeypress);
     syntaxStyle.destroy();
     return chat.saved();
@@ -442,6 +434,10 @@ export async function makeChatScreen(renderer: CliRenderer, options: ChatScreenO
     focus: () => (askWidget ? askWidget.focus() : prompt.input.focus()),
     handleInterrupt,
     dispose,
+    setModel: (model) => chat.setModel(model),
+    get settled() {
+      return chat.settled;
+    },
     setTitle: (title) => {
       if (disposed) return;
       titleContent = title;

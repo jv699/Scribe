@@ -7,7 +7,7 @@ import { setupRenderer, wait } from "./helpers/renderer.ts";
 import { looksLikeApiKey } from "@scribe/core/provider/check.ts";
 import { HELP, HELP_WIDTH, makeSettingsScreen } from "../src/screens/settings.ts";
 import type { Screen } from "../src/screens/screen.ts";
-import type { Settings } from "@scribe/core/store/settings.ts";
+import type { TerminalSettings } from "../src/platform/settings-file.ts";
 import { installNodePlatform } from "../src/platform/index.ts";
 
 // The terminal app's keys and log, as src/index.ts installs them.
@@ -18,7 +18,7 @@ let captureCharFrame: () => string;
 let renderOnce: () => Promise<void>;
 let keys: ReturnType<typeof createMockKeys>;
 let current: Screen | null = null;
-let saved: Settings | null = null;
+let saved: TerminalSettings | null = null;
 let wentBack = false;
 /** The "Show thinking" toggles, between the last text field and Save. */
 const TOGGLES = 3;
@@ -38,12 +38,12 @@ afterEach(() => {
 
 /** Fixtures may leave out the bench folder; it gets the real default. */
 async function open(
-  partial: Omit<Settings, "benchDir"> & { benchDir?: string },
-  onSaved: (next: Settings) => void | Promise<void> = (next) => {
+  partial: Omit<TerminalSettings, "benchDir"> & { benchDir?: string },
+  onSaved: (next: TerminalSettings) => void | Promise<void> = (next) => {
     saved = next;
   },
 ): Promise<void> {
-  const settings: Settings = { benchDir: join(homedir(), "Scribe", "Bench"), ...partial };
+  const settings: TerminalSettings = { benchDir: join(homedir(), "Scribe", "Bench"), ...partial };
   current = await makeSettingsScreen(renderer, {
     settings,
     onSaved,
@@ -247,6 +247,28 @@ describe("settings screen", () => {
     keys.pressEnter();
     await wait(60);
     expect(attempts).toBe(2);
+  });
+
+  test("Escape and Ctrl+C while a save is under way ask nothing, so no question is left on the next screen", async () => {
+    let finish!: () => void;
+    await open(
+      { campaignsDir: "/tmp/x", oneshotsDir: "/tmp/o", sourcesDir: "/tmp/s" },
+      () => new Promise<void>((resolve) => (finish = resolve)),
+    );
+    await keys.pressKeys(["TAB", "TAB", "TAB"], 10);
+    await keys.typeText("y", 1); // an unsaved edit
+    await keys.pressKeys(Array(5 + TOGGLES).fill("TAB"), 10);
+    keys.pressEnter();
+    await wait(20);
+    keys.pressKey("ESCAPE");
+    await wait(40);
+    expect(current?.handleInterrupt?.(() => {})).toBe("handled");
+    await renderOnce();
+    expect(captureCharFrame()).not.toContain("Save changes to settings?");
+    expect(captureCharFrame()).not.toContain("Quit without saving?");
+    finish();
+    await wait(20);
+    expect(wentBack).toBe(true);
   });
 
   test("typing in the model field loads suggestions and Enter picks then advances", async () => {
@@ -772,6 +794,11 @@ describe("settings screen", () => {
   test("looksLikeApiKey tells keys from variable names", () => {
     expect(looksLikeApiKey("OPENROUTER_API_KEY")).toBe(false);
     expect(looksLikeApiKey("my_work_key")).toBe(false);
+    // Unset, and starting the way some keys do.
+    expect(looksLikeApiKey("XAI_API_KEY")).toBe(false);
+    expect(looksLikeApiKey("KEY_FOR_OPENROUTER_2")).toBe(false);
+    expect(looksLikeApiKey("AKIA0123456789")).toBe(false);
+    expect(looksLikeApiKey("xai-abcdef")).toBe(true);
     expect(looksLikeApiKey("gsk_abcdef")).toBe(true);
     expect(looksLikeApiKey("a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4")).toBe(true);
     // A name that resolves in the environment is a name, whatever it looks like.
@@ -1213,7 +1240,9 @@ describe("settings screen", () => {
     await keys.pressKeys(["TAB", "TAB"], 10); // -> ScribeBench -> Save
     keys.pressEnter();
     await wait();
-    expect(saved).toMatchObject({ showThinkingCampaign: false, showThinkingOneshot: true, showThinkingBench: true });
+    expect(saved).toMatchObject({ showThinkingCampaign: false, showThinkingOneshot: true });
+    // Never touched, so nothing to save.
+    expect(saved).not.toHaveProperty("showThinkingBench");
   });
 
   test("a click flips a toggle, and a flipped toggle is an unsaved edit", async () => {

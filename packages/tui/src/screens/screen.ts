@@ -1,6 +1,6 @@
 import type { Renderable } from "@opentui/core";
 
-/** Screen swaps run dispose → remove → destroy → add. */
+/** Screen swaps run remove → dispose → destroy → add. */
 export interface Screen {
   node: Renderable;
   /** Focus the screen's primary control. */

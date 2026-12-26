@@ -1,4 +1,5 @@
-import { baseName, dirName, joinPath, type ScribeFs } from "../platform/fs.ts";
+import { baseName, ConflictError, dirName, joinPath, type ScribeFs } from "../platform/fs.ts";
+import { errorFields, log } from "../platform/logger.ts";
 import { parseFrontmatter, serializeFrontmatter, updateFrontmatterFile } from "./frontmatter.ts";
 import { sanitizeFolderName, today, uniqueName } from "./naming.ts";
 
@@ -76,6 +77,10 @@ function extractSection(body: string, heading: string): string {
   return bounds ? body.slice(bounds.contentStart, bounds.contentEnd).trim() : "";
 }
 
+function nextSessionIn(data: Record<string, string>): number {
+  return Math.max(1, Number.parseInt(data["nextSession"] ?? "1", 10) || 1);
+}
+
 function campaignFromMarkdown(dir: string, content: string): Campaign {
   const { data, body } = parseFrontmatter(content);
   return {
@@ -86,7 +91,7 @@ function campaignFromMarkdown(dir: string, content: string): Campaign {
     storySoFar: extractSection(body, STORY_HEADING),
     planningPreferences: extractSection(body, PREFERENCES_HEADING),
     created: data["created"] ?? "",
-    nextSession: Math.max(1, Number.parseInt(data["nextSession"] ?? "1", 10) || 1),
+    nextSession: nextSessionIn(data),
     cover: data["cover"] ?? "",
     dir,
   };
@@ -94,18 +99,29 @@ function campaignFromMarkdown(dir: string, content: string): Campaign {
 
 export async function createCampaign(fs: ScribeFs, input: NewCampaign): Promise<Campaign> {
   validateSectionContent(input.description);
-  const existing = (await fs.list("")).map((entry) => entry.name);
-  const dir = uniqueName(sanitizeFolderName(input.name), existing);
+  const taken = (await fs.list("")).map((entry) => entry.name);
 
   const created = today();
   const markdown = buildCampaignMarkdown({ ...input, created, nextSession: 1 });
-  // campaign.md first: it is what makes the folder a campaign. If a later step
-  // fails (on the web each is a network request), the campaign is still listed
-  // and its missing folders are made when they're needed; folders written first
-  // would leave a hidden, nameless campaign that takes the name.
-  await fs.writeText(joinPath(dir, CAMPAIGN_FILE), markdown, { expected: null });
-  await fs.makeDir(joinPath(dir, "sessions"));
-  await fs.makeDir(joinPath(dir, ".scribe"));
+  // campaign.md first: it is what makes the folder a campaign. Folders written
+  // first would leave a hidden, nameless one that takes the name.
+  let dir: string;
+  for (;;) {
+    dir = uniqueName(sanitizeFolderName(input.name), taken);
+    try {
+      await fs.writeText(joinPath(dir, CAMPAIGN_FILE), markdown, { expected: null });
+      break;
+    } catch (error) {
+      // Another window or device took the name since the listing.
+      if (!(error instanceof ConflictError)) throw error;
+      taken.push(dir);
+    }
+  }
+  // The campaign exists now, and its folders are made when they're needed. Failing
+  // here (on the web each is a network request) would have it created again.
+  for (const folder of ["sessions", ".scribe"]) {
+    await fs.makeDir(joinPath(dir, folder)).catch((error: unknown) => log("campaign.folder-failed", errorFields(error)));
+  }
 
   return {
     ...input,
@@ -133,32 +149,31 @@ export async function assertCampaignFolder(fs: ScribeFs, campaign: Pick<Campaign
 }
 
 /**
- * Before creating something whose last step updates `campaign.md` (a new
- * session bumps `nextSession`): fail now, the way that update would, so a
- * missing campaign or a `campaign.md` that can't be updated leaves nothing
- * half-made behind.
- */
-export async function assertCampaignUpdatable(fs: ScribeFs, campaign: Pick<Campaign, "dir">): Promise<void> {
-  await assertCampaignFolder(fs, campaign);
-  // Not through a link: updates refuse a linked campaign.md, so this must too.
-  if (!(await fs.readText(joinPath(campaign.dir, CAMPAIGN_FILE)))) throw new Error(`${CAMPAIGN_FILE} doesn't exist`);
-}
-
-/**
  * Reads `campaign.md` through a link at its name, as the store always has (a
  * campaign file kept in a synced or dotfiles folder). Updates don't follow it:
  * they refuse a linked `campaign.md`.
  */
+async function readCampaign(fs: ScribeFs, dir: string): Promise<Campaign | null> {
+  const read = await fs.readText(joinPath(dir, CAMPAIGN_FILE), { followLink: true });
+  return read && campaignFromMarkdown(dir, read.text);
+}
+
+/** The campaign in a folder, or null when there is none there that can be read. */
 export async function loadCampaign(fs: ScribeFs, dir: string): Promise<Campaign | null> {
-  let content: string;
-  try {
-    const read = await fs.readText(joinPath(dir, CAMPAIGN_FILE), { followLink: true });
-    if (!read) return null;
-    content = read.text;
-  } catch {
-    return null;
-  }
-  return campaignFromMarkdown(dir, content);
+  return readCampaign(fs, dir).catch(() => null);
+}
+
+/**
+ * Read an open campaign again into the same object, which the rest of the app
+ * holds. False when it is gone, and an error when it is there but can't be
+ * read. An editor does this as it opens, so nothing is edited from a copy that
+ * the agent, a hand edit or another device has since left behind.
+ */
+export async function rereadCampaign(fs: ScribeFs, campaign: Campaign): Promise<boolean> {
+  const fresh = await readCampaign(fs, campaign.dir);
+  if (!fresh) return false;
+  Object.assign(campaign, fresh);
+  return true;
 }
 
 /** Returns campaigns oldest first. */
@@ -173,16 +188,30 @@ export async function listCampaigns(fs: ScribeFs): Promise<Campaign[]> {
   return campaigns.sort((a, b) => a.created.localeCompare(b.created));
 }
 
-export async function updateCampaignMeta(
-  fs: ScribeFs,
-  campaign: Campaign,
-  patch: Partial<Pick<Campaign, "nextSession" | "name" | "system">>,
-): Promise<void> {
-  const filePath = joinPath(campaign.dir, CAMPAIGN_FILE);
-  await updateFrontmatterFile(fs, filePath, (data, body) => ({
-    data: { ...data, ...Object.fromEntries(Object.entries(patch).map(([k, v]) => [k, String(v)])) },
-    body,
-  }));
+/** How often to look again when `campaign.md` keeps changing under a claim. */
+const CLAIM_TRIES = 5;
+
+/**
+ * Take the next session number, `atLeast` or higher, by moving the counter in
+ * `campaign.md` past it. The file decides, not this copy of the campaign,
+ * which another window or device may have left behind. Losing a race for a
+ * number means taking the one after it.
+ */
+export async function claimSessionNumber(fs: ScribeFs, campaign: Campaign, atLeast: number): Promise<number> {
+  for (let attempt = 1; ; attempt++) {
+    let number = 0;
+    try {
+      await updateFrontmatterFile(fs, joinPath(campaign.dir, CAMPAIGN_FILE), (data, body) => {
+        number = Math.max(nextSessionIn(data), atLeast);
+        return { data: { ...data, nextSession: String(number + 1) }, body };
+      });
+    } catch (error) {
+      if (error instanceof ConflictError && attempt < CLAIM_TRIES) continue;
+      throw error;
+    }
+    campaign.nextSession = number + 1;
+    return number;
+  }
 }
 
 function replaceSection(body: string, heading: string, content: string, beforeHeading?: string): string {
@@ -211,7 +240,7 @@ export interface CampaignDetails {
   cover?: string;
 }
 
-/** Replace user-editable campaign details while preserving all unrelated sections. */
+/** Replace user-editable campaign details while preserving all unrelated sections, if they are still as `expected` (a `ConflictError` otherwise). */
 export async function updateCampaignDetails(
   fs: ScribeFs,
   campaign: Campaign,
@@ -234,7 +263,7 @@ export async function updateCampaignDetails(
         current.planningPreferences !== expected.planningPreferences ||
         (expected.cover !== undefined && current.cover !== expected.cover))
     ) {
-      throw new Error("Campaign details changed on disk; reload before saving.");
+      throw new ConflictError("Campaign details changed on disk; reload before saving.");
     }
     nextBody = replaceSection(body, DESCRIPTION_HEADING, details.shortDescription, BACKGROUND_HEADING);
     nextBody = replaceSection(nextBody, BACKGROUND_HEADING, details.description);
@@ -247,7 +276,7 @@ export async function updateCampaignDetails(
   Object.assign(campaign, details);
 }
 
-/** Replace the running story without affecting the background or other sections. */
+/** Replace the running story without affecting other sections, if it is still as `expected` (a `ConflictError` otherwise). */
 export async function replaceStorySoFar(
   fs: ScribeFs,
   campaign: Campaign,
@@ -260,7 +289,7 @@ export async function replaceStorySoFar(
   await updateFrontmatterFile(fs, filePath, (data, body) => {
     const current = extractSection(body, STORY_HEADING);
     if (expected !== undefined && current !== expected) {
-      throw new Error("The story changed on disk; reload before saving.");
+      throw new ConflictError("The story changed on disk; reload before saving.");
     }
     nextBody = replaceSection(body, STORY_HEADING, story);
     return { data, body: nextBody };

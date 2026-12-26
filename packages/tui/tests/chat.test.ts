@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { createMockKeys, type TestRenderer } from "@opentui/core/testing";
 import { setupRenderer, wait } from "./helpers/renderer.ts";
 import { BoxRenderable, MarkdownRenderable, TextareaRenderable, type Renderable } from "@opentui/core";
+import { openChatLog } from "@scribe/core/store/chat-log.ts";
+import { makeMemoryWorkspace } from "@scribe/core/testing/memory-fs.ts";
 import type { ChatEffort, ChatLogStore } from "@scribe/core/chat/controller.ts";
 import { makeChatScreen, type ChatScreen } from "../src/screens/chat.ts";
 import type { Screen } from "../src/screens/screen.ts";
@@ -213,6 +215,23 @@ describe("chat screen", () => {
     expect(frame.includes("Scribe:")).toBe(false);
   });
 
+  test("a reply that was cut off says so below itself", async () => {
+    await open({
+      async *streamChat() {
+        yield { type: "text", delta: "Act one: the" };
+        yield { type: "finish", reason: "length" };
+      },
+    });
+    await keys.typeText("plan", 5);
+    keys.pressEnter();
+    await wait();
+    await renderOnce();
+    const lines = captureCharFrame().split("\n");
+    const reply = lines.findIndex((line) => line.includes("Act one: the"));
+    expect(reply).toBeGreaterThan(0);
+    expect(lines.findIndex((line) => line.includes("Cut off: the reply reached"))).toBe(reply + 2);
+  });
+
   test("multi-line input: Shift+Enter adds a line, Enter sends it", async () => {
     // Modifiers need the kitty-keyboard mock to round-trip.
     const kitty = createMockKeys(renderer, { kittyKeyboard: true });
@@ -268,7 +287,7 @@ describe("chat screen", () => {
         execute: () => "ok",
       },
     ];
-    current = await makeChatScreen(renderer, { provider: errorProvider, tools, chatLog, onBack: () => {} });
+    current = await makeChatScreen(renderer, { provider: errorProvider, loadTurnContext: async () => ({ tools }), chatLog, onBack: () => {} });
     renderer.root.add(current.node);
     current.focus?.();
 
@@ -293,6 +312,107 @@ describe("chat screen", () => {
     keys.pressKey("ESCAPE");
     await wait(100);
     expect(wentBack).toBe(true);
+  });
+
+  describe("Escape while Scribe is replying", () => {
+    let release: () => void;
+    let held: Promise<void>;
+    /** Writes, then waits for `release` or for its request to be aborted. */
+    const slow: ChatProvider = {
+      async *streamChat(_messages, options) {
+        yield { type: "text", delta: "Once upon a" };
+        await Promise.race([
+          held,
+          new Promise((_, reject) => options?.signal?.addEventListener("abort", () => reject(options.signal?.reason))),
+        ]);
+        yield { type: "text", delta: " time." };
+      },
+    };
+    const escape = async (): Promise<string> => {
+      keys.pressKey("ESCAPE");
+      await wait(60);
+      await renderOnce();
+      return captureCharFrame();
+    };
+    beforeEach(() => {
+      held = new Promise((resolve) => (release = resolve));
+    });
+
+    async function ask(): Promise<string> {
+      await keys.typeText("a story", 2);
+      keys.pressEnter();
+      await wait(40);
+      await renderOnce();
+      return captureCharFrame();
+    }
+
+    test("interrupts on the second press and stays; then it goes back again", async () => {
+      await open(slow);
+      expect(await ask()).toContain("Esc twice to interrupt");
+      let frame = await escape();
+      expect(frame).toContain("Press Escape again to interrupt");
+      expect(frame).not.toContain("Interrupted.");
+      frame = await escape();
+      expect(frame).toContain("Once upon a");
+      expect(frame).toContain("Interrupted. What should Scribe do next?");
+      expect(frame).toContain("Esc twice to go back");
+      expect(wentBack).toBe(false);
+
+      // This conversation has no log, so leaving it still says so.
+      expect(await escape()).toContain("Press Escape again to leave it.");
+      await escape();
+      expect(wentBack).toBe(true);
+    });
+
+    test("a reply that ends between the two presses doesn't turn the second into leaving", async () => {
+      await open(slow);
+      await ask();
+      await escape();
+      release();
+      await wait(30);
+      await renderOnce();
+      expect(captureCharFrame()).not.toContain("again to interrupt");
+      const frame = await escape();
+      expect(frame).toContain("Once upon a time.");
+      expect(frame).not.toContain("Interrupted.");
+      expect(frame).not.toContain("Press Escape again");
+      expect(wentBack).toBe(false);
+    });
+
+    test("another key cancels the first press", async () => {
+      await open(slow);
+      await ask();
+      await escape();
+      await keys.typeText("x", 1);
+      expect(await escape()).toContain("Press Escape again to interrupt");
+      expect(captureCharFrame()).not.toContain("Interrupted.");
+    });
+
+    test("says it is stopping while a tool that was running finishes", async () => {
+      const provider: ChatProvider = {
+        async *streamChat() {
+          yield { type: "tool_call", toolCall: { index: 0, id: "c1", name: "echo", arguments: "{}" } };
+        },
+      };
+      const tools: AgentTool[] = [
+        {
+          definition: { type: "function", function: { name: "echo", description: "echo", parameters: { type: "object", properties: {} } } },
+          execute: async () => (await held, "ok"),
+        },
+      ];
+      current = await makeChatScreen(renderer, { provider, loadTurnContext: async () => ({ tools }), onBack: () => {} });
+      renderer.root.add(current.node);
+      current.focus?.();
+      await ask();
+      await escape();
+      expect(await escape()).toContain("Stopping…");
+      release();
+      await wait(30);
+      await renderOnce();
+      const frame = captureCharFrame();
+      expect(frame).toContain("Interrupted. What should Scribe do next?");
+      expect(frame).not.toContain("Stopping…");
+    });
   });
 
   test("updates the Drafting Table title in place", async () => {
@@ -338,7 +458,7 @@ describe("chat screen", () => {
 
     current = await makeChatScreen(renderer, {
       provider: slowToolProvider,
-      tools,
+      loadTurnContext: async () => ({ tools }),
       onBack: () => {
         wentBack = true;
       },
@@ -350,9 +470,8 @@ describe("chat screen", () => {
     keys.pressEnter();
     await wait(60); // still mid-turn
 
-    keys.pressKey("ESCAPE");
-    await wait(30);
-    keys.pressKey("ESCAPE");
+    await keys.typeText("/back", 5);
+    keys.pressEnter();
     await wait(30);
     expect(wentBack).toBe(true);
     // Navigation owners dispose after handling the request; the chat no
@@ -366,16 +485,12 @@ describe("chat screen", () => {
   });
 
   describe("leaving while a tool runs", () => {
-    /** A log as a session has it: one conversation, whichever chat saves it. */
-    function sharedLog(): ChatLogStore & { messages: ChatMessage[] } {
-      const log = {
-        messages: [] as ChatMessage[],
-        load: async () => structuredClone(log.messages),
-        save: async (messages: ChatMessage[]) => {
-          log.messages = structuredClone(messages);
-        },
-      };
-      return log;
+    /** A session's saved conversation; `open` gives each chat its own hold on it, as opening the session does. */
+    async function sharedLog(): Promise<{ open: () => ChatLogStore; messages: () => Promise<ChatMessage[]> }> {
+      const { campaigns } = makeMemoryWorkspace();
+      await campaigns.makeDir("CoS");
+      const open = () => openChatLog(campaigns, "CoS", 1, "plan");
+      return { open, messages: () => open().load() };
     }
 
     /** A chat left while its tool is held; `finish` lets the turn end. */
@@ -395,7 +510,7 @@ describe("chat screen", () => {
           return "wrote the notes";
         },
       };
-      const chat = await makeChatScreen(renderer, { provider, tools: [slow], chatLog, onBack: () => {} });
+      const chat = await makeChatScreen(renderer, { provider, loadTurnContext: async () => ({ tools: [slow] }), chatLog, onBack: () => {} });
       renderer.root.add(chat.node);
       chat.focus?.();
       await keys.typeText("plan it");
@@ -416,15 +531,16 @@ describe("chat screen", () => {
     const contents = (messages: ChatMessage[]): string[] => messages.map((message) => message.content);
 
     test("closing the chat says when what it did so far is saved, without waiting for the turn", async () => {
-      const log = sharedLog();
+      const log = await sharedLog();
       let land = (): void => {};
       const landing = new Promise<void>((resolve) => (land = resolve));
+      const opened = log.open();
       const store: ChatLogStore = {
-        load: log.load,
+        load: opened.load,
         save: async (messages) => {
           const copy = structuredClone(messages);
           await landing;
-          await log.save(copy);
+          await opened.save(copy);
         },
       };
       const provider: ChatProvider = {
@@ -442,43 +558,66 @@ describe("chat screen", () => {
       const closed = chat.dispose?.();
       renderer.root.remove(chat.node);
       chat.node.destroyRecursively();
-      expect(log.messages).toEqual([]);
+      expect(await log.messages()).toEqual([]);
       land();
       await closed;
-      expect(contents(log.messages)).toEqual(["plan it", "Half a"]);
+      expect(contents(await log.messages())).toEqual(["plan it", "Half a"]);
     });
 
     test("the turn's outcome is saved once it finishes", async () => {
-      const log = sharedLog();
-      const { finish } = await leaveMidTool(log);
+      const log = await sharedLog();
+      const { finish } = await leaveMidTool(log.open());
       // Resumable even if the app quits now: the call has a result.
-      expect(contents(log.messages)).toEqual(["plan it", "", CALL_UNFINISHED]);
+      expect(contents(await log.messages())).toEqual(["plan it", "", CALL_UNFINISHED]);
       await finish();
-      expect(contents(log.messages)).toEqual(["plan it", "", "wrote the notes", "Notes updated."]);
+      expect(contents(await log.messages())).toEqual(["plan it", "", "wrote the notes", "Notes updated."]);
     });
 
     test("it never replaces what was said in the session since", async () => {
-      const log = sharedLog();
-      const { finish } = await leaveMidTool(log);
-      current = await makeChatScreen(renderer, { provider: okProvider, chatLog: log, onBack: () => {} });
+      const log = await sharedLog();
+      const { finish } = await leaveMidTool(log.open());
+      current = await makeChatScreen(renderer, { provider: okProvider, chatLog: log.open(), onBack: () => {} });
       renderer.root.add(current.node);
       current.focus?.();
       await keys.typeText("back again");
       keys.pressEnter();
       await wait();
       await finish();
-      expect(contents(log.messages)).toEqual(["plan it", "", CALL_UNFINISHED, "back again", "Hello world"]);
+      expect(contents(await log.messages())).toEqual(["plan it", "", CALL_UNFINISHED, "back again", "Hello world"]);
+    });
+
+    test("a conversation changed there meanwhile is shown as it is now after /reload, notices gone", async () => {
+      const log = await sharedLog();
+      current = await makeChatScreen(renderer, { provider: okProvider, chatLog: log.open(), onBack: () => {} });
+      renderer.root.add(current.node);
+      current.focus?.();
+      await log.open().save([{ role: "user", content: "from the other window" }]);
+      await keys.typeText("from here");
+      keys.pressEnter();
+      await wait();
+      expect(captureCharFrame()).toContain("changed somewhere else");
+      await keys.typeText("/reload");
+      keys.pressEnter();
+      await wait();
+      const frame = captureCharFrame();
+      expect(frame).toContain("from the other window");
+      expect(frame).not.toContain("from here");
+      expect(frame).not.toContain("changed somewhere else");
+      await keys.typeText("and on");
+      keys.pressEnter();
+      await wait();
+      expect(contents(await log.messages())).toEqual(["from the other window", "and on", "Hello world"]);
     });
 
     test("only looking at the session again doesn't undo it", async () => {
-      const log = sharedLog();
-      const { finish } = await leaveMidTool(log);
-      current = await makeChatScreen(renderer, { provider: okProvider, chatLog: log, onBack: () => {} });
+      const log = await sharedLog();
+      const { finish } = await leaveMidTool(log.open());
+      current = await makeChatScreen(renderer, { provider: okProvider, chatLog: log.open(), onBack: () => {} });
       await finish();
       current.dispose?.();
       current = null;
       await wait();
-      expect(contents(log.messages)).toEqual(["plan it", "", "wrote the notes", "Notes updated."]);
+      expect(contents(await log.messages())).toEqual(["plan it", "", "wrote the notes", "Notes updated."]);
     });
   });
 
@@ -493,7 +632,7 @@ describe("chat screen", () => {
 
     current = await makeChatScreen(renderer, {
       provider: captureProvider,
-      systemPrompt: "You are a one-shot planner.",
+      loadTurnContext: async () => ({ systemPrompt: "You are a one-shot planner." }),
       onBack: () => {},
     });
     renderer.root.add(current.node);
@@ -536,8 +675,7 @@ describe("chat screen", () => {
 
     current = await makeChatScreen(renderer, {
       provider: toolProvider,
-      systemPrompt: "You plan.",
-      tools,
+      loadTurnContext: async () => ({ systemPrompt: "You plan.", tools }),
       onBack: () => {},
     });
     renderer.root.add(current.node);
@@ -592,7 +730,7 @@ describe("chat screen", () => {
     async function runTurn(): Promise<string> {
       current = await makeChatScreen(renderer, {
         provider: activityProvider(),
-        tools: stubTools,
+        loadTurnContext: async () => ({ tools: stubTools }),
         onBack: () => {},
       });
       renderer.root.add(current.node);
@@ -634,7 +772,7 @@ describe("chat screen", () => {
           yield { type: "tool_call", toolCall: { index: 0, id: "", name: "", arguments: "}" } };
         },
       };
-      current = await makeChatScreen(renderer, { provider, tools: stubTools, onBack: () => {} });
+      current = await makeChatScreen(renderer, { provider, loadTurnContext: async () => ({ tools: stubTools }), onBack: () => {} });
       renderer.root.add(current.node);
       current.focus?.();
       await keys.typeText("what happened?", 5);
@@ -765,7 +903,7 @@ describe("chat screen", () => {
     ): Promise<string> {
       current = await makeChatScreen(renderer, {
         provider: options.provider ?? thinkingProvider(),
-        tools: options.tools ?? stubTools,
+        loadTurnContext: async () => ({ tools: options.tools ?? stubTools }),
         ...(options.showThinking !== undefined ? { showThinking: options.showThinking } : {}),
         // Stands in for /thinking, without its settings file.
         commands: [{ name: "thinking", description: "", whileBusy: true, run: (chat) => chat.setShowThinking(true) }],
@@ -797,7 +935,6 @@ describe("chat screen", () => {
       let release!: () => void;
       const released = new Promise<void>((resolve) => (release = resolve));
       const frame = await runTurn({
-        tools: [],
         provider: {
           async *streamChat(): AsyncGenerator<ChatEvent> {
             yield { type: "reasoning", delta: "**Reading the room**\n\nThe table wants a heist. " };
@@ -824,7 +961,6 @@ describe("chat screen", () => {
     test("a long headline is cut to the row, never wrapped", async () => {
       const long = "Weighing every possible ending for the haunted toy workshop ".repeat(3);
       const frame = await runTurn({
-        tools: [],
         provider: {
           async *streamChat(): AsyncGenerator<ChatEvent> {
             yield { type: "reasoning", delta: `**${long.trim()}**` };
@@ -914,8 +1050,7 @@ describe("chat screen", () => {
 
     current = await makeChatScreen(renderer, {
       provider: chattyProvider,
-      systemPrompt: "You plan.",
-      tools,
+      loadTurnContext: async () => ({ systemPrompt: "You plan.", tools }),
       model: "test-model",
       onBack: () => {},
     });
@@ -1034,7 +1169,7 @@ describe("chat screen", () => {
       const channel = makeAskChannel();
       current = await makeChatScreen(renderer, {
         provider: askingProvider(args, replyDelay),
-        tools: resolveTools(["ask_user"], { ask: channel }),
+        loadTurnContext: async () => ({ tools: resolveTools(["ask_user"], { ask: channel }) }),
         ask: channel,
         ...(chatLog ? { chatLog } : {}),
         onBack: () => {
@@ -1072,7 +1207,7 @@ describe("chat screen", () => {
       const channel = makeAskChannel();
       current = await makeChatScreen(renderer, {
         provider: askingProvider(ONE_OF_TWO),
-        tools: resolveTools(["ask_user"], { ask: channel }),
+        loadTurnContext: async () => ({ tools: resolveTools(["ask_user"], { ask: channel }) }),
         ask: channel,
         isInputActive: () => active,
         onStateChange: (state) => states.push(state),

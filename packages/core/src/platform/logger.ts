@@ -36,22 +36,17 @@ export function log(event: string, fields: Record<string, unknown> = {}): void {
   current.log(event, fields);
 }
 
-/** Record a failure with the error's message (masked by the host like everything else). */
-export function logError(event: string, error: unknown, fields: Record<string, unknown> = {}): void {
-  const detail = error instanceof Error ? { error: error.message, errorName: error.name } : { error: String(error) };
-  current.log(event, { ...fields, ...detail });
-}
-
 /**
- * An error's kind, which is always safe to log, and its message only where it
- * can't quote content: the language's own type errors (a browser's network
- * errors among them), or any error once content is allowed. A store's message
- * can name a campaign.
+ * What to log about any caught error: its kind, which is always safe, and its
+ * message only where that can't quote content: the language's own type errors
+ * (network errors among them), or any error once content is allowed. A store's
+ * message can name a campaign.
  */
 export function errorFields(error: unknown): Record<string, unknown> {
   if (!(error instanceof Error)) return { errorName: typeof error, ...(logContent() && { error: String(error) }) };
-  // An XRPC error's code (`RecordNotFound`) and status, as `LexError` carries them.
-  const { error: code, status } = error as { error?: unknown; status?: unknown };
+  // The system's code (`ENOENT`), or an XRPC error's (`RecordNotFound`) with its status, as `LexError` carries them.
+  const { code: system, error: xrpc, status } = error as { code?: unknown; error?: unknown; status?: unknown };
+  const code = typeof system === "string" ? system : xrpc;
   const plain = error instanceof TypeError || error instanceof ReferenceError || error instanceof RangeError;
   return {
     errorName: error.name,
@@ -59,6 +54,35 @@ export function errorFields(error: unknown): Record<string, unknown> {
     ...(typeof status === "number" && { status }),
     ...((plain || logContent()) && { error: error.message }),
   };
+}
+
+/** `at name (address:line:column)`, as Chrome writes a stack's frames. */
+const CHROME_FRAME = /^at (?:async )?(?:.+ \()?\S+:\d+:\d+\)?$/;
+/** `name@address:line:column`, as Firefox and Safari do. */
+const FIREFOX_FRAME = /^[^\s@]*@\S+:\d+:\d+$/;
+
+/**
+ * Where an error was thrown, without its message, which can quote anything.
+ * Chrome's stack opens with the message, so it is cut off first; if it can't
+ * be found there, nothing of the stack is safe to show.
+ */
+export function stackFrames(error: unknown): string[] {
+  if (!(error instanceof Error) || !error.stack) return [];
+  let stack = error.stack;
+  let frame = FIREFOX_FRAME;
+  if (!frame.test(stack.split("\n")[0]!)) {
+    const at = stack.indexOf(error.message);
+    if (at < 0) return [];
+    stack = stack.slice(at + error.message.length);
+    frame = CHROME_FRAME;
+  }
+  return stack
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => frame.test(line))
+    // An address's query can hold a one-time sign-in code.
+    .map((line) => line.replace(/[?#]\S*?(?=:\d+:\d+\)?$)/, ""))
+    .slice(0, 8);
 }
 
 /** Whether content (tool arguments and results) may be logged. */

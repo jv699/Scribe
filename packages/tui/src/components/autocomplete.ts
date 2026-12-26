@@ -4,12 +4,12 @@
  */
 import {
   BoxRenderable,
-  TextRenderable,
   type KeyEvent,
   type RenderContext,
   type TextareaRenderable,
 } from "@opentui/core";
 import { theme } from "../theme.ts";
+import { makeSuggestionRows } from "./suggestion-rows.ts";
 import { activeCompletion, applyCompletion } from "@scribe/core/chat/completion.ts";
 import type { CompletionItem, CompletionSource } from "@scribe/core/completions.ts";
 
@@ -27,12 +27,6 @@ export interface Autocomplete {
   handleKey(key: KeyEvent): boolean;
   close(): void;
   dispose(): void;
-}
-
-interface Row {
-  node: BoxRenderable;
-  label: TextRenderable;
-  description: TextRenderable;
 }
 
 export function makeAutocomplete(ctx: RenderContext, options: AutocompleteOptions): Autocomplete {
@@ -54,64 +48,23 @@ export function makeAutocomplete(ctx: RenderContext, options: AutocompleteOption
   });
   anchor.add(popup);
 
-  // Rows are allocated once and refilled as the list filters or scrolls, so
-  // typing doesn't churn the renderable tree on every keystroke.
-  const rows: Row[] = [];
-  for (let i = 0; i < maxRows; i++) {
-    const node = new BoxRenderable(ctx, {
-      width: "100%",
-      flexDirection: "row",
-      paddingLeft: 1,
-      paddingRight: 1,
-      backgroundColor: theme.surfaceRaised,
-    });
-    const label = new TextRenderable(ctx, { content: "", fg: theme.textDim });
-    const description = new TextRenderable(ctx, { content: "", fg: theme.textMuted });
-    node.add(label);
-    node.add(description);
-    popup.add(node);
-    rows.push({ node, label, description });
-  }
+  const rows = makeSuggestionRows(ctx, popup, maxRows);
 
   let items: CompletionItem[] = [];
   let selected = 0;
-  let offset = 0;
   let open = false;
   let substituting = false;
   let generation = 0;
   let destroyed = false;
 
   function paint(): void {
-    // Scroll only enough to keep the selection visible.
-    if (selected < offset) offset = selected;
-    else if (selected >= offset + maxRows) offset = selected - maxRows + 1;
-
-    const shown = Math.min(maxRows, items.length);
-    popup.height = shown;
-
-    // Use the full list width so the description column does not shift while scrolling.
-    const labelWidth = items.reduce((widest, item) => Math.max(widest, item.label.length), 0);
-
-    for (const [i, row] of rows.entries()) {
-      const item = i < shown ? items[offset + i] : undefined;
-      if (!item) {
-        row.node.visible = false;
-        continue;
-      }
-      const active = offset + i === selected;
-      row.node.visible = true;
-      row.node.backgroundColor = active ? theme.accent : theme.surfaceRaised;
-      row.label.content = item.description ? item.label.padEnd(labelWidth) : item.label;
-      row.label.fg = active ? theme.text : theme.textDim;
-      row.description.content = item.description ? `  ${item.description}` : "";
-      row.description.fg = active ? theme.text : theme.textMuted;
-    }
+    popup.height = rows.paint(items, selected);
   }
 
   function show(next: CompletionItem[]): void {
     items = next;
     selected = 0;
-    offset = 0;
+    rows.clear();
     open = true;
     popup.visible = true;
     paint();

@@ -2,21 +2,34 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import { errorMessage } from "@scribe/core/format.ts";
 import { createCampaign, listCampaigns, type Campaign } from "@scribe/core/store/campaigns.ts";
 import { campaignBlurb, latestLine } from "../campaign/summary.ts";
+import { LEAVE_NEW_CAMPAIGN, type OpenPage } from "../chat/leave.ts";
 import type { Scene } from "../scene.ts";
 import type { OpenedSpace } from "../storage.ts";
+import { agreesTo, useLeaveCheck } from "./chat-shell.tsx";
 import { CoverView, SceneView } from "./SceneView.tsx";
 
 /** The landscape over the list: the app's own, the same for everyone. */
 const HERO: Scene = { seed: "hearth", place: "camp", sky: "ember" };
 
-export function Campaigns({ space, onOpen }: { space: OpenedSpace; onOpen: (campaign: Campaign) => void }) {
+export function Campaigns({
+  space,
+  page,
+  startCreating,
+  onOpen,
+}: {
+  space: OpenedSpace;
+  page: OpenPage;
+  /** Open on the New campaign form: the home page's way in, for someone with no campaigns. */
+  startCreating: boolean;
+  onOpen: (campaign: Campaign) => void;
+}) {
   const fs = space.workspace.campaigns;
   const [campaigns, setCampaigns] = useState<{ campaign: Campaign; blurb: string }[] | null>(null);
   /** Each campaign's newest session, by folder: filled in once the cards are up. */
   const [latest, setLatest] = useState<Record<string, string>>({});
   const loads = useRef(0);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [creating, setCreating] = useState(false);
+  const [creating, setCreating] = useState(startCreating);
 
   const load = useCallback(async () => {
     const load = ++loads.current;
@@ -51,6 +64,7 @@ export function Campaigns({ space, onOpen }: { space: OpenedSpace; onOpen: (camp
     return (
       <NewCampaignForm
         space={space}
+        page={page}
         onDone={async (created) => {
           setCreating(false);
           if (created) await load();
@@ -95,12 +109,25 @@ export function Campaigns({ space, onOpen }: { space: OpenedSpace; onOpen: (camp
   );
 }
 
-function NewCampaignForm({ space, onDone }: { space: OpenedSpace; onDone: (created: boolean) => void | Promise<void> }) {
+function NewCampaignForm({
+  space,
+  page,
+  onDone,
+}: {
+  space: OpenedSpace;
+  page: OpenPage;
+  onDone: (created: boolean) => void | Promise<void>;
+}) {
   const [name, setName] = useState("");
   const [system, setSystem] = useState("");
   const [description, setDescription] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const unsaved = () => `${name}${system}${description}`.trim() !== "";
+  /** While it is being created there is nothing left to lose: leaving doesn't stop it. */
+  const questions = () => (unsaved() && !busy ? [LEAVE_NEW_CAMPAIGN] : []);
+  useLeaveCheck(page, { questions, unsaved });
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -111,11 +138,13 @@ function NewCampaignForm({ space, onDone }: { space: OpenedSpace; onDone: (creat
     setBusy(true);
     setError(null);
     try {
-      await createCampaign(space.workspace.campaigns, {
-        name: name.trim(),
-        system: system.trim(),
-        description: description.trim(),
-      });
+      await page.land(
+        createCampaign(space.workspace.campaigns, {
+          name: name.trim(),
+          system: system.trim(),
+          description: description.trim(),
+        }),
+      );
       await onDone(true);
     } catch (e) {
       setError(`Couldn't create the campaign: ${errorMessage(e)}`);
@@ -128,16 +157,17 @@ function NewCampaignForm({ space, onDone }: { space: OpenedSpace; onDone: (creat
       <h1>New campaign</h1>
       <div className="field">
         <label htmlFor="campaign-name">Name</label>
-        <input id="campaign-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="Curse of Strahd" />
+        <input id="campaign-name" readOnly={busy} value={name} onChange={(e) => setName(e.target.value)} placeholder="Curse of Strahd" />
       </div>
       <div className="field">
         <label htmlFor="campaign-system">System</label>
-        <input id="campaign-system" value={system} onChange={(e) => setSystem(e.target.value)} placeholder="D&D 5e" />
+        <input id="campaign-system" readOnly={busy} value={system} onChange={(e) => setSystem(e.target.value)} placeholder="D&D 5e" />
       </div>
       <div className="field">
         <label htmlFor="campaign-background">Background</label>
         <textarea
           id="campaign-background"
+          readOnly={busy}
           value={description}
           onChange={(e) => setDescription(e.target.value)}
           placeholder="Where the story starts, what the players should know, the tone you want."
@@ -149,7 +179,7 @@ function NewCampaignForm({ space, onDone }: { space: OpenedSpace; onDone: (creat
         <button type="submit" disabled={busy}>
           {busy ? "Creating…" : "Create"}
         </button>
-        <button type="button" className="ghost" disabled={busy} onClick={() => void onDone(false)}>
+        <button type="button" className="ghost" disabled={busy} onClick={() => agreesTo(questions()) && void onDone(false)}>
           Cancel
         </button>
       </div>

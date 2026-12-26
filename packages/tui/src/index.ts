@@ -1,34 +1,15 @@
-import { createCliRenderer, type KeyEvent } from "@opentui/core";
-import { theme } from "./theme.ts";
-import { makeCampaignDialog } from "./components/campaign-dialog.ts";
-import { makeMainMenuScreen, type MainMenuView } from "./screens/main-menu.ts";
-import { makeCampaignWorkspaceScreen, sessionChatTitle, type SessionChatHost } from "./screens/campaign-workspace.ts";
-import { makeSettingsScreen } from "./screens/settings.ts";
-import { makeBenchScreen } from "./screens/bench.ts";
-import { makeChatScreen } from "./screens/chat.ts";
-import type { ChatEffort } from "@scribe/core/chat/controller.ts";
-import type { Screen } from "./screens/screen.ts";
-import { showsThinking, withThinking, type Settings } from "@scribe/core/store/settings.ts";
-import { loadSettingsWithStatus, saveReasoningEffort, saveSettings, saveThinking } from "./platform/settings-file.ts";
-import { createCampaign, listCampaigns, loadCampaign, type Campaign } from "@scribe/core/store/campaigns.ts";
-import { createProviderFromSettings, hostOf, listModelInfos, resolveProvider } from "@scribe/core/provider/openai.ts";
+import { createCliRenderer } from "@opentui/core";
 import { errorMessage } from "@scribe/core/format.ts";
-import type { ChatProvider, ModelInfo } from "@scribe/core/provider/types.ts";
-import type { ActiveOneshot } from "@scribe/core/agent/tools/types.ts";
-import { makeAskChannel } from "@scribe/core/agent/ask.ts";
 import { DEFAULT_NAMES_KEY_ENV } from "@scribe/core/names/behind-the-name.ts";
-import type { Session } from "@scribe/core/store/sessions.ts";
-import type { Workspace } from "@scribe/core/platform/fs.ts";
-import { indexSources } from "@scribe/core/store/sources.ts";
-import { campaignCompletions, oneshotCompletions } from "@scribe/core/completions.ts";
-import { oneshotCommands, thinkingCommand, type ChatThinkingMode, type ThinkingSetting } from "@scribe/core/commands.ts";
+import { apiKeyFrom, hostOf, resolveProvider } from "@scribe/core/provider/openai.ts";
+import { startApp } from "./app.ts";
 import { logsDir, parseCli } from "./cli.ts";
 import { EXIT_FAILED, PIPED_WAIT_MS, readPiped, runPrint } from "./headless.ts";
-import { makeNames, oneshotSetup, sessionChatLog, sessionSetup } from "@scribe/core/chat-setup.ts";
-import { configureLogging, log, logError, loggingEnabled, logLevelFrom } from "./log.ts";
+import { configureLogging, errorFields, log, loggingEnabled, logLevelFrom, stackFrames } from "./log.ts";
+import { installNodePlatform } from "./platform/index.ts";
+import { loadSettingsWithStatus } from "./platform/settings-file.ts";
+import { theme } from "./theme.ts";
 import { VERSION } from "./version.ts";
-import { bunMarkdown, installNodePlatform } from "./platform/index.ts";
-import { nodeWorkspace } from "./platform/node-workspace.ts";
 
 // Core reads keys and logs only through what the host installs.
 installNodePlatform();
@@ -50,19 +31,22 @@ const loaded = await loadSettingsWithStatus().catch((error: unknown) => {
   console.error(`Scribe couldn't start: ${errorMessage(error)}`);
   process.exit(1);
 });
-let settings: Settings = loaded.settings;
+const { settings } = loaded;
 
 // Print mode never starts the renderer: one turn, printed, then exit.
 if (cli.kind === "print") {
   // No OpenTUI here to catch these, so a stray error must end the run rather than leave it hanging.
   const fatal = (kind: string) => (error: unknown) => {
-    logError(kind, error, { stack: error instanceof Error ? error.stack : undefined });
+    log(kind, { ...errorFields(error), at: stackFrames(error) });
     console.error(`Scribe stopped: ${errorMessage(error)}`);
     process.exit(EXIT_FAILED);
   };
   process.on("uncaughtException", fatal("app.uncaught-error"));
   process.on("unhandledRejection", fatal("app.unhandled-rejection"));
   logStart(null);
+  // Only names are at stake, so the run goes on; the provider's problem stops it (`keyProblem`).
+  if (loaded.keyProblems.namesApiKeyEnv) console.error(loaded.keyProblems.namesApiKeyEnv);
+  for (const problem of Object.values(loaded.folderProblems)) console.error(problem);
   const piped = process.stdin.isTTY
     ? ""
     : await readPiped(Bun.stdin.stream(), cli.prompt === null ? null : PIPED_WAIT_MS, (text) =>
@@ -80,6 +64,7 @@ if (cli.kind === "print") {
     {
       settings,
       configStatus: loaded.status,
+      keyProblem: loaded.keyProblems.apiKeyEnv,
       // Writes keep their order, so the last one's callback means all of them are out.
       stdout: (text) => void (output = new Promise((resolve) => process.stdout.write(text, () => resolve(undefined)))),
       stderr: (text) => process.stderr.write(text),
@@ -102,11 +87,13 @@ renderer.setTerminalTitle("Scribe");
 
 logStart(`${renderer.width}x${renderer.height}`);
 
-/** What a bug report needs to know about this setup: names of key variables and whether they are set, never keys. */
+/** What a bug report needs to know about this setup: which key variables are set, never keys. */
 function logStart(terminal: string | null): void {
   if (!logFile) return;
-  const isSet = (name: string | undefined): boolean => !!name && !!process.env[name];
-  const namesKeyEnv = settings.namesApiKeyEnv ?? DEFAULT_NAMES_KEY_ENV;
+  const isSet = (name: string | undefined): boolean => !!apiKeyFrom(name);
+  // A setting that names nothing may be a key pasted there by mistake, of a kind
+  // `keyVarProblem` can't tell from a name, so only a variable that is set is named.
+  const nameOf = (name: string | undefined): string | null => (!name ? null : isSet(name) ? name : "(names no set variable)");
   const provider = resolveProvider(settings);
   log("app.start", {
     version: VERSION,
@@ -118,10 +105,10 @@ function logStart(terminal: string | null): void {
     host: hostOf(provider.baseUrl),
     model: provider.model,
     reasoningEffort: settings.reasoningEffort ?? null,
-    apiKeyEnv: settings.apiKeyEnv ?? null,
+    apiKeyEnv: nameOf(settings.apiKeyEnv),
     apiKeySet: isSet(settings.apiKeyEnv),
-    namesKeyEnv,
-    namesKeySet: isSet(namesKeyEnv),
+    namesKeyEnv: nameOf(settings.namesApiKeyEnv),
+    namesKeySet: isSet(settings.namesApiKeyEnv ?? DEFAULT_NAMES_KEY_ENV),
     campaignsDir: settings.campaignsDir,
     oneshotsDir: settings.oneshotsDir,
     sourcesDir: settings.sourcesDir,
@@ -133,257 +120,18 @@ function logStart(terminal: string | null): void {
   // vanish with the screen. Record them only: debugging must not change
   // what happens to an error, or it changes the bug being chased.
   const record = (kind: string) => (error: unknown) => {
-    logError(kind, error, { stack: error instanceof Error ? error.stack : undefined });
+    log(kind, { ...errorFields(error), at: stackFrames(error) });
   };
   process.on("uncaughtException", record("app.uncaught-error"));
   process.on("unhandledRejection", record("app.unhandled-rejection"));
 }
 
-// Warm the cache without letting indexing failures block startup.
-void indexSources(workspace().sources).catch((error: unknown) => logError("sources.index-failed", error));
-
-let currentScreen: Screen | null = null;
-
-/** How long quitting waits for a chat's last save. */
-const QUIT_SAVE_MS = 2000;
-
-async function quitApp(): Promise<void> {
-  // Let the caller finish: a dialog that asked first still has itself to close.
-  await Promise.resolve();
-  const saved = currentScreen?.dispose?.();
-  renderer.destroy();
-  // The process takes a save still on its way with it.
-  if (saved) await Promise.race([saved, new Promise((resolve) => setTimeout(resolve, QUIT_SAVE_MS))]);
-  log("app.quit");
-  // Only if it is still running: a failed write switches logging off.
-  if (logFile && loggingEnabled()) console.log(`Debug log: ${logFile}`);
-  process.exit(0);
-}
-
-const onAppKeypress = (key: KeyEvent): void => {
-  if (key.name !== "c" || !key.ctrl || key.shift || key.meta || key.option) return;
-
-  // Keep Ctrl+C out of the focused textarea/dialog. A held key should not
-  // count as the deliberate second press when the terminal can identify it.
-  key.preventDefault();
-  key.stopPropagation();
-  if (key.eventType === "repeat" || key.repeated) return;
-
-  if (currentScreen?.handleInterrupt?.(quitApp) === "handled") return;
-  quitApp();
-};
-renderer.keyInput.on("keypress", onAppKeypress);
-
-function showScreen(screen: Screen): void {
-  if (currentScreen) {
-    currentScreen.dispose?.();
-    renderer.root.remove(currentScreen.node);
-    currentScreen.node.destroyRecursively();
-  }
-  currentScreen = screen;
-  renderer.root.add(screen.node);
-  screen.focus?.();
-}
-
-let introPlayed = false;
-
-/** Set by a failed navigation, shown once on the menu it falls back to. */
-let pendingError: string | undefined;
-
-// Report failures in the menu: console output is hidden behind the alt screen.
-function navigate(fn: () => Promise<unknown>): void {
-  void fn().catch((err: unknown) => {
-    pendingError = `Navigation failed: ${errorMessage(err)}`;
-    void showMainMenu();
-  });
-}
-
-async function showMainMenu(initialView: MainMenuView = "root"): Promise<void> {
-  const campaigns = await listCampaigns(workspace().campaigns);
-  const error = pendingError;
-  pendingError = undefined;
-  showScreen(
-    makeMainMenuScreen(renderer, {
-      campaigns,
-      initialView,
-      error,
-      playIntro: !introPlayed,
-      onCreateCampaign: () => campaignDialog.open(),
-      onSelectCampaign: (campaign) => navigate(() => showCampaignWorkspace(campaign)),
-      onSettings: () => navigate(showSettingsScreen),
-      onOneshotPlanner: () => navigate(showOneshotPlanner),
-      onBench: () => navigate(showBench),
-      onQuit: quitApp,
-    }),
-  );
-  introPlayed = true;
-}
-
-/** The stores for the folders the settings name now: Settings can change them. */
-function workspace(): ReturnType<typeof nodeWorkspace> {
-  return nodeWorkspace(settings);
-}
-
-async function showSettingsScreen(): Promise<void> {
-  showScreen(
-    await makeSettingsScreen(renderer, {
-      settings,
-      onSaved: async (next) => {
-        await saveSettings(next);
-        settings = next;
-      },
-      onBack: () => navigate(showMainMenu),
-    }),
-  );
-}
-
-/** Failed or unsupported metadata lookups leave the header showing the model ID. */
-async function fetchModelInfo(model: string): Promise<ModelInfo | undefined> {
-  try {
-    const infos = await listModelInfos(resolveProvider(settings));
-    return infos.find((info) => info.id === model);
-  } catch {
-    return undefined;
-  }
-}
-
-/** App-wide, like the model: /effort in any chat changes it for all of them. */
-const reasoningEffort: ChatEffort = {
-  get: () => settings.reasoningEffort,
-  set: async (effort) => {
-    const change = { from: settings.reasoningEffort ?? null, to: effort ?? null };
-    try {
-      // Only this key is written: the rest of the file stays as it is on disk.
-      await saveReasoningEffort(effort);
-    } catch (error) {
-      logError("settings.effort-failed", error, change);
-      throw error;
-    }
-    log("settings.effort", change);
-    const next: Settings = { ...settings };
-    if (effort) next.reasoningEffort = effort;
-    else delete next.reasoningEffort;
-    settings = next;
+await startApp(renderer, {
+  loaded,
+  onExit: () => {
+    log("app.quit");
+    // Only if it is still running: a failed write switches logging off.
+    if (logFile && loggingEnabled()) console.log(`Debug log: ${logFile}`);
+    process.exit(0);
   },
-};
-
-function makeChatOptions(): {
-  provider: ChatProvider;
-  model: string;
-  modelInfo: Promise<ModelInfo | undefined>;
-  effort: ChatEffort;
-} {
-  const { model } = resolveProvider(settings);
-  return {
-    provider: createProviderFromSettings(settings),
-    model,
-    modelInfo: fetchModelInfo(model),
-    effort: reasoningEffort,
-  };
-}
-
-/**
- * A mode's "show thinking" setting for /thinking: changed here at once (so it
- * holds for the rest of the run even if the save fails), then only its key is
- * written, like /effort's.
- */
-function thinkingSetting(mode: ChatThinkingMode): ThinkingSetting {
-  return {
-    mode,
-    get: () => showsThinking(settings, mode),
-    set: async (show) => {
-      settings = withThinking(settings, mode, show);
-      try {
-        await saveThinking(mode, show);
-      } catch (error) {
-        logError("settings.thinking-failed", error, { mode, show });
-        throw error;
-      }
-      log("settings.thinking", { mode, show });
-    },
-  };
-}
-
-async function showOneshotPlanner(): Promise<void> {
-  const ask = makeAskChannel();
-  const activeOneshot: ActiveOneshot = { current: null };
-  const work = workspace();
-  const screen = await makeChatScreen(renderer, {
-    ...makeChatOptions(),
-    title: "Drafting Table",
-    showThinking: showsThinking(settings, "oneshot"),
-    emptyHint:
-      "Plan a one-shot or brainstorm an idea: describe what you have in mind and Scribe will help shape it.\n\n" +
-      "Type / for commands (/save keeps the plan, /map draws it) and @ to bring in a saved one-shot or a source.",
-    ...(await oneshotSetup(work, settings, activeOneshot, { ask, names: makeNames(settings), renderMarkdown: bunMarkdown })),
-    ask,
-    completions: oneshotCompletions(work),
-    commands: [
-      ...oneshotCommands(work, activeOneshot, bunMarkdown),
-      thinkingCommand(thinkingSetting("oneshot")),
-    ],
-    onBack: () => navigate(showMainMenu),
-  });
-  activeOneshot.onRead = (oneshot) => screen.setTitle(`Drafting Table • ${oneshot.displayName}`);
-  showScreen(screen);
-}
-
-async function showBench(): Promise<void> {
-  showScreen(await makeBenchScreen(renderer, { settings, workspace: workspace(), onBack: () => navigate(showMainMenu) }));
-}
-
-async function showCampaignWorkspace(campaign: Campaign): Promise<void> {
-  const work = workspace();
-  const { campaigns } = work;
-  // Re-read from disk so external edits (and our own changes) are reflected.
-  const fresh = (await loadCampaign(campaigns, campaign.dir)) ?? campaign;
-  showScreen(
-    await makeCampaignWorkspaceScreen(renderer, {
-      campaign: fresh,
-      campaigns,
-      onBack: () => navigate(() => showMainMenu("campaigns")),
-      makeSessionChat: (session, host) => makeCampaignSessionChat(work, fresh, session, host),
-    }),
-  );
-}
-
-async function makeCampaignSessionChat(
-  work: Workspace,
-  campaign: Campaign,
-  session: Session,
-  host: SessionChatHost,
-): Promise<Awaited<ReturnType<typeof makeChatScreen>>> {
-  const ask = makeAskChannel();
-  // Made once per chat, outside loadTurnContext, so it remembers names across turns.
-  const names = makeNames(settings);
-  return makeChatScreen(renderer, {
-    ...makeChatOptions(),
-    title: sessionChatTitle(session),
-    showThinking: showsThinking(settings, "campaign"),
-    emptyHint:
-      "Plan this session with Scribe: describe what you want to happen and it will draft the notes.\n\n" +
-      "Type @ to bring in a past session, the story so far, or a source, and / for commands.",
-    loadTurnContext: () => sessionSetup(work, settings, campaign, session, { ask, names }),
-    chatLog: sessionChatLog(work, campaign, session, names),
-    ask,
-    completions: campaignCompletions(work, campaign),
-    commands: [thinkingCommand(thinkingSetting("campaign"))],
-    isInputActive: host.isInputActive,
-    onInputFocus: host.onInputFocus,
-    onStateChange: host.onStateChange,
-    onBack: host.onBack,
-  });
-}
-
-const campaignDialog = makeCampaignDialog(renderer, {
-  onSubmit: (input) => {
-    navigate(async () => {
-      const campaign = await createCampaign(workspace().campaigns, input);
-      await showCampaignWorkspace(campaign);
-    });
-  },
-  onCancel: () => currentScreen?.focus?.(),
 });
-renderer.root.add(campaignDialog.layer);
-
-await showMainMenu();

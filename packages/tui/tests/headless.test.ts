@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -7,9 +7,9 @@ import { UNATTENDED_RULES } from "@scribe/core/agent/prompts.ts";
 import { readPiped, runPrint, type PrintDeps, type PrintRequest, type PrintResult } from "../src/headless.ts";
 import type { ChatEvent, ChatMessage, ChatProvider, ToolDefinition } from "@scribe/core/provider/types.ts";
 import { createCampaign, type Campaign } from "@scribe/core/store/campaigns.ts";
-import { loadChatLog } from "@scribe/core/store/chat-log.ts";
+import { openChatLog } from "@scribe/core/store/chat-log.ts";
 import { createSession, listSessions, readSessionNotes } from "@scribe/core/store/sessions.ts";
-import type { Settings } from "@scribe/core/store/settings.ts";
+import type { TerminalSettings } from "../src/platform/settings-file.ts";
 import { installNodePlatform } from "../src/platform/index.ts";
 import { makeNodeFs } from "../src/platform/node-fs.ts";
 
@@ -45,7 +45,7 @@ function scriptedProvider(script: ChatEvent[][]): ChatProvider & {
 }
 
 let dir: string;
-let settings: Settings;
+let settings: TerminalSettings;
 let realConfigDir: string | undefined;
 let stdout: string;
 let stderr: string;
@@ -135,6 +135,29 @@ describe("the Drafting Table", () => {
     expect(stdout).toBe("None saved yet.\n");
   });
 
+  test("a cut-off answer is printed with a warning beside it, and an empty one fails", async () => {
+    const cut = (): ChatEvent[] => [text("Act one: the"), { type: "finish", reason: "length" }];
+    expect(await runPrint(print("Draft a heist"), deps(scriptedProvider([cut()])))).toBe(0);
+    expect(stdout).toBe("Act one: the\n");
+    expect(stderr).toContain("Cut off");
+
+    stdout = stderr = "";
+    await runPrint(print("Draft a heist", { output: "json" }), deps(scriptedProvider([cut()])));
+    expect(JSON.parse(stdout)).toMatchObject({ status: "done", answer: "Act one: the", cutOff: "length" });
+    expect(stderr).toBe("");
+
+    stdout = "";
+    expect(await runPrint(print("Draft a heist"), deps(scriptedProvider([[]])))).toBe(2);
+    expect(stdout).toBe("");
+    expect(stderr).toContain("empty reply");
+  });
+
+  test("--output json says a PDF that couldn't be made failed", async () => {
+    const provider = scriptedProvider([[call("c1", "export_pdf", {})], [text("Save it first.")]]);
+    await runPrint(print("Make a PDF", { output: "json" }), deps(provider));
+    expect((JSON.parse(stdout) as PrintResult).tools).toMatchObject([{ name: "export_pdf", failed: true }]);
+  });
+
   test("--output json reports the answer, tools, and summed usage", async () => {
     const provider = scriptedProvider([
       [call("c1", "list_oneshots", {}), usage(100, 5)],
@@ -182,9 +205,24 @@ describe("a campaign session", () => {
     expect(await readSessionNotes(campaigns(), session)).toContain("The miller lies.");
     // On disk, where the campaign folder is.
     expect(await readFile(join(settings.campaignsDir, session.path), "utf8")).toContain("The miller lies.");
-    const logged = await loadChatLog(campaigns(), campaign.dir, 2, "plan");
+    const logged = await openChatLog(campaigns(), campaign.dir, 2, "plan").load();
     expect(logged.map((m) => m.role)).toEqual(["user", "assistant", "tool", "assistant"]);
     expect(logged.at(-1)?.content).toBe("Drafted session 2.");
+  });
+
+  test("a session used in the app meanwhile keeps what was said there, and the run says so", async () => {
+    const campaign = await makeCampaign(["Arrival"]);
+    const inApp = [{ role: "user" as const, content: "said in the app" }];
+    const provider: ChatProvider = {
+      async *streamChat() {
+        await openChatLog(campaigns(), campaign.dir, 1, "plan").save(inApp);
+        yield text("Here's a plan.");
+      },
+    };
+    expect(await runPrint(print("Plan it", { campaign: campaign.name }), deps(provider))).toBe(0);
+    expect(stdout).toBe("Here's a plan.\n");
+    expect(stderr).toContain("Couldn't save the session's chat log: it was changed somewhere else");
+    expect(await openChatLog(campaigns(), campaign.dir, 1, "plan").load()).toEqual(inApp);
   });
 
   test("a later run resumes the session's conversation", async () => {
@@ -238,7 +276,7 @@ describe("a campaign session", () => {
     expect(code).toBe(2);
     expect(stdout).toBe("");
     expect(stderr).toContain("upstream exploded");
-    const logged = await loadChatLog(campaigns(), campaign.dir, 1, "plan");
+    const logged = await openChatLog(campaigns(), campaign.dir, 1, "plan").load();
     expect(logged.map((m) => m.role)).toEqual(["user", "assistant", "tool"]);
   });
 });
@@ -339,12 +377,29 @@ describe("settings the user never chose", () => {
     expect(provider.received).toHaveLength(0);
   });
 
+  test("a key pasted into the config is refused before any request", async () => {
+    const provider = scriptedProvider([[text("never")]]);
+    expect(await runPrint(print("hi"), deps(provider, { keyProblem: "That isn't a variable's name." }))).toBe(1);
+    expect(stderr).toBe("That isn't a variable's name.\n");
+    expect(provider.received).toHaveLength(0);
+  });
+
   test("a hand-edited base URL without a scheme is named, not reported as unreachable", async () => {
     settings.baseUrl = "openrouter.ai/api/v1";
     const provider = scriptedProvider([[text("never")]]);
     expect(await runPrint(print("hi"), deps(provider))).toBe(1);
     expect(stderr).toContain("http:// or https://");
-    expect(stderr).toContain('"openrouter.ai/api/v1"');
+    expect(stderr).toContain("baseUrl in ");
+  });
+
+  test("a hand-edited base URL holding a password or a key is refused without repeating it", async () => {
+    for (const baseUrl of ["https://me:hunter2@proxy.example/v1", "me:hunter2@proxy.example/v1", "https://proxy.example/v1?key=hunter2", "sk-hunter2"]) {
+      settings.baseUrl = baseUrl;
+      stdout = stderr = "";
+      expect(await runPrint(print("hi", { output: "json" }), deps(scriptedProvider([[text("never")]])))).toBe(1);
+      expect(stdout).toContain("The base URL");
+      expect(stdout + stderr).not.toContain("hunter2");
+    }
   });
 });
 
@@ -401,12 +456,12 @@ describe("scribe -p as a process", () => {
     return { server, bodies };
   }
 
-  async function writeConfig(baseUrl: string): Promise<string> {
+  async function writeConfig(baseUrl: string, extra: Record<string, unknown> = {}): Promise<string> {
     const configDir = join(dir, "config");
     await mkdir(configDir, { recursive: true });
     await writeFile(
       join(configDir, "config.json"),
-      JSON.stringify({ ...settings, baseUrl, model: "fake-model" }),
+      JSON.stringify({ ...settings, baseUrl, model: "fake-model", ...extra }),
     );
     return configDir;
   }
@@ -425,6 +480,26 @@ describe("scribe -p as a process", () => {
     ]);
     return { out, err, code };
   }
+
+  test("a key pasted into the config reaches neither the output nor the debug log", async () => {
+    const { server, bodies } = fakeServer("never");
+    try {
+      // The second is no known key's shape, so only its not being set gives it away.
+      for (const apiKeyEnv of ["sk-test-0123456789abcdef", "zq0123456789"]) {
+        const configDir = await writeConfig(`http://localhost:${server.port}/v1`, { apiKeyEnv, namesApiKeyEnv: "nm0123456789" });
+        const { out, err, code } = await scribe(["--debug", "-p", "hi", "--output", "json"], configDir);
+        expect(code).toBe(1);
+        const [logName] = await readdir(join(configDir, "logs"));
+        const log = await readFile(join(configDir, "logs", logName!), "utf8");
+        expect(log).toContain('"event":"app.start"');
+        expect(log).not.toContain("0123456789");
+        if (apiKeyEnv.startsWith("sk-")) expect(out + err).not.toContain("0123456789");
+      }
+      expect(bodies).toHaveLength(0);
+    } finally {
+      server.stop(true);
+    }
+  });
 
   test("streams a reply from a real HTTP provider, with piped input below the prompt", async () => {
     const { server, bodies } = fakeServer("A haunted mill, three rooms deep.");
@@ -465,7 +540,7 @@ describe("scribe -p as a process", () => {
       expect(bodies[1]?.messages.at(-1)).toMatchObject({ role: "tool", tool_call_id: "c1" });
       const session = (await listSessions(campaigns(), campaign)).find((s) => s.number === 2)!;
       expect(await readFile(join(settings.campaignsDir, session.path), "utf8")).toContain("The miller lies.");
-      const logged = await loadChatLog(campaigns(), campaign.dir, 2, "plan");
+      const logged = await openChatLog(campaigns(), campaign.dir, 2, "plan").load();
       expect(logged.at(-1)?.content).toBe("Drafted session 2.");
     } finally {
       server.stop(true);

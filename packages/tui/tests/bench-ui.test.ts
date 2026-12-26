@@ -10,7 +10,7 @@ import type { ChatProvider } from "@scribe/core/provider/types.ts";
 import { makeBenchScreen, type BenchScreenOptions } from "../src/screens/bench.ts";
 import { makeRunPane } from "../src/screens/bench-views.ts";
 import type { Screen } from "../src/screens/screen.ts";
-import type { Settings } from "@scribe/core/store/settings.ts";
+import type { TerminalSettings } from "../src/platform/settings-file.ts";
 import { RGBA } from "@opentui/core";
 import { theme } from "../src/theme.ts";
 import { setupRenderer, wait, type RendererHarness } from "./helpers/renderer.ts";
@@ -25,7 +25,7 @@ let captureCharFrame: RendererHarness["captureCharFrame"];
 let cellAt: RendererHarness["cellAt"];
 let renderOnce: RendererHarness["renderOnce"];
 let dir: string;
-let settings: Settings;
+let settings: TerminalSettings;
 let screen: Screen | null = null;
 let realConfigDir: string | undefined;
 
@@ -118,6 +118,21 @@ async function runPrompt(prompt: string): Promise<void> {
 const bgAt = (text: string): RGBA => cellAt(text, 32).bg;
 
 describe("ScribeBench screen", () => {
+  test("quitting with a run going waits for its result to be written", async () => {
+    await mount(hanging);
+    await checkFirstModel();
+    await runPrompt("A heist");
+    keys.pressTab();
+    keys.pressEnter();
+    await wait(150);
+    const saved = screen!.dispose!();
+    screen = null;
+    expect(saved).toBeInstanceOf(Promise);
+    await saved;
+    const [folder] = await readdir(settings.benchDir);
+    expect((await readdir(join(settings.benchDir, folder!))).sort()).toEqual(["m1.md", "prompt.md"]);
+  });
+
   test("starts with no models and points at Add Model", async () => {
     await mount(answering);
     const frame = captureCharFrame();
@@ -296,6 +311,38 @@ describe("ScribeBench screen", () => {
     const folder = benches[0]!.folder()!;
     // The folder is named in the bench store; on disk it sits in the bench folder.
     expect((await readdir(join(settings.benchDir, folder))).sort()).toEqual(["m1.md", "prompt.md"]);
+  });
+
+  test("says it is getting ready while it reads new PDFs, and can be left meanwhile", async () => {
+    let read!: () => void;
+    const reading = new Promise<void>((resolve) => (read = resolve));
+    const workspace = nodeWorkspace(settings, join(dir, "config"));
+    const { backs } = await mount(answering, {
+      workspace: {
+        ...workspace,
+        sources: {
+          ...workspace.sources,
+          list: async (path) => {
+            await reading;
+            return workspace.sources.list(path);
+          },
+        },
+      },
+    });
+    await checkFirstModel();
+    await runPrompt("A heist");
+    await renderOnce();
+    expect(captureCharFrame()).toContain("Getting ready: reading any new PDFs");
+    keys.pressKey("ESCAPE");
+    await wait(50);
+    expect(backs()).toBe(1);
+
+    read();
+    await wait(50);
+    await renderOnce();
+    expect(captureCharFrame()).not.toContain("Getting ready");
+    // The next screen may still be loading: nothing may be asked over it.
+    expect(captureCharFrame()).not.toContain("on this prompt?");
   });
 
   test("leaving mid-run asks first, then cancels what is running", async () => {

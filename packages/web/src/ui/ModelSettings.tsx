@@ -1,25 +1,22 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import { errorMessage, formatDollars } from "@scribe/core/format.ts";
-import type { Workspace } from "@scribe/core/platform/fs.ts";
 import { baseUrlProblem, checkProvider } from "@scribe/core/provider/check.ts";
 import { hostOf, listModelInfos } from "@scribe/core/provider/openai.ts";
 import { tokenPrices } from "@scribe/core/provider/pricing.ts";
 import type { ModelInfo } from "@scribe/core/provider/types.ts";
 import type { Settings } from "@scribe/core/store/settings.ts";
-import { forgetKey, hasKey, OPENROUTER_KEY_REF, PASTED_KEY_REF, setKey, useKeys, webKeySource } from "../model/keys.ts";
+import type { OpenPage } from "../chat/leave.ts";
+import { forgetKey, hasKey, keyFieldFor, keyFieldUsedAt, OPENROUTER_KEY_REF, PASTED_KEY_REF, setKey, useKeys } from "../model/keys.ts";
 import { disconnectOpenRouter, OPENROUTER_BASE_URL, startOpenRouterConnect } from "../model/openrouter.ts";
-import { WEB_ADVICE } from "../model/provider.ts";
-import { providerProblem, updateWebSettings, usesOpenRouter, type WebSettingsPatch } from "../model/settings.ts";
+import { providerProblem, usesOpenRouter, type AccountSettings, type WebSettingsPatch } from "../model/settings.ts";
 
 /** How many matching OpenRouter models the picker lists at once; the filter narrows the rest. */
 const SHOWN_MODELS = 40;
 
 export interface ModelSettingsProps {
-  workspace: Workspace;
-  /** The current web settings (from `loadWebSettings`). */
-  settings: Settings;
-  /** After a save, with the settings as saved. */
-  onSaved(settings: Settings): void;
+  account: AccountSettings;
+  /** Told of every save, so signing out waits for it. */
+  page: OpenPage;
   /** Shown at the top, e.g. a failed OpenRouter connect from `completeOpenRouterConnect`. */
   notice?: string | undefined;
 }
@@ -27,22 +24,23 @@ export interface ModelSettingsProps {
 type TestState = { kind: "idle" } | { kind: "testing" } | { kind: "ok" } | { kind: "failed"; message: string };
 
 /** The Model screen: OpenRouter sign-in and model, or another OpenAI-compatible provider. */
-export function ModelSettings({ workspace, settings, onSaved, notice }: ModelSettingsProps) {
-  useKeys();
+export function ModelSettings({ account, page, notice }: ModelSettingsProps) {
+  const settings = useSyncExternalStore(account.subscribe, account.get);
+  const keys = useKeys();
   const [saveError, setSaveError] = useState<string | null>(null);
   const [test, setTest] = useState<TestState>({ kind: "idle" });
   const testRun = useRef(0);
 
-  // A test result describes the settings it ran on.
+  // A test result describes the settings and the key it ran on.
   useEffect(() => {
     testRun.current++;
     setTest({ kind: "idle" });
-  }, [settings.baseUrl, settings.model, settings.apiKeyEnv]);
+  }, [settings.baseUrl, settings.model, settings.apiKeyEnv, keys]);
 
   const save = async (patch: WebSettingsPatch): Promise<boolean> => {
     setSaveError(null);
     try {
-      onSaved(await updateWebSettings(workspace, patch));
+      await page.land(account.update(patch));
       return true;
     } catch (error) {
       setSaveError(`Couldn't save: ${errorMessage(error)}`);
@@ -60,7 +58,7 @@ export function ModelSettings({ workspace, settings, onSaved, notice }: ModelSet
     setTest({ kind: "testing" });
     const failure = await checkProvider(
       { baseUrl: settings.baseUrl, model: settings.model, apiKeyEnv: settings.apiKeyEnv },
-      { reasoningEffort: settings.reasoningEffort, advice: WEB_ADVICE },
+      { reasoningEffort: settings.reasoningEffort },
     );
     if (run !== testRun.current) return;
     setTest(failure ? { kind: "failed", message: failure } : { kind: "ok" });
@@ -260,8 +258,9 @@ function priceText(model: ModelInfo): string {
 function OtherProviderForm({ settings, onSave }: { settings: Settings; onSave(patch: WebSettingsPatch): Promise<boolean> }) {
   const theirs = !usesOpenRouter(settings) && !!settings.baseUrl;
   const [baseUrl, setBaseUrl] = useState(theirs ? (settings.baseUrl ?? "") : "");
-  // The key the form was last saved with is still in memory (never anywhere else): show it so Save keeps it.
-  const [apiKey, setApiKey] = useState(() => webKeySource.get(PASTED_KEY_REF) ?? "");
+  // The key this address was last saved with is still in memory (never anywhere else): show it so Save keeps it.
+  const [keyField, setKeyField] = useState(() => keyFieldFor({ key: "", baseUrl: "" }, baseUrl));
+  const apiKey = keyField.key;
   const [model, setModel] = useState(theirs ? (settings.model ?? "") : "");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -276,6 +275,7 @@ function OtherProviderForm({ settings, onSave }: { settings: Settings; onSave(pa
   const listModels = async () => {
     const url = baseUrl.trim();
     if (!url || baseUrlProblem(url)) return;
+    setKeyField((field) => keyFieldUsedAt(field, url));
     const signature = `${url}\n${apiKey}`;
     if (signature === listed.current) return;
     listed.current = signature;
@@ -305,8 +305,9 @@ function OtherProviderForm({ settings, onSave }: { settings: Settings; onSave(pa
     }
     setError(null);
     setBusy(true);
+    setKeyField((field) => keyFieldUsedAt(field, url));
     const key = apiKey.trim();
-    if (key) setKey(PASTED_KEY_REF, key);
+    if (key) setKey(PASTED_KEY_REF, key, url);
     else forgetKey(PASTED_KEY_REF);
     await onSave({ baseUrl: url, model: model.trim(), apiKeyEnv: key ? PASTED_KEY_REF : undefined });
     setBusy(false);
@@ -324,7 +325,11 @@ function OtherProviderForm({ settings, onSave }: { settings: Settings; onSave(pa
           id="provider-base-url"
           type="url"
           value={baseUrl}
-          onChange={(e) => setBaseUrl(e.target.value)}
+          onChange={(e) => {
+            const next = e.target.value;
+            setBaseUrl(next);
+            setKeyField((field) => keyFieldFor(field, next));
+          }}
           onBlur={() => void listModels()}
           placeholder="http://127.0.0.1:11434/v1"
           autoComplete="off"
@@ -336,12 +341,12 @@ function OtherProviderForm({ settings, onSave }: { settings: Settings; onSave(pa
           id="provider-api-key"
           type="password"
           value={apiKey}
-          onChange={(e) => setApiKey(e.target.value)}
+          onChange={(e) => setKeyField({ key: e.target.value, baseUrl })}
           onBlur={() => void listModels()}
           placeholder="Leave blank if the provider needs none"
           autoComplete="off"
         />
-        <p className="hint">Kept only in this tab, never saved: enter it again after a reload.</p>
+        <p className="hint">Kept only in this tab, never saved: enter it again after a reload, or for another base URL.</p>
       </div>
       <div className="field">
         <label htmlFor="provider-model">Model</label>

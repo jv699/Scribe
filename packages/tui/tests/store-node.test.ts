@@ -17,7 +17,7 @@ import {
   replaceStorySoFar,
   updateCampaignDetails,
 } from "@scribe/core/store/campaigns.ts";
-import { loadChatLog, saveChatLog } from "@scribe/core/store/chat-log.ts";
+import { openChatLog } from "@scribe/core/store/chat-log.ts";
 import { createCharacter, listCharacters, trashCharacter, updateCharacter } from "@scribe/core/store/characters.ts";
 import { createSession, listSessions, readSessionNotes } from "@scribe/core/store/sessions.ts";
 import { findOneshot, listOneshots, saveOneshot, writeOneshot, writeOneshotMap } from "@scribe/core/store/oneshots.ts";
@@ -184,6 +184,7 @@ describe("campaigns and sessions on disk", () => {
 
     expect(await listSessions(fs, campaign)).toEqual([]);
     await expect(createSession(fs, campaign, "Escape")).rejects.toThrow("sessions is not a safe directory.");
+    expect((await loadCampaign(fs, "CoS"))?.nextSession).toBe(1);
     expect(await readdir(outside)).toEqual([]);
   });
 });
@@ -214,7 +215,7 @@ describe("a campaign.md kept elsewhere and linked in", () => {
     await expect(
       updateCampaignDetails(fs, campaign, { name: "Renamed", system: "5e", shortDescription: "", description: "", planningPreferences: "" }),
     ).rejects.toThrow(message);
-    // A new session would end by bumping nextSession, so it is refused before its file is written.
+    // A new session takes its number from campaign.md first, so its file is never written.
     await expect(createSession(fs, campaign, "One")).rejects.toThrow(message);
     expect(await readdir(join(campaignsDir, "Linked", "sessions"))).toEqual([]);
     expect(await readFile(target, "utf8")).toBe(original);
@@ -251,15 +252,15 @@ describe("a chat log kept elsewhere and linked in", () => {
   });
 
   test("loads its history through the link", async () => {
-    expect(await loadChatLog(fs, "CoS", 1, "plan")).toEqual([
+    expect(await openChatLog(fs, "CoS", 1, "plan").load()).toEqual([
       { role: "user", content: "earlier" },
       { role: "assistant", content: "kept" },
     ]);
   });
 
   test("refuses a save in plain words instead of replacing the link, and leaves the history alone", async () => {
-    const messages = [...(await loadChatLog(fs, "CoS", 1, "plan")), { role: "user" as const, content: "new turn" }];
-    await expect(saveChatLog(fs, "CoS", 1, "plan", messages)).rejects.toThrow(
+    const messages = [...(await openChatLog(fs, "CoS", 1, "plan").load()), { role: "user" as const, content: "new turn" }];
+    await expect(openChatLog(fs, "CoS", 1, "plan").save(messages)).rejects.toThrow(
       `${abbreviateHome(link)} is a link or isn't a regular file, so Scribe won't replace it.`,
     );
     expect((await lstat(link)).isSymbolicLink()).toBe(true);
@@ -268,8 +269,8 @@ describe("a chat log kept elsewhere and linked in", () => {
 
   test("a dangling link loads as no history, and a save still refuses rather than replacing it", async () => {
     await rm(target);
-    expect(await loadChatLog(fs, "CoS", 1, "plan")).toEqual([]);
-    await expect(saveChatLog(fs, "CoS", 1, "plan", [{ role: "user", content: "hi" }])).rejects.toThrow("won't replace it");
+    expect(await openChatLog(fs, "CoS", 1, "plan").load()).toEqual([]);
+    await expect(openChatLog(fs, "CoS", 1, "plan").save([{ role: "user", content: "hi" }])).rejects.toThrow("won't replace it");
     expect((await lstat(link)).isSymbolicLink()).toBe(true);
     expect(await readdir(join(dir, "logs"))).toEqual([]);
   });
@@ -279,8 +280,8 @@ describe("a chat log kept elsewhere and linked in", () => {
     const fifo = join(dir, "pipe");
     if (spawnSync("mkfifo", [fifo]).status !== 0) return; // No mkfifo here.
     await symlink(fifo, link);
-    expect(await loadChatLog(fs, "CoS", 1, "plan")).toEqual([]);
-    await expect(saveChatLog(fs, "CoS", 1, "plan", [{ role: "user", content: "hi" }])).rejects.toThrow("won't replace it");
+    expect(await openChatLog(fs, "CoS", 1, "plan").load()).toEqual([]);
+    await expect(openChatLog(fs, "CoS", 1, "plan").save([{ role: "user", content: "hi" }])).rejects.toThrow("won't replace it");
     expect((await lstat(fifo)).isFIFO()).toBe(true);
   });
 
@@ -288,8 +289,8 @@ describe("a chat log kept elsewhere and linked in", () => {
     await rm(join(campaignsDir, "CoS", ".scribe"), { recursive: true });
     await symlink(join(dir, "logs"), join(campaignsDir, "CoS", ".scribe"));
     await writeFile(join(dir, "logs", "plan-session-001.jsonl"), history, "utf8");
-    expect(await loadChatLog(fs, "CoS", 1, "plan")).toEqual([]);
-    await expect(saveChatLog(fs, "CoS", 1, "plan", [{ role: "user", content: "hi" }])).rejects.toThrow(".scribe is not a safe directory.");
+    expect(await openChatLog(fs, "CoS", 1, "plan").load()).toEqual([]);
+    await expect(openChatLog(fs, "CoS", 1, "plan").save([{ role: "user", content: "hi" }])).rejects.toThrow(".scribe is not a safe directory.");
     expect(await readFile(join(dir, "logs", "plan-session-001.jsonl"), "utf8")).toBe(history);
   });
 });

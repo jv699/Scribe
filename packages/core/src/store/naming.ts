@@ -30,6 +30,15 @@ export function localDate(date: Date): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
 
+/**
+ * What a name comes down to on a disk that ignores letter case and Unicode
+ * form (macOS, Windows) or drops trailing dots (Windows): there, two names
+ * that come down to the same are one file.
+ */
+export function nameOnDisk(name: string): string {
+  return name.normalize("NFD").toUpperCase().toLowerCase().normalize("NFC").replace(/[. ]+$/, "");
+}
+
 /** Keeps `ext` after any collision suffix so the resulting extension remains valid. */
 export function uniqueName(
   desired: string,
@@ -37,10 +46,11 @@ export function uniqueName(
   opts: { ext?: string; separator?: string } = {},
 ): string {
   const { ext = "", separator = " " } = opts;
-  if (!existing.includes(desired + ext)) return desired + ext;
+  const taken = new Set(existing.map(nameOnDisk));
+  if (!taken.has(nameOnDisk(desired + ext))) return desired + ext;
   for (let i = 2; ; i++) {
     const candidate = `${desired}${separator}${i}${ext}`;
-    if (!existing.includes(candidate)) return candidate;
+    if (!taken.has(nameOnDisk(candidate))) return candidate;
   }
 }
 
@@ -48,14 +58,18 @@ export function uniqueName(
  * Create `<stem>.md` in `dir`, or `<stem>-2.md`, `-3`… if taken. Each is an
  * exclusive create, so concurrent writers each get their own name and
  * anything already at a name (a symlink, someone else's file) is left alone.
- * Returns the logical path written.
+ * Returns the logical path written, and the file's version.
  */
-export async function createUniqueMarkdown(fs: ScribeFs, dir: string, stem: string, content: string): Promise<string> {
+export async function createUniqueMarkdown(
+  fs: ScribeFs,
+  dir: string,
+  stem: string,
+  content: string,
+): Promise<{ path: string; version: string }> {
   for (let suffix = 1; ; suffix++) {
     const path = joinPath(dir, suffix === 1 ? `${stem}.md` : `${stem}-${suffix}.md`);
     try {
-      await fs.writeText(path, content, { expected: null });
-      return path;
+      return { path, version: await fs.writeText(path, content, { expected: null }) };
     } catch (error) {
       if (!(error instanceof ConflictError)) throw error;
     }

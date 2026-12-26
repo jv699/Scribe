@@ -6,12 +6,12 @@
 import { buildBenchSystemPrompt } from "../agent/context.ts";
 import { toolsFor } from "../agent/agents.ts";
 import { makeNameService } from "../names/index.ts";
-import { log, logContent, logError } from "../platform/logger.ts";
+import { errorFields, log, logContent } from "../platform/logger.ts";
 import { dropUnfinishedAssistant, runAgent } from "../agent/loop.ts";
-import { toolLabel, toolPastLabel } from "../agent/tools/index.ts";
+import { TranscriptRecorder, type TranscriptItem } from "../chat/recorder.ts";
 import { errorMessage } from "../format.ts";
 import type { CheckState } from "../provider/check.ts";
-import { baseUrlOrDefault, createOpenAIProvider, modelOrDefault, ProviderHttpError, resolveProvider } from "../provider/openai.ts";
+import { baseUrlOrDefault, createProvider as createProviderDefault, modelOrDefault, ProviderHttpError } from "../provider/openai.ts";
 import { tokenPrices, usageCost } from "../provider/pricing.ts";
 import type { ChatMessage, ChatProvider, ModelInfo, UsageInfo } from "../provider/types.ts";
 import { createBenchRunFolder, writeBenchResult } from "../store/bench.ts";
@@ -46,6 +46,8 @@ export type RunStatus =
   | "tool"
   | "writing"
   | "done"
+  /** It answered, but the answer stops before its end. */
+  | "cut-off"
   | "failed"
   | "cancelled"
   | "rate-limited"
@@ -55,27 +57,6 @@ export function isSettled(status: RunStatus): boolean {
   return status !== "queued" && status !== "thinking" && status !== "tool" && status !== "writing";
 }
 
-export interface RunActivity {
-  present: string;
-  past: string;
-  startedAt: number;
-  endedAt?: number;
-  /** A thinking row's reasoning so far; grows in place while it streams. */
-  reasoning?: string;
-}
-
-/**
- * What happened, in order, so a transcript opened mid-run (or after) replays
- * into the same rows a live one built. An assistant message is announced
- * empty and only becomes visible at its first text — that is `shown` —
- * which is what keeps it below the "Thought" row it streamed after.
- */
-export type TimelineEntry =
-  | { kind: "message"; message: ChatMessage }
-  | { kind: "shown"; message: ChatMessage }
-  | { kind: "activity"; activity: RunActivity }
-  | { kind: "notice"; text: string; tone: "muted" | "danger" };
-
 export interface BenchRun {
   readonly model: BenchModel;
   readonly status: RunStatus;
@@ -83,14 +64,15 @@ export interface BenchRun {
   readonly endedAt: number | null;
   /** The conversation, system prompt excluded; mutated in place while streaming. */
   readonly messages: readonly ChatMessage[];
-  readonly timeline: readonly TimelineEntry[];
+  /** What its transcript shows, in order. */
+  rows(): readonly TranscriptItem[];
   readonly promptTokens: number;
   readonly completionTokens: number;
   /** Undefined when the provider publishes no pricing for this model. */
   readonly cost: number | undefined;
   readonly toolCalls: number;
   readonly error: string | null;
-  /** The final reply; empty until the run is done. */
+  /** The final reply, whole or cut off; empty until the run has one. */
   readonly answer: string;
   /** Called after every change, including each streamed delta. */
   subscribe(listener: () => void): () => void;
@@ -122,10 +104,6 @@ export interface StartBenchOptions {
   now?: () => number;
 }
 
-export function providerFor(model: BenchModel): ChatProvider {
-  return createOpenAIProvider(resolveProvider(model));
-}
-
 /** The usual rough estimate, for costing input before any provider has counted it. */
 const CHARS_PER_TOKEN = 4;
 
@@ -150,8 +128,6 @@ interface MutableRun extends BenchRun {
 function makeRun(model: BenchModel, workspace: Workspace, timeoutMs: number, now: () => number): MutableRun {
   const listeners = new Set<() => void>();
   const controller = new AbortController();
-  const messages: ChatMessage[] = [];
-  const timeline: TimelineEntry[] = [];
   const prices = tokenPrices(model.info);
   let status: RunStatus = "queued";
   let startedAt: number | null = null;
@@ -163,32 +139,20 @@ function makeRun(model: BenchModel, workspace: Workspace, timeoutMs: number, now
   let error: string | null = null;
   let answer = "";
   let timedOut = false;
-  let live: RunActivity | null = null;
-  /** `live`, when it is a thinking row that reasoning can stream under. */
-  let thinking: RunActivity | null = null;
-  let current: ChatMessage | null = null;
 
   const notify = (): void => {
     for (const listener of listeners) listener();
   };
 
-  function beginActivity(present: string, past: string): RunActivity {
-    endActivity();
-    const activity: RunActivity = { present, past, startedAt: now() };
-    live = activity;
-    timeline.push({ kind: "activity", activity });
-    return activity;
-  }
+  const transcript = new TranscriptRecorder({ onChange: notify, labels: { thinking: "Thinking", writing: "Writing" }, now });
+  const { messages, hooks } = transcript;
 
-  function endActivity(): void {
-    if (live) live.endedAt = now();
-    live = null;
-    thinking = null;
-  }
-
-  function beginThinking(): RunActivity {
-    thinking = beginActivity("Thinking", "Thought");
-    return thinking;
+  /** `hook`, with the run's status set first: every change tells the views, which must not see the old one. */
+  function during<Args extends unknown[]>(next: RunStatus, hook: (...args: Args) => void): (...args: Args) => void {
+    return (...args) => {
+      status = next;
+      hook(...args);
+    };
   }
 
   function recordUsage(usage: UsageInfo): void {
@@ -198,9 +162,9 @@ function makeRun(model: BenchModel, workspace: Workspace, timeoutMs: number, now
   }
 
   function settle(next: RunStatus): void {
-    endActivity();
     status = next;
     endedAt = now();
+    transcript.endActivity();
     log("bench.run", {
       model: modelLabel(model),
       status: next,
@@ -225,7 +189,7 @@ function makeRun(model: BenchModel, workspace: Workspace, timeoutMs: number, now
       return endedAt;
     },
     messages,
-    timeline,
+    rows: () => transcript.rows(),
     get promptTokens() {
       return promptTokens;
     },
@@ -265,18 +229,12 @@ function makeRun(model: BenchModel, workspace: Workspace, timeoutMs: number, now
       settle("failed");
       run.note(reason, "danger");
     },
-    note(text, tone) {
-      timeline.push({ kind: "notice", text, tone });
-      notify();
-    },
+    note: (text, tone) => transcript.notice(text, tone),
     async start(provider, systemPrompt, prompt, folder) {
       if (controller.signal.aborted) return;
       startedAt = now();
-      const user: ChatMessage = { role: "user", content: prompt };
-      messages.push(user);
-      timeline.push({ kind: "message", message: user });
       status = "thinking";
-      notify();
+      transcript.add({ role: "user", content: prompt });
       const timer = setTimeout(() => {
         timedOut = true;
         controller.abort();
@@ -291,47 +249,15 @@ function makeRun(model: BenchModel, workspace: Workspace, timeoutMs: number, now
             // network or rate limit in the comparison.
             tools: toolsFor("bench", { workspace, names: makeNameService() }),
             signal: controller.signal,
-            onMessage: (message) => {
-              messages.push(message);
-              timeline.push({ kind: "message", message });
-              if (message.role === "assistant") {
-                current = message;
-                status = "thinking";
-                beginThinking();
-              }
-              notify();
-            },
-            onText: (delta) => {
-              if (current && current.content === "") {
-                endActivity();
-                timeline.push({ kind: "shown", message: current });
-              } else if (thinking) {
-                // Reasoning that came mid-reply opened a row; the reply resuming closes it.
-                endActivity();
-              }
-              // runAgent fills content in after the stream; mirror it as it arrives.
-              if (current) current.content += delta;
-              status = "writing";
-              notify();
-            },
-            // Under the thinking row; reasoning after the reply began opens a new one.
-            onReasoning: (delta) => {
-              const row = thinking ?? beginThinking();
-              row.reasoning = (row.reasoning ?? "") + delta;
-              status = "thinking";
-              notify();
-            },
-            onTool: (name) => {
+            onMessage: during("thinking", hooks.onMessage),
+            onText: during("writing", hooks.onText),
+            onReasoning: during("thinking", hooks.onReasoning),
+            onToolCallDelta: during("writing", hooks.onToolCallDelta),
+            onTool: during("tool", (name) => {
               toolCalls++;
-              status = "tool";
-              beginActivity(toolLabel(name), toolPastLabel(name));
-              notify();
-            },
-            onToolEnd: () => {
-              endActivity();
-              status = "thinking";
-              notify();
-            },
+              hooks.onTool(name);
+            }),
+            onToolEnd: during("thinking", hooks.onToolEnd),
             onUsage: (usage) => {
               recordUsage(usage);
               notify();
@@ -340,7 +266,7 @@ function makeRun(model: BenchModel, workspace: Workspace, timeoutMs: number, now
           [{ role: "user", content: prompt }],
         );
         answer = result.answer;
-        settle("done");
+        settle(result.cutOff ? "cut-off" : "done");
       } catch (err) {
         dropUnfinishedAssistant(messages);
         if (timedOut) {
@@ -353,7 +279,7 @@ function makeRun(model: BenchModel, workspace: Workspace, timeoutMs: number, now
           error = errorMessage(err);
           settle(err instanceof ProviderHttpError && err.status === 429 ? "rate-limited" : "failed");
         }
-        timeline.push({ kind: "notice", text: error, tone: run.status === "cancelled" ? "muted" : "danger" });
+        transcript.notice(error, run.status === "cancelled" ? "muted" : "danger");
       } finally {
         clearTimeout(timer);
       }
@@ -370,10 +296,10 @@ function makeRun(model: BenchModel, workspace: Workspace, timeoutMs: number, now
           completionTokens,
           ...(prices ? { cost } : {}),
           toolCalls,
-          body: run.status === "done" ? answer : (error ?? ""),
+          body: error ?? answer,
         });
       } catch (err) {
-        logError("bench.save-failed", err, { model: modelLabel(model) });
+        log("bench.save-failed", { model: modelLabel(model), ...errorFields(err) });
         run.note(`Couldn't save this result: ${errorMessage(err)}`, "danger");
       }
     },
@@ -404,7 +330,7 @@ export async function prepareBenchPrompt(workspace: Workspace): Promise<string> 
 export function startBench(options: StartBenchOptions): Bench {
   const now = options.now ?? Date.now;
   const timeoutMs = options.timeoutMs ?? RUN_TIMEOUT_MS;
-  const createProvider = options.createProvider ?? providerFor;
+  const createProvider = options.createProvider ?? createProviderDefault;
   const runs = options.models.map((model) => makeRun({ ...model }, options.workspace, timeoutMs, now));
   let folder: string | null = null;
 

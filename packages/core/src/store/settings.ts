@@ -1,18 +1,12 @@
 /**
- * The `Settings` shape and the pure helpers around it. Where settings are
- * kept (a config file, for the terminal app) is the host's business: see
+ * The settings every host has, and the pure helpers around them. Where they
+ * are kept, and any a host adds of its own, are the host's business: the
+ * terminal app's config file and folders are in
  * `packages/tui/src/platform/settings-file.ts`.
  */
 import { isReasoningEffort, type ReasoningEffort } from "../provider/types.ts";
 
 export interface Settings {
-  /** One folder per campaign. */
-  campaignsDir: string;
-  oneshotsDir: string;
-  /** Source PDFs organized by system folder. */
-  sourcesDir: string;
-  /** ScribeBench runs; unlike the others, created by the first run rather than at startup. */
-  benchDir: string;
   baseUrl?: string;
   model?: string;
   /** Name of the env var holding the API key — never the key itself. */
@@ -57,16 +51,11 @@ export function showsThinking(settings: Settings, mode: ThinkingMode): boolean {
 }
 
 /** `settings` with `mode`'s thinking setting changed. */
-export function withThinking(settings: Settings, mode: ThinkingMode, show: boolean): Settings {
+export function withThinking<S extends Settings>(settings: S, mode: ThinkingMode, show: boolean): S {
   return { ...settings, [THINKING_SETTINGS[mode]]: show };
 }
 
-/** The folder settings, which a host expands and creates. */
-export const DIR_SETTINGS = ["campaignsDir", "oneshotsDir", "sourcesDir", "benchDir"] as const satisfies readonly (keyof Settings)[];
-/** Config-file paths to prompt files; `~` is expanded like the directories. */
-export const PATH_SETTINGS = ["systemPromptOverride", "oneshotPromptOverride"] as const satisfies readonly (keyof Settings)[];
-
-const OPTIONAL_STRING_SETTINGS = [
+const STRING_SETTINGS = [
   "baseUrl",
   "model",
   "apiKeyEnv",
@@ -75,13 +64,17 @@ const OPTIONAL_STRING_SETTINGS = [
   "oneshotPromptOverride",
 ] as const satisfies readonly (keyof Settings)[];
 
-/** Accept only well-typed values from a hand-edited config, falling back to `defaults`. */
-export function settingsFromConfig(raw: Record<string, unknown>, defaults: Settings): Settings {
-  const settings: Settings = { ...defaults };
+/** A setting's text; a blank one, or anything but text, is unset. */
+export function textSetting(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim() !== "" ? value : undefined;
+}
 
-  for (const key of [...DIR_SETTINGS, ...OPTIONAL_STRING_SETTINGS]) {
-    const candidate = raw[key];
-    if (typeof candidate === "string" && candidate.trim() !== "") settings[key] = candidate;
+/** Accept only well-typed values from a hand-edited config; the rest are unset. */
+export function settingsFromConfig(raw: Record<string, unknown>): Settings {
+  const settings: Settings = {};
+  for (const key of STRING_SETTINGS) {
+    const text = textSetting(raw[key]);
+    if (text !== undefined) settings[key] = text;
   }
   // Anything but a known level (a typo, a level from another tool) means unset, not an error.
   if (isReasoningEffort(raw["reasoningEffort"])) settings.reasoningEffort = raw["reasoningEffort"];

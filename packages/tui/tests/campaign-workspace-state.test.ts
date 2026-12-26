@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { makeCampaignWorkspaceScreen, type SessionChatHost } from "../src/screens/campaign-workspace.ts";
+import { makeSessionChats } from "../src/screens/session-chats.ts";
 import type { ChatScreen } from "../src/screens/chat.ts";
 import type { Screen } from "../src/screens/screen.ts";
 import { createCampaign } from "@scribe/core/store/campaigns.ts";
@@ -44,6 +45,7 @@ test("a campaign view immediately detaches state from a canceled pending chat", 
     campaigns: fs,
     campaign,
     onBack: () => {},
+    sessionChats: makeSessionChats(renderer),
     makeSessionChat: (session, host) => {
       if (session.number === 1) {
         pendingHost = host;
@@ -51,7 +53,8 @@ test("a campaign view immediately detaches state from a canceled pending chat", 
       }
       return Promise.resolve({
         node: new BoxRenderable(renderer, { width: "100%", height: "100%" }),
-        setTitle: () => {},
+        setTitle: () => {}, setModel: () => {},
+        settled: true,
       });
     },
   });
@@ -91,11 +94,13 @@ test("a mounted chat keeps updating its state while hidden behind a campaign vie
     campaigns: fs,
     campaign,
     onBack: () => {},
+    sessionChats: makeSessionChats(renderer),
     makeSessionChat: (_session, host) => {
       chatHost = host;
       return Promise.resolve({
         node: new BoxRenderable(renderer, { width: "100%", height: "100%" }),
-        setTitle: () => {},
+        setTitle: () => {}, setModel: () => {},
+        settled: true,
       });
     },
   });

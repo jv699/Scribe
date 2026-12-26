@@ -6,21 +6,22 @@
  * uses. Backend-specific cases (symlinks, FIFOs) live beside each backend.
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import type { ScribeFs, Workspace } from "../../src/platform/fs.ts";
+import { ConflictError, type ScribeFs, type Workspace } from "../../src/platform/fs.ts";
 import { parseFrontmatter, serializeFrontmatter, updateFrontmatterFile } from "../../src/store/frontmatter.ts";
 import {
   appendStorySoFar,
+  claimSessionNumber,
   createCampaign,
   listCampaigns,
   loadCampaign,
   replaceStorySoFar,
+  rereadCampaign,
   updateCampaignDetails,
-  updateCampaignMeta,
 } from "../../src/store/campaigns.ts";
 import { loadInstructions, loadOneshotInstructions, loadPromptOverride } from "../../src/store/instructions.ts";
 import { createCharacter, listCharacters, trashCharacter, updateCharacter } from "../../src/store/characters.ts";
 import { createSession, latestSession, listSessions, readSessionNotes, setSessionStatus, trashSession } from "../../src/store/sessions.ts";
-import { chatLogPath, clearChatLog, loadChatLog, saveChatLog } from "../../src/store/chat-log.ts";
+import { chatLogPath, openChatLog } from "../../src/store/chat-log.ts";
 import {
   findOneshot,
   listOneshots,
@@ -71,6 +72,31 @@ export function describeStoreContract(backend: string, make: () => Promise<Store
 
     afterEach(async () => {
       await cleanup?.();
+    });
+
+    describe("names already taken", () => {
+      test("a campaign whose name differs only in letter case gets a folder of its own", async () => {
+        await createCampaign(fs, { name: "Strahd", system: "", description: "first" });
+        const second = await createCampaign(fs, { name: "strahd", system: "", description: "second" });
+        expect([second.name, second.dir]).toEqual(["strahd", "strahd 2"]);
+        expect((await listCampaigns(fs)).map((c) => c.description).sort()).toEqual(["first", "second"]);
+      });
+
+      test("campaigns and characters made at the same moment under one name are all kept", async () => {
+        const made = await Promise.all(
+          ["a", "b", "c"].map((description) => createCampaign(fs, { name: "Vale", system: "", description })),
+        );
+        expect(made.map((c) => c.dir).sort()).toEqual(["Vale", "Vale 2", "Vale 3"]);
+        expect((await listCampaigns(fs)).map((c) => c.description).sort()).toEqual(["a", "b", "c"]);
+
+        const campaign = made[0]!;
+        const heroes = await Promise.all(
+          ["a", "b", "c"].map((description) => createCharacter(fs, campaign, { name: "Mara", className: "", description })),
+        );
+        expect((await listCharacters(fs, campaign)).map((c) => c.description).sort()).toEqual(["a", "b", "c"]);
+        // Each comes back with its own file's version, so it can be edited at once.
+        for (const hero of heroes) await updateCharacter(fs, campaign, hero, { name: "Mara", className: "Bard", description: "" });
+      });
     });
 
     describe("frontmatter", () => {
@@ -190,11 +216,13 @@ export function describeStoreContract(backend: string, make: () => Promise<Store
         expect(await loadCampaign(fs, "random-folder")).toBeNull();
       });
 
-      test("updateCampaignMeta bumps nextSession without touching body", async () => {
+      test("claimSessionNumber moves the counter past the number, and touches nothing else", async () => {
         const campaign = await createCampaign(fs, input);
-        await updateCampaignMeta(fs, campaign, { nextSession: 3 });
+        expect(await claimSessionNumber(fs, campaign, 1)).toBe(1);
+        expect(await claimSessionNumber(fs, campaign, 7)).toBe(7);
+        expect(campaign.nextSession).toBe(8);
         const reloaded = await loadCampaign(fs, campaign.dir);
-        expect(reloaded?.nextSession).toBe(3);
+        expect(reloaded?.nextSession).toBe(8);
         expect(reloaded?.description).toBe("Gothic horror.");
       });
 
@@ -303,13 +331,21 @@ export function describeStoreContract(backend: string, make: () => Promise<Store
         const campaign = await createCampaign(fs, input);
         const stale = { name: campaign.name, system: campaign.system, shortDescription: "", description: campaign.description, planningPreferences: "" };
         await replaceStorySoFar(fs, campaign, "A newer event.", "");
-        await expect(replaceStorySoFar(fs, campaign, "Stale replacement.", "")).rejects.toThrow(
-          "The story changed on disk; reload before saving.",
-        );
+        await expect(replaceStorySoFar(fs, campaign, "Stale replacement.", "")).rejects.toBeInstanceOf(ConflictError);
         await updateCampaignDetails(fs, campaign, { ...stale, description: "A newer background." }, stale);
-        await expect(updateCampaignDetails(fs, campaign, stale, stale)).rejects.toThrow(
-          "Campaign details changed on disk; reload before saving.",
-        );
+        await expect(updateCampaignDetails(fs, campaign, stale, stale)).rejects.toBeInstanceOf(ConflictError);
+      });
+
+      test("an open campaign is read again into the same object, and a missing one says so", async () => {
+        const campaign = await createCampaign(fs, input);
+        const elsewhere = (await loadCampaign(fs, campaign.dir))!;
+        await replaceStorySoFar(fs, elsewhere, "They reached Vallaki.", "");
+        expect(campaign.storySoFar).toBe("");
+        expect(await rereadCampaign(fs, campaign)).toBe(true);
+        expect(campaign.storySoFar).toBe("They reached Vallaki.");
+        await fs.remove(`${campaign.dir}/campaign.md`);
+        expect(await rereadCampaign(fs, campaign)).toBe(false);
+        expect(campaign.storySoFar).toBe("They reached Vallaki.");
       });
 
       test("a cover is kept in the frontmatter, and left alone by an edit that doesn't mention it", async () => {
@@ -330,7 +366,7 @@ export function describeStoreContract(backend: string, make: () => Promise<Store
         const now = { ...details, system: "OSE" };
         await expect(
           updateCampaignDetails(fs, campaign, { ...now, cover: "city moss" }, { ...now, cover: "" }),
-        ).rejects.toThrow("Campaign details changed on disk; reload before saving.");
+        ).rejects.toBeInstanceOf(ConflictError);
         await updateCampaignDetails(fs, campaign, { ...now, cover: "" }, { ...now, cover: "sea dusk" });
         expect(await textOf(fs, path)).not.toContain("cover:");
       });
@@ -417,10 +453,10 @@ export function describeStoreContract(backend: string, make: () => Promise<Store
         const campaign = await createCampaign(fs, { name: "Company", system: "5e", description: "" });
         const character = await createCharacter(fs, campaign, { name: "Mara", className: "Rogue", description: "Old" });
         await fs.writeText(character.path, serializeFrontmatter({ name: "Mara", class: "Rogue" }, "External edit\n"));
-        await expect(updateCharacter(fs, campaign, character, { name: "Mara", className: "Rogue", description: "Mine" })).rejects.toThrow(
-          "Character changed on disk; reload before saving.",
+        await expect(updateCharacter(fs, campaign, character, { name: "Mara", className: "Rogue", description: "Mine" })).rejects.toBeInstanceOf(
+          ConflictError,
         );
-        await expect(trashCharacter(fs, campaign, character)).rejects.toThrow("Character changed on disk; reload before removing.");
+        await expect(trashCharacter(fs, campaign, character)).rejects.toBeInstanceOf(ConflictError);
         expect(await textOf(fs, character.path)).toContain("External edit");
       });
 
@@ -454,10 +490,8 @@ export function describeStoreContract(backend: string, make: () => Promise<Store
     describe("sessions", () => {
       test("a colliding session file keeps its .md extension and stays listable", async () => {
         const campaign = await createCampaign(fs, { name: "CoS", system: "5e", description: "" });
-        await createSession(fs, campaign, "Death House");
-        // Rewind the counter so the next create collides on both number and slug.
-        await updateCampaignMeta(fs, campaign, { nextSession: 1 });
-        campaign.nextSession = 1;
+        // A file that isn't a numbered session, but has the name the first one would take.
+        await fs.makeDir("CoS/sessions/001-death-house.md");
         const dup = await createSession(fs, campaign, "Death House");
 
         expect(dup.path).toBe("CoS/sessions/001-death-house-2.md");
@@ -482,12 +516,44 @@ export function describeStoreContract(backend: string, make: () => Promise<Store
         expect((await loadCampaign(fs, campaign.dir))?.nextSession).toBe(2);
       });
 
+      test("two windows with the same campaign open never give two sessions one number", async () => {
+        const mine = await createCampaign(fs, { name: "CoS", system: "5e", description: "" });
+        const theirs = (await loadCampaign(fs, mine.dir))!;
+        expect((await createSession(fs, mine, "One")).number).toBe(1);
+        // This copy was read before the first session was made.
+        expect(theirs.nextSession).toBe(1);
+        expect((await createSession(fs, theirs, "Two")).number).toBe(2);
+        expect((await createSession(fs, mine, "Three")).number).toBe(3);
+        expect(mine.nextSession).toBe(4);
+      });
+
+      test("a session whose file couldn't be written doesn't cost the next one its own number", async () => {
+        const campaign = await createCampaign(fs, { name: "CoS", system: "5e", description: "" });
+        const failing = {
+          ...fs,
+          writeText: (...args: Parameters<ScribeFs["writeText"]>) =>
+            args[0].includes("/sessions/") ? Promise.reject(new Error("network down")) : fs.writeText(...args),
+        };
+        await expect(createSession(failing, campaign, "One")).rejects.toThrow("network down");
+        const [one, two] = [await createSession(fs, campaign, "One"), await createSession(fs, campaign, "Two")];
+        expect(new Set([one.number, two.number]).size).toBe(2);
+        expect((await listSessions(fs, campaign)).map((session) => session.number)).toEqual([one.number, two.number]);
+      });
+
+      test("a counter left behind the sessions already there is passed over", async () => {
+        // What a create that stopped before moving the counter on used to leave.
+        const campaign = await createCampaign(fs, { name: "CoS", system: "5e", description: "" });
+        await fs.writeText("CoS/sessions/001-one.md", serializeFrontmatter({ number: "1", title: "One" }, ""));
+        expect((await createSession(fs, campaign, "Two")).number).toBe(2);
+        expect((await loadCampaign(fs, campaign.dir))?.nextSession).toBe(3);
+      });
+
       test("latestSession is the last session by number, or null", async () => {
         const campaign = await createCampaign(fs, { name: "Curse of Strahd", system: "5e", description: "" });
         expect(await latestSession(fs, campaign)).toBeNull();
         await fs.writeText(`${campaign.dir}/sessions/notes.md`, "Loose notes.");
-        await fs.writeText(`${campaign.dir}/sessions/1000-finale.md`, "---\nnumber: 1000\ntitle: Finale\n---\n");
         await createSession(fs, campaign, "Arrival");
+        await fs.writeText(`${campaign.dir}/sessions/1000-finale.md`, "---\nnumber: 1000\ntitle: Finale\n---\n");
         await fs.writeText(`${campaign.dir}/sessions/999-eve.md`, "---\nnumber: 999\ntitle: Eve\n---\n");
         expect(await latestSession(fs, campaign)).toEqual((await listSessions(fs, campaign)).at(-1)!);
         expect((await latestSession(fs, campaign))!.title).toBe("Finale");
@@ -542,9 +608,9 @@ export function describeStoreContract(backend: string, make: () => Promise<Store
         const campaign = await createCampaign(fs, { name: "CoS", system: "5e", description: "" });
         const first = await createSession(fs, campaign, "One");
         await createSession(fs, campaign, "Two");
-        await saveChatLog(fs, campaign.dir, 1, "plan", [{ role: "user", content: "first plan" }]);
-        await saveChatLog(fs, campaign.dir, 1, "report", [{ role: "user", content: "first report" }]);
-        await saveChatLog(fs, campaign.dir, 2, "plan", [{ role: "user", content: "second plan" }]);
+        await openChatLog(fs, campaign.dir, 1, "plan").save([{ role: "user", content: "first plan" }]);
+        await openChatLog(fs, campaign.dir, 1, "report").save([{ role: "user", content: "first report" }]);
+        await openChatLog(fs, campaign.dir, 2, "plan").save([{ role: "user", content: "second plan" }]);
 
         await trashSession(fs, campaign, first);
         expect((await listSessions(fs, campaign)).map((session) => session.number)).toEqual([2]);
@@ -561,12 +627,12 @@ export function describeStoreContract(backend: string, make: () => Promise<Store
         await fs.writeText("CoS/.scribe/trash/001-one.md", "older");
         // Hand-edited to the same number, so both sessions open the same conversation.
         await fs.writeText("CoS/sessions/001-copy.md", serializeFrontmatter({ number: "1", title: "Copy" }, "x"));
-        await saveChatLog(fs, campaign.dir, 1, "plan", [{ role: "user", content: "shared" }]);
+        await openChatLog(fs, campaign.dir, 1, "plan").save([{ role: "user", content: "shared" }]);
 
         await trashSession(fs, campaign, session);
         expect(await namesIn(fs, "CoS/.scribe/trash")).toEqual(["001-one-2.md", "001-one.md"]);
         expect(await textOf(fs, "CoS/.scribe/trash/001-one.md")).toBe("older");
-        expect(await loadChatLog(fs, campaign.dir, 1, "plan")).toHaveLength(1);
+        expect(await openChatLog(fs, campaign.dir, 1, "plan").load()).toHaveLength(1);
       });
 
       test("createSession writes nothing when the campaign folder has gone", async () => {
@@ -602,27 +668,48 @@ export function describeStoreContract(backend: string, make: () => Promise<Store
 
       test("save/load round-trips messages; subsequent saves replace the log and clear deletes it", async () => {
         const campaign = await setup();
-        await saveChatLog(fs, campaign.dir, 1, "plan", [
+        const log = openChatLog(fs, campaign.dir, 1, "plan");
+        await log.save([
           { role: "user", content: "hi" },
           { role: "assistant", content: "hello" },
         ]);
 
-        const loaded = await loadChatLog(fs, campaign.dir, 1, "plan");
+        const loaded = await openChatLog(fs, campaign.dir, 1, "plan").load();
         expect(loaded).toEqual([
           { role: "user", content: "hi" },
           { role: "assistant", content: "hello" },
         ]);
 
-        await saveChatLog(fs, campaign.dir, 1, "plan", [{ role: "user", content: "replacement" }]);
-        expect(await loadChatLog(fs, campaign.dir, 1, "plan")).toEqual([{ role: "user", content: "replacement" }]);
-        await clearChatLog(fs, campaign.dir, 1, "plan");
-        expect(await loadChatLog(fs, campaign.dir, 1, "plan")).toEqual([]);
-        expect(await fs.readText(chatLogPath(campaign.dir, 1, "plan"))).toBeNull();
+        await log.save([{ role: "user", content: "replacement" }]);
+        expect(await openChatLog(fs, campaign.dir, 1, "plan").load()).toEqual([{ role: "user", content: "replacement" }]);
+        await fs.remove(chatLogPath(campaign.dir, 1, "plan"));
+        expect(await openChatLog(fs, campaign.dir, 1, "plan").load()).toEqual([]);
+      });
+
+      test("a log another chat has written to since is refused, and left as it is, until it is loaded again", async () => {
+        const campaign = await setup();
+        const [mine, theirs] = [openChatLog(fs, campaign.dir, 1, "plan"), openChatLog(fs, campaign.dir, 1, "plan")];
+        await mine.save([{ role: "user", content: "mine" }]);
+        const both = [...(await theirs.load()), { role: "user" as const, content: "theirs" }];
+        await theirs.save(both);
+        for (let i = 0; i < 2; i++) {
+          await expect(mine.save([{ role: "user", content: "mine again" }])).rejects.toBeInstanceOf(ConflictError);
+        }
+        expect(await mine.load()).toEqual(both);
+        await mine.save(both.slice(1));
+        expect(await theirs.load()).toEqual(both.slice(1));
       });
 
       test("loads empty when no log exists", async () => {
         const campaign = await setup();
-        expect(await loadChatLog(fs, campaign.dir, 1, "report")).toEqual([]);
+        expect(await openChatLog(fs, campaign.dir, 1, "report").load()).toEqual([]);
+      });
+
+      test("a log that can't be read is an error, not an empty conversation", async () => {
+        const campaign = await setup();
+        await openChatLog(fs, campaign.dir, 1, "plan").save([{ role: "user", content: "hi" }]);
+        const failing = { ...fs, readText: () => Promise.reject(new Error("network down")) };
+        await expect(openChatLog(failing, campaign.dir, 1, "plan").load()).rejects.toThrow("network down");
       });
 
       test("skips corrupt lines", async () => {
@@ -630,25 +717,25 @@ export function describeStoreContract(backend: string, make: () => Promise<Store
         const path = chatLogPath(campaign.dir, 1, "plan");
         expect(path).toBe("CoS/.scribe/plan-session-001.jsonl");
         await fs.writeText(path, '{"role":"user","content":"ok"}\nnot json\n');
-        const loaded = await loadChatLog(fs, campaign.dir, 1, "plan");
+        const loaded = await openChatLog(fs, campaign.dir, 1, "plan").load();
         expect(loaded).toEqual([{ role: "user", content: "ok" }]);
       });
 
       test("logs are separate per session and mode", async () => {
         const campaign = await setup();
-        await saveChatLog(fs, campaign.dir, 1, "plan", [{ role: "user", content: "plan msg" }]);
-        await saveChatLog(fs, campaign.dir, 1, "report", [{ role: "user", content: "same session report" }]);
-        await saveChatLog(fs, campaign.dir, 2, "report", [{ role: "user", content: "report msg" }]);
+        await openChatLog(fs, campaign.dir, 1, "plan").save([{ role: "user", content: "plan msg" }]);
+        await openChatLog(fs, campaign.dir, 1, "report").save([{ role: "user", content: "same session report" }]);
+        await openChatLog(fs, campaign.dir, 2, "report").save([{ role: "user", content: "report msg" }]);
 
-        expect(await loadChatLog(fs, campaign.dir, 1, "plan")).toEqual([{ role: "user", content: "plan msg" }]);
-        expect(await loadChatLog(fs, campaign.dir, 1, "report")).toEqual([{ role: "user", content: "same session report" }]);
-        expect(await loadChatLog(fs, campaign.dir, 2, "plan")).toEqual([]);
-        expect(await loadChatLog(fs, campaign.dir, 2, "report")).toHaveLength(1);
+        expect(await openChatLog(fs, campaign.dir, 1, "plan").load()).toEqual([{ role: "user", content: "plan msg" }]);
+        expect(await openChatLog(fs, campaign.dir, 1, "report").load()).toEqual([{ role: "user", content: "same session report" }]);
+        expect(await openChatLog(fs, campaign.dir, 2, "plan").load()).toEqual([]);
+        expect(await openChatLog(fs, campaign.dir, 2, "report").load()).toHaveLength(1);
       });
 
       test("a save never brings back a campaign folder that has gone", async () => {
         await setup();
-        await expect(saveChatLog(fs, "Deleted Campaign", 1, "plan", [{ role: "user", content: "hi" }])).rejects.toThrow(
+        await expect(openChatLog(fs, "Deleted Campaign", 1, "plan").save([{ role: "user", content: "hi" }])).rejects.toThrow(
           "Campaign folder is unavailable.",
         );
         expect(await namesIn(fs, "")).toEqual(["CoS"]);
@@ -659,7 +746,7 @@ export function describeStoreContract(backend: string, make: () => Promise<Store
         const campaign = await setup();
         const path = chatLogPath(campaign.dir, 1, "plan");
         await fs.writeText(`${path}/inside.txt`, "kept");
-        await expect(saveChatLog(fs, campaign.dir, 1, "plan", [{ role: "user", content: "hi" }])).rejects.toThrow(
+        await expect(openChatLog(fs, campaign.dir, 1, "plan").save([{ role: "user", content: "hi" }])).rejects.toThrow(
           "isn't a regular file, so Scribe won't replace it",
         );
         expect(await textOf(fs, `${path}/inside.txt`)).toBe("kept");
@@ -667,7 +754,7 @@ export function describeStoreContract(backend: string, make: () => Promise<Store
 
       test("an empty conversation is saved as an empty file", async () => {
         const campaign = await setup();
-        await saveChatLog(fs, campaign.dir, 3, "plan", []);
+        await openChatLog(fs, campaign.dir, 3, "plan").save([]);
         expect(await textOf(fs, chatLogPath(campaign.dir, 3, "plan"))).toBe("");
       });
     });

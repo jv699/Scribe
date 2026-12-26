@@ -15,13 +15,14 @@ import { bunMarkdown } from "./platform/markdown.ts";
 import { nodeWorkspace } from "./platform/node-workspace.ts";
 import type { ScribeFs, Workspace } from "@scribe/core/platform/fs.ts";
 import { baseUrlProblem, keyVarUnsetProblem } from "@scribe/core/provider/check.ts";
-import { createProviderFromSettings, resolveProvider } from "@scribe/core/provider/openai.ts";
+import { cutOffNote, type CutOff } from "@scribe/core/provider/finish.ts";
+import { createProvider, resolveProvider } from "@scribe/core/provider/openai.ts";
 import type { ChatLogStore } from "@scribe/core/chat/controller.ts";
 import type { ChatMessage, ChatProvider, UsageInfo } from "@scribe/core/provider/types.ts";
 import { listCampaigns, type Campaign } from "@scribe/core/store/campaigns.ts";
 import { listSessions, type Session } from "@scribe/core/store/sessions.ts";
 import type { Settings } from "@scribe/core/store/settings.ts";
-import { abbreviateHome, defaultConfigPath, type ConfigStatus } from "./platform/settings-file.ts";
+import { abbreviateHome, defaultConfigPath, type ConfigStatus, type TerminalSettings } from "./platform/settings-file.ts";
 
 export interface PrintRequest {
   /** The prompt argument; null when there was none. */
@@ -34,9 +35,11 @@ export interface PrintRequest {
 }
 
 export interface PrintDeps {
-  settings: Settings;
+  settings: TerminalSettings;
   /** How the settings were loaded; anything but "loaded" means the user never chose them. Default "loaded". */
   configStatus?: ConfigStatus;
+  /** Why the config's API key setting had to be ignored, if it was. */
+  keyProblem?: string | undefined;
   /** Defaults to the provider Settings describe. */
   provider?: ChatProvider;
   /** Defaults to the folders Settings name. */
@@ -66,6 +69,8 @@ export interface PrintResult {
   status: PrintStatus;
   /** The agent's final reply; empty unless status is "done". */
   answer: string;
+  /** Why the answer stops before its end, when it does. */
+  cutOff?: CutOff;
   error?: string;
   model: string;
   agent: "oneshot" | "planning";
@@ -119,14 +124,14 @@ export async function runPrint(request: PrintRequest, deps: PrintDeps): Promise<
   let target: Target;
   const messages: ChatMessage[] = [];
   try {
-    const configProblem = settingsProblem(deps.settings, deps.configStatus ?? "loaded");
+    const configProblem = settingsProblem(deps.settings, deps.configStatus ?? "loaded") ?? deps.keyProblem;
     if (configProblem) throw new InvalidRequest(configProblem);
     if (!deps.provider && keyVarUnsetProblem(deps.settings.apiKeyEnv ?? "")) {
       throw new InvalidRequest(
         `The environment variable ${deps.settings.apiKeyEnv?.trim()} (your API key, per Settings) is not set. Export it and run again.`,
       );
     }
-    provider = deps.provider ?? createProviderFromSettings(deps.settings);
+    provider = deps.provider ?? createProvider(deps.settings);
     target = await resolveTarget(request, deps.settings, deps.workspace ?? nodeWorkspace(deps.settings));
     if (target.chatLog) messages.push(...(await target.chatLog.load()));
   } catch (error) {
@@ -151,17 +156,15 @@ export async function runPrint(request: PrintRequest, deps: PrintDeps): Promise<
         // Mirrored like the chat screen, so a failed run still records how far it got.
         onMessage: (message) => {
           messages.push(message);
-          const last = result.tools.at(-1);
-          if (message.role === "tool" && last) last.failed = isToolFailure(message.content);
         },
         onTool: (name) => {
           toolStarted = performance.now();
           result.tools.push({ name, ms: 0, failed: false });
           if (deps.progress && request.output === "text") deps.stderr(`· ${toolLabel(name)}\n`);
         },
-        onToolEnd: () => {
+        onToolEnd: ({ failed }) => {
           const last = result.tools.at(-1);
-          if (last) last.ms = since(toolStarted);
+          if (last) Object.assign(last, { ms: since(toolStarted), failed });
         },
         onUsage: (usage) => {
           result.usage.promptTokens += usage.promptTokens;
@@ -172,6 +175,10 @@ export async function runPrint(request: PrintRequest, deps: PrintDeps): Promise<
       messages.slice(),
     );
     result.answer = run.answer;
+    if (run.cutOff) {
+      result.cutOff = run.cutOff;
+      if (request.output === "text") deps.stderr(`${cutOffNote(run.cutOff)}\n`);
+    }
   } catch (error) {
     dropUnfinishedAssistant(messages);
     status = error instanceof AgentLimitError ? "limit" : "failed";
@@ -201,7 +208,8 @@ function settingsProblem(settings: Settings, status: ConfigStatus): string | nul
     return `Scribe isn't set up yet. Run scribe and choose a provider in Settings (${config} now holds the defaults).`;
   }
   const url = baseUrlProblem(settings.baseUrl ?? "");
-  return url ? `${url}: "${settings.baseUrl}" (baseUrl in ${config}).` : null;
+  // Not quoted: it can hold a password, or be a key pasted in the wrong place.
+  return url ? `${url} (baseUrl in ${config}).` : null;
 }
 
 /** "/save", "/pdf now" — but not "/r/DnD says…". */
@@ -237,10 +245,6 @@ export async function readPiped(
   let text = "";
   for (let chunk = first; !chunk.done; chunk = await reader.read()) text += decoder.decode(chunk.value, { stream: true });
   return text + decoder.decode();
-}
-
-function isToolFailure(content: string): boolean {
-  return content.startsWith("Tool error:") || content.startsWith("Unknown tool:");
 }
 
 async function resolveTarget(request: PrintRequest, settings: Settings, workspace: Workspace): Promise<Target> {

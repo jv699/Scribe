@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { isLoopback, loopbackRedirect } from "../src/auth.ts";
+import { isLoopback, loopbackRedirect, makeSignOuts } from "../src/auth.ts";
 
 describe("development sign-in addresses", () => {
   test("only loopback hosts use the metadata-free development client", () => {
@@ -16,4 +16,13 @@ describe("development sign-in addresses", () => {
     expect(loopbackRedirect(new URL("http://[::1]:9000/"))).toBe("http://[::1]:9000/");
     expect(loopbackRedirect(new URL("http://127.0.0.1/"))).toBe("http://127.0.0.1/");
   });
+});
+
+test("a sign-out is heard in the other tabs, and not in its own", async () => {
+  const [mine, theirs]: string[][] = [[], []];
+  const here = makeSignOuts((did) => mine!.push(did));
+  makeSignOuts((did) => theirs!.push(did));
+  here.announce("did:plc:one");
+  for (let i = 0; i < 100 && theirs!.length === 0; i++) await Bun.sleep(5);
+  expect([mine, theirs]).toEqual([[], ["did:plc:one"]]);
 });

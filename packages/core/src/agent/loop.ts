@@ -7,10 +7,12 @@ import type {
   UsageInfo,
 } from "../provider/types.ts";
 import { errorMessage } from "../format.ts";
+import { cutOffFrom, EmptyReplyError, type CutOff } from "../provider/finish.ts";
 import { log, logContent, since } from "../platform/logger.ts";
 
 export interface AgentTool {
   definition: ToolDefinition;
+  /** What the model is told. A tool that couldn't do what it was asked because something went wrong throws instead. */
   execute: (args: Record<string, unknown>) => string | Promise<string>;
   /**
    * Blocks on user input. Turns using only these tools skip the model runaway
@@ -36,7 +38,7 @@ export interface AgentOptions {
    * Paired with every `onTool`, including unknown or failed tools. Tools run
    * serially, so no name is needed.
    */
-  onToolEnd?: () => void;
+  onToolEnd?: (outcome: ToolOutcome) => void;
   onUsage?: (usage: UsageInfo) => void;
   /**
    * Receives each live message object as it joins the conversation. Assistant
@@ -51,9 +53,16 @@ export interface AgentOptions {
   reasoningEffort?: ReasoningEffort;
 }
 
+export interface ToolOutcome {
+  /** The tool threw, there is no such tool, or its call never arrived whole. */
+  failed: boolean;
+}
+
 export interface AgentResult {
   messages: ChatMessage[];
   answer: string;
+  /** Set when the answer stops before its end. */
+  cutOff?: CutOff;
 }
 
 const DEFAULT_MAX_ITERATIONS = 20;
@@ -92,15 +101,18 @@ export async function runAgent(
     options.onMessage?.(assistant);
 
     const turnStarted = performance.now();
-    const { content, reasoning, toolCalls, usage } = await streamTurn(options, messages, toolDefs);
+    const { content, reasoning, toolCalls, usage, finish } = await streamTurn(options, messages, toolDefs);
     log("agent.turn", {
       turn: turns + 1,
       ms: since(turnStarted),
       replyChars: content.length,
       reasoningChars: reasoning.length,
       toolCalls: toolCalls.map((call) => call.function.name),
+      ...(finish ? { finish } : {}),
       ...(usage ? { usage } : {}),
     });
+    const cutOff = cutOffFrom(finish);
+    if (toolCalls.length === 0 && content.trim() === "") throw new EmptyReplyError(cutOff, turns > 0);
     // Assign because a mirroring caller may already hold the streamed content.
     assistant.content = content;
     if (reasoning !== "") assistant.reasoning = reasoning;
@@ -108,7 +120,8 @@ export async function runAgent(
     messages.push(assistant);
 
     if (toolCalls.length === 0) {
-      return { messages, answer: content };
+      if (cutOff) assistant.cutOff = cutOff;
+      return { messages, answer: content, ...(cutOff ? { cutOff } : {}) };
     }
 
     let userDrivenOnly = true;
@@ -119,11 +132,13 @@ export async function runAgent(
       options.signal?.throwIfAborted();
       options.onTool?.(call.function.name);
       const toolStarted = performance.now();
-      const result = tool
-        ? await runTool(tool, call)
-        : `Unknown tool: ${call.function.name}`;
-      options.onToolEnd?.();
-      logTool(call, result, since(toolStarted), tool !== undefined);
+      // Only the last call can be the one the reply stopped in.
+      const { result, failed } =
+        cutOff && call === toolCalls.at(-1) && !hasWholeArguments(call)
+          ? { result: CALL_CUT_OFF, failed: true }
+          : await runTool(tool, call);
+      options.onToolEnd?.({ failed });
+      logTool(call, result, since(toolStarted), failed);
       const toolMessage: ChatMessage = { role: "tool", tool_call_id: call.id, content: result };
       messages.push(toolMessage);
       options.onMessage?.(toolMessage);
@@ -140,14 +155,13 @@ export async function runAgent(
  * tool, its argument names, sizes, and whether it failed. Verbose logging adds
  * the shortened arguments and result, which is where a failure's text is.
  */
-function logTool(call: ToolCall, result: string, ms: number, known: boolean): void {
+function logTool(call: ToolCall, result: string, ms: number, failed: boolean): void {
   let argNames: string[] = [];
   try {
     argNames = Object.keys(parseArguments(call));
   } catch {
     argNames = ["(unparseable)"];
   }
-  const failed = !known || result.startsWith("Tool error:");
   log("agent.tool", {
     tool: call.function.name,
     ms,
@@ -170,10 +184,11 @@ async function streamTurn(
   options: AgentOptions,
   messages: ChatMessage[],
   tools: ToolDefinition[],
-): Promise<{ content: string; reasoning: string; toolCalls: ToolCall[]; usage?: UsageInfo }> {
+): Promise<{ content: string; reasoning: string; toolCalls: ToolCall[]; usage?: UsageInfo; finish?: string }> {
   let content = "";
   let reasoning = "";
   let usage: UsageInfo | undefined;
+  let finish: string | undefined;
   const acc = new Map<number, Accum>();
 
   for await (const event of options.provider.streamChat(messages, {
@@ -196,6 +211,10 @@ async function streamTurn(
       options.onUsage?.(event.usage);
       continue;
     }
+    if (event.type === "finish") {
+      finish = event.reason;
+      continue;
+    }
     const delta = event.toolCall;
     const call = acc.get(delta.index) ?? { id: "", name: "", args: "" };
     if (delta.id) call.id = delta.id;
@@ -211,7 +230,7 @@ async function streamTurn(
     // conversation, because results are matched to calls by id.
     .map((c) => ({ id: c.id || `call_${crypto.randomUUID()}`, type: "function", function: { name: c.name, arguments: c.args } }));
 
-  return usage ? { content, reasoning, toolCalls, usage } : { content, reasoning, toolCalls };
+  return { content, reasoning, toolCalls, ...(usage ? { usage } : {}), ...(finish ? { finish } : {}) };
 }
 
 /** A call's arguments; models send nothing, or `null`, for a tool that needs none. Throws on anything but an object. */
@@ -221,6 +240,15 @@ function parseArguments(call: ToolCall): Record<string, unknown> {
   if (parsed === null) return {};
   if (typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("the arguments must be a JSON object");
   return parsed as Record<string, unknown>;
+}
+
+/** Whether a call's arguments arrived to the end; none at all can't be told from ones that never began. */
+function hasWholeArguments(call: ToolCall): boolean {
+  try {
+    return Object.keys(parseArguments(call)).length > 0;
+  } catch {
+    return false;
+  }
 }
 
 /** The ids of every call to `toolName` in a conversation, for finding that tool's results. */
@@ -240,8 +268,12 @@ export function toolCallIds(messages: readonly ChatMessage[], toolName: string):
  */
 export function dropUnfinishedAssistant(messages: ChatMessage[]): void {
   const last = messages[messages.length - 1];
-  if (last?.role === "assistant" && last.content === "" && !last.tool_calls?.length) messages.pop();
+  if (last?.role === "assistant" && last.content.trim() === "" && !last.tool_calls?.length) messages.pop();
 }
+
+/** The tool result for a call the model never finished writing. */
+export const CALL_CUT_OFF =
+  "Not run: your reply was cut off before this call was complete. Send less at once: a shorter text, or the work in smaller steps.";
 
 /** The tool result recorded for a call a stopped turn never ran. */
 export const CALL_NOT_RUN = "Not run: the turn was stopped before this call.";
@@ -265,10 +297,11 @@ export function answerUnfinishedCalls(messages: ChatMessage[], result = CALL_NOT
   }
 }
 
-async function runTool(tool: AgentTool, call: ToolCall): Promise<string> {
+async function runTool(tool: AgentTool | undefined, call: ToolCall): Promise<ToolOutcome & { result: string }> {
+  if (!tool) return { result: `Unknown tool: ${call.function.name}`, failed: true };
   try {
-    return String(await tool.execute(parseArguments(call)));
+    return { result: String(await tool.execute(parseArguments(call))), failed: false };
   } catch (err) {
-    return `Tool error: ${errorMessage(err)}`;
+    return { result: `Tool error: ${errorMessage(err)}`, failed: true };
   }
 }

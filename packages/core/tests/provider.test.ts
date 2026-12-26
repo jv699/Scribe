@@ -1,12 +1,13 @@
+import { providerAdvice, setProviderAdvice } from "../src/platform/advice.ts";
 import { afterEach, describe, expect, test } from "bun:test";
 import {
   createOpenAIProvider,
-  createProviderFromSettings,
+  createProvider,
   listModelInfos,
   reasoningEffortFields,
-  listModels,
   ProviderHttpError,
 } from "../src/provider/openai.ts";
+import { modelInfoFor } from "../src/provider/model-info.ts";
 import { checkProvider } from "../src/provider/check.ts";
 import type { ChatEvent, ChatMessage } from "../src/provider/types.ts";
 import type { Settings } from "../src/store/settings.ts";
@@ -339,50 +340,46 @@ describe("provider client", () => {
     }
   });
 
-  test("an auth failure with no key configured points at Settings", async () => {
+  test("a refused key and an unreachable provider are explained in the host's words", async () => {
     const baseUrl = await startServer("error");
-    const provider = createOpenAIProvider({ baseUrl, model: "m", apiKey: "" });
-    await expect(collect(provider)).rejects.toThrow(/No API key is configured.*Settings.*401/);
+    const failure = (options: Partial<Parameters<typeof createOpenAIProvider>[0]>) =>
+      collect(createOpenAIProvider({ baseUrl, model: "m", apiKey: "", ...options })).then(() => "", (error: Error) => error.message);
+    const asked: unknown[] = [];
+    const before = providerAdvice();
+    setProviderAdvice({ keyRefused: (refusal) => (asked.push(refusal), "Ask the host."), unreachable: "Look at the cable." });
+    try {
+      expect(await failure({ apiKey: "k", apiKeyEnv: "SCRIBE_TEST_KEY" })).toMatch(/^Ask the host\. .*401/);
+      await failure({ apiKeyEnv: "SCRIBE_TEST_KEY" });
+      expect(asked).toEqual([
+        { ref: "SCRIBE_TEST_KEY", set: true, status: 401 },
+        { ref: "SCRIBE_TEST_KEY", set: false, status: 401 },
+      ]);
+      // Port 1 is reserved and never listening.
+      expect(await failure({ baseUrl: "http://127.0.0.1:1/v1" })).toBe("Couldn't reach http://127.0.0.1:1/v1. Look at the cable.");
+    } finally {
+      setProviderAdvice(before);
+    }
   });
 
-  test("an auth failure names the unset env var", async () => {
-    const baseUrl = await startServer("error");
-    const provider = createProviderFromSettings({
-      campaignsDir: "/tmp/x",
-      oneshotsDir: "/tmp/o",
-      sourcesDir: "/tmp/s",
-      benchDir: "/tmp/b",
-      baseUrl,
-      apiKeyEnv: "SCRIBE_TEST_KEY",
-    });
-    await expect(collect(provider)).rejects.toThrow(/SCRIBE_TEST_KEY is not set/);
+  test("an unreachable provider's address is shown without a password or a key in it", async () => {
+    const message = (baseUrl: string) =>
+      collect(createOpenAIProvider({ baseUrl, apiKey: "", model: "m" })).then(() => "", (error: Error) => error.message);
+    expect(await message("http://me:hunter2@127.0.0.1:1/v1?key=hunter2")).toStartWith("Couldn't reach http://127.0.0.1:1/v1. ");
+    for (const pasted of ["sk-hunter2", "me:hunter2@127.0.0.1:1/v1"]) {
+      expect(await message(pasted)).toStartWith("Couldn't reach the provider (");
+      expect(await message(pasted)).not.toContain("hunter2");
+    }
   });
 
-  test("an auth failure with a key set blames the key", async () => {
-    const baseUrl = await startServer("error");
-    const provider = createOpenAIProvider({ baseUrl, model: "m", apiKey: "k", apiKeyEnv: "SCRIBE_TEST_KEY" });
-    await expect(collect(provider)).rejects.toThrow(/rejected the API key from SCRIBE_TEST_KEY/);
-  });
-
-  test("an unreachable provider names the base URL", async () => {
-    // Port 1 is reserved and never listening.
-    const provider = createOpenAIProvider({ baseUrl: "http://127.0.0.1:1/v1", model: "m", apiKey: "k" });
-    await expect(collect(provider)).rejects.toThrow(/Couldn't reach http:\/\/127\.0\.0\.1:1\/v1.*Settings/);
-  });
-
-  test("createProviderFromSettings resolves the key from its env var", async () => {
+  test("createProvider resolves the key from its env var", async () => {
     const baseUrl = await startServer("stream");
     process.env["SCRIBE_TEST_KEY"] = "secret-value";
     const settings: Settings = {
-      campaignsDir: "/tmp/x",
-      oneshotsDir: "/tmp/o",
-      sourcesDir: "/tmp/s",
-      benchDir: "/tmp/b",
       baseUrl,
       model: "env-model",
       apiKeyEnv: "SCRIBE_TEST_KEY",
     };
-    const provider = createProviderFromSettings(settings);
+    const provider = createProvider(settings);
     await collect(provider);
     expect(seenAuth).toBe("Bearer secret-value");
   });
@@ -427,10 +424,10 @@ describe("provider client", () => {
     expect(withTools.length).toBeGreaterThan(0);
   });
 
-  test("listModels fetches and sorts ids, dropping entries without one", async () => {
+  test("listModelInfos fetches and sorts ids, dropping entries without one", async () => {
     const baseUrl = await startServer("models");
-    const models = await listModels({ baseUrl, apiKey: "test-key" });
-    expect(models).toEqual(["gpt-4o", "gpt-4o-mini"]);
+    const models = await listModelInfos({ baseUrl, apiKey: "test-key" });
+    expect(models.map((model) => model.id)).toEqual(["gpt-4o", "gpt-4o-mini"]);
     expect(seenAuth).toBe("Bearer test-key");
   });
 
@@ -450,6 +447,30 @@ describe("provider client", () => {
     expect(infos.find((info) => info.id === "router/auto")?.pricing).toBeUndefined();
     expect(infos.find((info) => info.id === "half-priced")?.pricing).toEqual({ promptPerToken: 0.000001 });
     expect(infos.find((info) => info.id === "free")?.pricing).toEqual({ promptPerToken: 0, completionPerToken: 0 });
+  });
+
+  test("a model's listing is asked for once per provider, and again after a failure", async () => {
+    let requests = 0;
+    let up = false;
+    server = Bun.serve({
+      port: 0,
+      fetch: () => {
+        requests++;
+        return up ? Response.json({ data: [{ id: "m", name: "Em" }] }) : new Response("down", { status: 500 });
+      },
+    });
+    const fields = { baseUrl: `http://localhost:${server.port}/v1`, model: "m" };
+    expect(await modelInfoFor(fields)).toBeUndefined();
+    expect(requests).toBe(1);
+    up = true;
+    const [first, second] = await Promise.all([modelInfoFor(fields), modelInfoFor(fields)]);
+    expect([first?.name, second?.name]).toEqual(["Em", "Em"]);
+    expect((await modelInfoFor(fields))?.name).toBe("Em");
+    expect(requests).toBe(2);
+    // One it doesn't list may have been added since.
+    expect(await modelInfoFor({ ...fields, model: "new" })).toBeUndefined();
+    await modelInfoFor(fields);
+    expect(requests).toBe(3);
   });
 
   test("a connection check that times out also ends its request", async () => {
@@ -473,9 +494,24 @@ describe("provider client", () => {
     expect(aborted).toBe(true);
   });
 
-  test("listModels throws a readable error on non-2xx", async () => {
+  test("a listing that never comes, or stalls half way, gives up", async () => {
+    let stall = false;
+    server = Bun.serve({
+      port: 0,
+      fetch: () =>
+        stall
+          ? new Response(new ReadableStream({ start: (controller) => controller.enqueue(encoder.encode('{"data":[')) }))
+          : new Promise<Response>(() => {}),
+    });
+    const list = () => listModelInfos({ baseUrl: `http://localhost:${server!.port}/v1`, apiKey: "", timeoutMs: 50 });
+    await expect(list()).rejects.toThrow("The provider didn't list its models within 0.05 seconds");
+    stall = true;
+    await expect(list()).rejects.toThrow("didn't list its models");
+  });
+
+  test("listModelInfos throws a readable error on non-2xx", async () => {
     const baseUrl = await startServer("models-error");
-    await expect(listModels({ baseUrl, apiKey: "k" })).rejects.toThrow(/401/);
+    await expect(listModelInfos({ baseUrl, apiKey: "k" })).rejects.toThrow(/401/);
   });
 
   test("listModelInfos reads name, context length, and pricing when present", async () => {
@@ -624,6 +660,64 @@ describe("imperfect replies", () => {
   const sse = (...payloads: unknown[]): string => payloads.map((p) => `data: ${JSON.stringify(p)}\n\n`).join("");
   const text = (content: string) => ({ choices: [{ delta: { content } }] });
   const calls = (...tool_calls: unknown[]) => ({ choices: [{ delta: { tool_calls } }] });
+
+  test("why a reply ended is passed on, streamed or whole, once", async () => {
+    const chunk = (finish_reason: string | null, content = "") => ({ choices: [{ delta: { content }, finish_reason }] });
+    const finish: ChatEvent = { type: "finish", reason: "length" };
+    expect((await reply(sse(chunk(null, "Act"), chunk("length")))).events).toEqual([{ type: "text", delta: "Act" }, finish]);
+    server?.stop(true);
+    const whole = { choices: [{ message: { content: "Act" }, finish_reason: "length" }] };
+    expect((await reply(JSON.stringify(whole), "application/json")).events).toEqual([{ type: "text", delta: "Act" }, finish]);
+  });
+
+  test("messages left without a reply go out with the next one, and stay apart in the conversation", async () => {
+    let sent: ChatMessage[] = [];
+    const server = Bun.serve({
+      port: 0,
+      fetch: async (request) => {
+        sent = ((await request.json()) as { messages: ChatMessage[] }).messages;
+        return Response.json({ choices: [{ message: { content: "ok" } }] });
+      },
+    });
+    const conversation: ChatMessage[] = [
+      { role: "system", content: "rules" },
+      { role: "user", content: "a story" },
+      { role: "user", content: "no, a map" },
+      { role: "assistant", content: "Here." },
+      { role: "user", content: "thanks" },
+    ];
+    const before = structuredClone(conversation);
+    try {
+      const provider = createOpenAIProvider({ baseUrl: `http://localhost:${server.port}`, apiKey: "", model: "m" });
+      for await (const _ of provider.streamChat(conversation)) void _;
+    } finally {
+      server.stop(true);
+    }
+    expect(sent.map((m) => `${m.role}: ${m.content}`)).toEqual(["system: rules", "user: a story\n\nno, a map", "assistant: Here.", "user: thanks"]);
+    expect(conversation).toEqual(before);
+  });
+
+  test("empty replies in an old conversation, and how a reply ended, are never sent", async () => {
+    let sent: ChatMessage[] = [];
+    server = Bun.serve({
+      port: 0,
+      fetch: async (request) => {
+        sent = ((await request.json()) as { messages: ChatMessage[] }).messages;
+        return new Response(sse(text("ok")), { headers: { "content-type": "text/event-stream" } });
+      },
+    });
+    const provider = createOpenAIProvider({ baseUrl: `http://localhost:${server.port}/v1`, model: "m", apiKey: "k" });
+    const call: ChatMessage = { role: "assistant", content: "", tool_calls: [{ id: "c", type: "function", function: { name: "t", arguments: "" } }] };
+    const result: ChatMessage = { role: "tool", tool_call_id: "c", content: "" };
+    for await (const _ of provider.streamChat([
+      { role: "user", content: "one" },
+      { role: "assistant", content: " " },
+      { role: "assistant", content: "Act one: the", cutOff: "length" },
+      call,
+      result,
+    ]));
+    expect(sent).toEqual([{ role: "user", content: "one" }, { role: "assistant", content: "Act one: the" }, call, result]);
+  });
   const indexes = (events: ChatEvent[]): number[] =>
     events.flatMap((event) => (event.type === "tool_call" ? [event.toolCall.index] : []));
 

@@ -13,13 +13,19 @@ export interface Prompt {
   input: TextareaRenderable;
   /** Omitting `hint` restores the default, shortened to fit a narrow prompt. `danger` shows it in red. */
   setHint(hint?: string, tone?: "muted" | "danger"): void;
+  /** What the default hint says Escape twice does; "go back" until told otherwise. */
+  setEscape(action: string): void;
 }
 
 export function makePrompt(ctx: RenderContext, options: PromptOptions): Prompt {
   const { node: promptBox, panel } = makeAccentPanel(ctx);
-  const fullHint = options.hint ?? "Enter to send · Shift+Enter for a new line · Esc twice to go back";
-  // What a narrow prompt (the campaign workspace at 80 columns) shows instead of wrapping.
-  const shortHint = options.hint ?? "Enter to send · Esc twice to go back";
+  let escape = "go back";
+  function defaultHint(room: number): string {
+    if (options.hint !== undefined) return options.hint;
+    const full = `Enter to send · Shift+Enter for a new line · Esc twice to ${escape}`;
+    // A narrow prompt (the campaign workspace at 80 columns) gets a shorter one instead of wrapping.
+    return room >= full.length ? full : `Enter to send · Esc twice to ${escape}`;
+  }
 
   const input = new TextareaRenderable(ctx, {
     placeholder: options.placeholder ?? "Type a message…",
@@ -58,7 +64,7 @@ export function makePrompt(ctx: RenderContext, options: PromptOptions): Prompt {
     paddingTop: 1,
   });
   const hintText = new TextRenderable(ctx, {
-    content: fullHint,
+    content: defaultHint(Infinity),
     fg: theme.textMuted,
   });
   footer.add(hintText);
@@ -67,7 +73,7 @@ export function makePrompt(ctx: RenderContext, options: PromptOptions): Prompt {
   let override: string | undefined;
   function showHint(): void {
     if (hintText.isDestroyed) return;
-    hintText.content = override ?? (footer.width >= fullHint.length ? fullHint : shortHint);
+    hintText.content = override ?? defaultHint(footer.width);
   }
   footer.onSizeChange = showHint;
 
@@ -77,6 +83,11 @@ export function makePrompt(ctx: RenderContext, options: PromptOptions): Prompt {
     setHint: (hint, tone = "muted") => {
       override = hint;
       if (!hintText.isDestroyed) hintText.fg = hint !== undefined && tone === "danger" ? theme.danger : theme.textMuted;
+      showHint();
+    },
+    setEscape: (action) => {
+      if (action === escape) return;
+      escape = action;
       showHint();
     },
   };

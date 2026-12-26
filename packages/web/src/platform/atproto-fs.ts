@@ -17,7 +17,7 @@
  * Writes from this page run one at a time, so two of its own check-and-writes
  * can't both pass. Another device is not coordinated: `refresh()` re-lists the
  * Space to pick up its changes, and a check-and-write re-reads its record from
- * the server just before writing.
+ * the server just before writing, as a move does before it moves.
  */
 import {
   ConflictError,
@@ -30,6 +30,7 @@ import {
   type WriteOptions,
 } from "@scribe/core/platform/fs.ts";
 import { log } from "@scribe/core/platform/logger.ts";
+import { makeSerial } from "@scribe/core/serial.ts";
 import { memoryBlobCache, type BlobCache } from "./blob-cache.ts";
 import { INLINE_TEXT_LIMIT } from "./nsid.ts";
 import { RecordExistsError, RecordMissingError, type FileRecord, type RecordWrite, type SpaceRecords, type StoredRecord } from "./records.ts";
@@ -110,12 +111,7 @@ export async function openSpaceWorkspace(records: SpaceRecords, options: SpaceWo
   let index = await loadIndex(records);
 
   /** Mutations run one at a time, in call order; a failed one doesn't stop the next. */
-  let tail: Promise<unknown> = Promise.resolve();
-  function serial<T>(task: () => Promise<T>): Promise<T> {
-    const run = tail.then(task, task);
-    tail = run.catch(() => undefined);
-    return run;
-  }
+  const serial = makeSerial();
 
   /** A blob fetch in flight, by record CID, so two reads of one blob download it once. */
   const fetching = new Map<string, Promise<Uint8Array>>();
@@ -326,12 +322,19 @@ export async function openSpaceWorkspace(records: SpaceRecords, options: SpaceWo
 
       move(from, to) {
         return serial(async () => {
-          const source = fileAt(from);
-          if (!source) throw new Error(`${from} doesn't exist`);
+          const listed = fileAt(from);
+          if (!listed) throw new Error(`${from} doesn't exist`);
           const target = fileAt(to);
           const fromName = full(from);
           const toName = full(to);
           if (fromName === toName) return;
+          // The batch writes a copy and deletes the original, so the copy must
+          // be of what is there now: another device may have written since the
+          // listing. As with a check-and-write, one that lands between this
+          // look and the batch is missed.
+          adopt(fromName, await records.get(listed.rkey));
+          const source = fileAt(from);
+          if (!source) throw new ConflictError(`${from} changed since it was read`);
           // Keeps the time it was written, as a rename keeps a file's mtime.
           const record: FileRecord = { ...source.record, path: toName };
           const rkey = target?.rkey ?? (await recordKeyFor(toName));
@@ -365,6 +368,7 @@ export async function openSpaceWorkspace(records: SpaceRecords, options: SpaceWo
             if (bytes) await cache.put(cid, bytes);
             await cache.delete(source.cid);
           }
+          if (listed.record.blob && listed.cid !== source.cid) await cache.delete(listed.cid);
         });
       },
 

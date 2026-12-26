@@ -1,7 +1,6 @@
 import { readFile } from "node:fs/promises";
 import type { Workspace } from "@scribe/core/platform/fs.ts";
-import type { Settings } from "@scribe/core/store/settings.ts";
-import { defaultConfigDir } from "./settings-file.ts";
+import { defaultConfigDir, type FolderSettings } from "./settings-file.ts";
 import { makeNodeFs, type NodeFs } from "./node-fs.ts";
 
 export interface NodeWorkspace extends Workspace {
@@ -17,7 +16,7 @@ export interface NodeWorkspace extends Workspace {
  * instruction files. Cheap: nothing is touched until a store is used, so
  * build one whenever the settings may have changed.
  */
-export function nodeWorkspace(settings: Settings, configDir: string = defaultConfigDir()): NodeWorkspace {
+export function nodeWorkspace(settings: FolderSettings, configDir: string = defaultConfigDir()): NodeWorkspace {
   return {
     campaigns: makeNodeFs(settings.campaignsDir),
     oneshots: makeNodeFs(settings.oneshotsDir),

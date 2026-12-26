@@ -9,23 +9,26 @@ import { makeNames } from "@scribe/core/chat-setup.ts";
 import { thinkingCommand, type ChatThinkingMode } from "@scribe/core/commands.ts";
 import { errorMessage } from "@scribe/core/format.ts";
 import type { NameService } from "@scribe/core/names/index.ts";
-import { modelOrDefault } from "@scribe/core/provider/openai.ts";
 import { showsThinking, THINKING_SETTINGS, type Settings } from "@scribe/core/store/settings.ts";
 import { ChatController, type ChatControllerOptions } from "@scribe/core/chat/controller.ts";
-import { createWebProvider } from "../model/provider.ts";
-import type { WebSettingsPatch } from "../model/settings.ts";
-import { Chat } from "./Chat.tsx";
-import { modelBlocked, modelInfoFor } from "./chat-shell.tsx";
+import type { UnsentText } from "@scribe/core/chat/unsent.ts";
+import { CHAT_ENDED, type OpenPage } from "../chat/leave.ts";
+import { followModel, webChatModel } from "../model/provider.ts";
+import type { AccountSettings } from "../model/settings.ts";
+import { Chat, ChatHeader } from "./Chat.tsx";
+import { modelBlocked } from "./chat-shell.tsx";
 
 /** What a page with a chat is given by the app, and passes on. */
 export interface ChatPageProps {
-  settings: Settings;
-  /** Save some settings; rejects when they couldn't be saved. */
-  updateSettings: (patch: WebSettingsPatch) => Promise<void>;
+  settings: AccountSettings;
   /** Why a chat can't run right now (no model chosen, key not connected), or null when it can. */
   modelProblem: string | null;
-  /** The open chat, shared with the app so any way out asks first while it is mid-turn. */
-  chatRef: { current: ChatController | null };
+  /** Told which chat is open and what leaving would lose, so any way out asks first. */
+  page: OpenPage;
+  /** This account's prompts typed and not sent in chats that have closed. */
+  unsent: UnsentText;
+  /** The sign-in ended with unsaved text on the page: it stays up only to be copied. */
+  ended: boolean;
   onOpenModel: () => void;
   onBack: () => void;
 }
@@ -38,12 +41,12 @@ export interface ChatParts {
   names: NameService;
 }
 
-export type ChatSetup = Pick<ChatControllerOptions, "loadTurnContext" | "chatLog" | "completions" | "commands">;
+export type ChatSetup = Pick<ChatControllerOptions, "loadTurnContext" | "chatLog" | "completions" | "commands" | "onClear" | "unsent">;
 
-export interface ScribeChatProps extends ChatPageProps {
+export interface ScribeChatProps extends Omit<ChatPageProps, "unsent"> {
   /** Which "show thinking" setting it follows. */
   mode: ChatThinkingMode;
-  /** Called once: another conversation needs another `key`. */
+  /** Called once per try at loading: another conversation needs another `key`. */
   setup: (parts: ChatParts) => ChatSetup;
   /** What the conversation is saved as, for one that is: opening it again waits for the last chat's save. */
   savedAs?: string;
@@ -58,54 +61,48 @@ export interface ScribeChatProps extends ChatPageProps {
   failed: string;
 }
 
-/**
- * Per `savedAs`: the save a chat that was just left still owes, so the next
- * chat for that conversation loads what it saved rather than racing it.
- * Resolves once it has landed (or failed).
- */
-const settling = new Map<string, Promise<void>>();
-
 export function ScribeChat(props: ScribeChatProps) {
-  const { settings, modelProblem, onOpenModel, title, emptyHint, actions, loading, failed } = props;
+  const { modelProblem, ended, onOpenModel, title, emptyHint, actions, loading, failed } = props;
   const [chat, setChat] = useState<ChatController | null>(null);
   const [error, setError] = useState<string | null>(null);
-  // The chat outlives a render: it reads the latest settings and callbacks through this.
+  const [attempt, setAttempt] = useState(1);
+  // The chat outlives a render: it reads the latest callbacks through this.
   const latest = useRef(props);
   latest.current = props;
 
   useEffect(() => {
-    const { settings: start, mode, setup, savedAs, chatRef, onChat } = latest.current;
-    const now = () => latest.current.settings;
-    const names = makeNames(start);
+    const { settings, mode, setup, savedAs, page, onChat } = latest.current;
+    const now = settings.get;
+    const names = makeNames(now());
     const ask = makeAskChannel();
     const { commands = [], ...context } = setup({ settings: now, ask, names });
     const controller = new ChatController({
       ...context,
-      provider: createWebProvider(start),
+      ...webChatModel(now()),
       ask,
       commands: [
         ...commands,
         thinkingCommand({
           mode,
           get: () => showsThinking(now(), mode),
-          set: (show) => latest.current.updateSettings({ [THINKING_SETTINGS[mode]]: show }),
+          set: (show) => page.land(settings.updateNow({ [THINKING_SETTINGS[mode]]: show })),
         }),
       ],
       effort: {
         get: () => now().reasoningEffort,
-        set: (effort) => latest.current.updateSettings({ reasoningEffort: effort }),
+        set: (effort) => page.land(settings.update({ reasoningEffort: effort })),
       },
-      showThinking: showsThinking(start, mode),
-      modelInfo: modelInfoFor(start),
+      showThinking: showsThinking(now(), mode),
       onBack: () => latest.current.onBack(),
     });
+    const stopFollowing = followModel(controller, settings);
     let live = true;
     // A turn stopped by leaving this conversation may still be saving: load after it lands.
-    const settled = (savedAs !== undefined && settling.get(savedAs)) || Promise.resolve();
+    const settled = savedAs === undefined ? Promise.resolve() : page.landed(savedAs);
     settled.then(() => controller.start()).then(
       () => {
         if (!live) return;
-        chatRef.current = controller;
+        page.chat = controller;
         setChat(controller);
         onChat(controller);
       },
@@ -113,22 +110,35 @@ export function ScribeChat(props: ScribeChatProps) {
     );
     return () => {
       live = false;
-      if (chatRef.current === controller) chatRef.current = null;
+      stopFollowing();
       onChat((current) => (current === controller ? null : current));
-      const done = controller.stop();
-      if (savedAs === undefined) return;
-      settling.set(savedAs, done);
-      void done.then(() => {
-        if (settling.get(savedAs) === done) settling.delete(savedAs);
-      });
+      page.closeChat(controller, savedAs);
     };
-  }, []);
+  }, [attempt]);
+
+  // For a chat that loads after the sign-in ended; the app ends the one open then.
+  useEffect(() => {
+    if (ended) chat?.end(CHAT_ENDED);
+  }, [ended, chat]);
 
   if (error !== null) {
+    const retry = () => {
+      setError(null);
+      setAttempt(attempt + 1);
+    };
+    // The header stays: without the conversation, its buttons (deleting the session) still work.
     return (
-      <p className="error">
-        {failed}: {error}
-      </p>
+      <section className="chat">
+        <ChatHeader title={title} actions={actions} />
+        <div className="chat-failed" role="alert">
+          <p className="error">
+            {failed}: {error}
+          </p>
+          <button type="button" onClick={retry}>
+            Try again
+          </button>
+        </div>
+      </section>
     );
   }
   if (!chat) return <p className="muted">{loading}</p>;
@@ -136,7 +146,6 @@ export function ScribeChat(props: ScribeChatProps) {
     <Chat
       chat={chat}
       title={title}
-      model={modelOrDefault(settings.model)}
       emptyHint={emptyHint}
       blocked={modelBlocked(modelProblem, onOpenModel)}
       actions={actions}

@@ -1,33 +1,11 @@
 /**
- * What every chat page shares around its `ChatController`: the model's
- * metadata for the header, the panel shown in the prompt's place when no model
- * is usable, the page's question before it is left, and the mark a hidden
- * chat shows elsewhere.
+ * What the pages share around a chat: the panel shown in the prompt's place
+ * when no model is usable, what leaving the page asks first, and the mark a
+ * hidden chat shows elsewhere.
  */
 import { useEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
-import { listModelInfos, resolveProvider } from "@scribe/core/provider/openai.ts";
-import type { ModelInfo } from "@scribe/core/provider/types.ts";
-import { errorFields, log } from "@scribe/core/platform/logger.ts";
-import type { Settings } from "@scribe/core/store/settings.ts";
 import type { ChatController } from "@scribe/core/chat/controller.ts";
-import type { LeaveCheck } from "../chat/leave.ts";
-
-/** Model metadata for the header (name, context size, prices), fetched once per provider. */
-const listings = new Map<string, Promise<ModelInfo[]>>();
-export function modelInfoFor(settings: Settings): Promise<ModelInfo | undefined> {
-  const { baseUrl, apiKey, model } = resolveProvider(settings);
-  let listing = listings.get(baseUrl);
-  if (!listing) {
-    listing = listModelInfos({ baseUrl, apiKey }).catch((error: unknown) => {
-      // The header just goes without the name and prices, so only the log says why.
-      log("models.listing-failed", errorFields(error));
-      listings.delete(baseUrl);
-      return [];
-    });
-    listings.set(baseUrl, listing);
-  }
-  return listing.then((models) => models.find((info) => info.id === model));
-}
+import type { LeaveCheck, OpenPage } from "../chat/leave.ts";
 
 /** In the prompt's place while no model is usable: why, and the way to fix it. The conversation stays readable. */
 export function modelBlocked(problem: string | null, onOpenModel: () => void): ReactNode {
@@ -45,20 +23,22 @@ export function modelBlocked(problem: string | null, onOpenModel: () => void): R
 }
 
 /**
- * Make `check` the app's question before leaving this page (the sidebar,
- * signing out, closing the tab) while the page is mounted. `check` is read
- * at the moment of leaving, so it may close over refs.
+ * Tell the app what leaving this page would lose (by the sidebar, signing out,
+ * closing the tab) while the page is mounted. `check` is read at the moment of
+ * leaving, so it may close over refs.
  */
-export function useLeaveCheck(leaveRef: { current: LeaveCheck | null }, check: LeaveCheck): void {
+export function useLeaveCheck(page: OpenPage, check: LeaveCheck): void {
   const latest = useRef(check);
   latest.current = check;
-  useEffect(() => {
-    const current: LeaveCheck = () => latest.current();
-    leaveRef.current = current;
-    return () => {
-      if (leaveRef.current === current) leaveRef.current = null;
-    };
-  }, [leaveRef]);
+  useEffect(
+    () => page.open({ questions: () => latest.current.questions(), unsaved: () => latest.current.unsaved() }),
+    [page],
+  );
+}
+
+/** Ask the questions in order; true once the user has agreed to every one. */
+export function agreesTo(questions: string[]): boolean {
+  return questions.every((question) => window.confirm(question));
 }
 
 /** While a chat is out of sight: whether Scribe is working or waiting on an answer. */

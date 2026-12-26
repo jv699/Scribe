@@ -13,12 +13,14 @@ import { makeQuitGuard } from "../components/confirm-dialog.ts";
 import { enableSelectMouse, styleSelectFocus } from "../components/ui.ts";
 import { errorMessage, truncate } from "@scribe/core/format.ts";
 import { createSession, listSessions, type Session } from "@scribe/core/store/sessions.ts";
-import type { Campaign } from "@scribe/core/store/campaigns.ts";
+import { rereadCampaign, type Campaign } from "@scribe/core/store/campaigns.ts";
 import type { ScribeFs } from "@scribe/core/platform/fs.ts";
 import { theme } from "../theme.ts";
 import type { ChatScreen } from "./chat.ts";
+import type { SessionChats } from "./session-chats.ts";
 import type { ChatState } from "@scribe/core/chat/controller.ts";
 import {
+  CAMPAIGN_GONE,
   makeCampaignSettingsPane,
   makeCharactersPane,
   makeStoryPane,
@@ -42,19 +44,17 @@ export interface CampaignWorkspaceOptions {
   /** The store the campaign lives in. */
   campaigns: ScribeFs;
   onBack: () => void;
+  /** Keeps a session's chat that is still working when it is left, here or for the campaign list. */
+  sessionChats: SessionChats;
   makeSessionChat: (session: Session, host: SessionChatHost) => Promise<ChatScreen>;
 }
 
 type Destination = "characters" | "story" | "settings";
 
-function sessionOptions(
-  sessions: readonly Session[],
-  activeSessionNumber: number | null,
-  activeChatState: ChatState,
-): SelectOption[] {
+function sessionOptions(sessions: readonly Session[], stateOf: (session: Session) => ChatState): SelectOption[] {
   return [
     ...sessions.map((session) => {
-      const state = session.number === activeSessionNumber ? activeChatState : "idle";
+      const state = stateOf(session);
       const activity = state === "working" ? "… " : state === "awaiting-answer" ? "? " : "";
       // The status lives in the chat header, where there is room for it.
       return {
@@ -94,11 +94,17 @@ export async function makeCampaignWorkspaceScreen(
   let activeSessionNumber: number | null = null;
   let activeChatState: ChatState = "idle";
   let activeChat: ChatScreen | null = null;
+  let activeHost: SessionChatHost | null = null;
   let activeView: CampaignPane | null = null;
   let activeDestination: Destination | null = null;
   /** What the right pane shows, set as soon as it is asked for (before it loads). */
   let openDestination: Destination | null = null;
   let auxiliaryChild: Renderable | null = null;
+
+  /** The session's file: the campaigns folder can change in Settings while a chat works on. */
+  const chatId = (session: Session): string => options.campaigns.describe(session.path);
+  const chatState = (session: Session): ChatState =>
+    session.number === activeSessionNumber ? activeChatState : options.sessionChats.leftState(chatId(session));
 
   const container = new BoxRenderable(renderer, {
     width: "100%",
@@ -139,7 +145,7 @@ export async function makeCampaignWorkspaceScreen(
     flexGrow: 1,
     showDescription: false,
     showScrollIndicator: true,
-    options: sessionOptions(sessions, activeSessionNumber, activeChatState),
+    options: sessionOptions(sessions, chatState),
     selectedIndex: sessions.length > 0 ? sessions.length - 1 : 0,
     selectedBackgroundColor: theme.accent,
     selectedTextColor: theme.text,
@@ -237,15 +243,12 @@ export async function makeCampaignWorkspaceScreen(
 
   function disposeActiveChat(): void | Promise<void> {
     chatGeneration++;
-    const chat = activeChat;
+    const host = activeHost;
     activeChat = null;
+    activeHost = null;
     activeSessionNumber = null;
     activeChatState = "idle";
-    const saved = chat?.dispose?.();
-    if (chat) {
-      rightPane.remove(chat.node);
-      chat.node.destroyRecursively();
-    }
+    const saved = host ? options.sessionChats.leave(host) : undefined;
     if (!disposed) refreshSessionOptions();
     return saved;
   }
@@ -259,7 +262,7 @@ export async function makeCampaignWorkspaceScreen(
 
   function refreshSessionOptions(): void {
     const selected = sessionMenu.getSelectedIndex();
-    sessionMenu.options = sessionOptions(sessions, activeSessionNumber, activeChatState);
+    sessionMenu.options = sessionOptions(sessions, chatState);
     sessionMenu.setSelectedIndex(Math.min(selected, sessions.length));
     // Which session is open may have changed under an unfocused list.
     restyleSessionMenu();
@@ -332,35 +335,35 @@ export async function makeCampaignWorkspaceScreen(
     clearAuxiliary();
     showAuxiliary(placeholder(`Opening session ${String(session.number).padStart(3, "0")}…`));
 
+    const host: SessionChatHost = {
+      onBack: () => focusSidebar("sessions"),
+      isInputActive: () => !disposed && pane === "chat" && !modalOpen,
+      onInputFocus: () => {
+        if (!disposed && !modalOpen && activeChat?.node.visible) pane = "chat";
+      },
+      onStateChange: (state) => {
+        if (
+          disposed ||
+          chatRequest !== chatGeneration ||
+          activeSessionNumber !== session.number
+        ) return;
+        activeChatState = state;
+        refreshSessionOptions();
+      },
+    };
     try {
-      const chat = await options.makeSessionChat(session, {
-        onBack: () => focusSidebar("sessions"),
-        isInputActive: () => !disposed && pane === "chat" && !modalOpen,
-        onInputFocus: () => {
-          if (!disposed && !modalOpen && activeChat?.node.visible) pane = "chat";
-        },
-        onStateChange: (state) => {
-          if (
-            disposed ||
-            chatRequest !== chatGeneration ||
-            activeSessionNumber !== session.number
-          ) return;
-          activeChatState = state;
-          refreshSessionOptions();
-        },
-      });
+      const chat = await options.sessionChats.open(chatId(session), host, (toHost) => options.makeSessionChat(session, toHost));
       if (disposed || request !== activation) {
         clearPendingChat(session.number, chatRequest);
-        chat.dispose?.();
-        chat.node.destroyRecursively();
+        void options.sessionChats.leave(host);
         return;
       }
-      clearAuxiliary();
       activeChat = chat;
+      activeHost = host;
       activeSessionNumber = session.number;
       rightPane.add(chat.node);
-      pane = "chat";
-      chat.focus?.();
+      // One left from behind a campaign view comes back hidden.
+      showChat();
     } catch (error) {
       clearPendingChat(session.number, chatRequest);
       if (disposed || request !== activation) return;
@@ -402,13 +405,25 @@ export async function makeCampaignWorkspaceScreen(
         campaignSystem.content = campaign.system || "System not set";
       },
     };
-    // Yield even for synchronous panes so the clicked menu finishes handling
-    // focus before the newly mounted editor takes it.
-    const view = await (destination === "characters"
-      ? makeCharactersPane(renderer, paneOptions)
-      : destination === "story"
-        ? makeStoryPane(renderer, paneOptions)
-        : makeCampaignSettingsPane(renderer, paneOptions));
+    let view: CampaignPane;
+    try {
+      // The file may have changed since the campaign was opened: by hand, by the
+      // agent, in another window. (Reading it also lets the clicked menu finish
+      // handling focus before the newly mounted editor takes it.)
+      if (!(await rereadCampaign(options.campaigns, campaign))) throw new Error(CAMPAIGN_GONE);
+      if (disposed || request !== activation) return;
+      paneOptions.onCampaignChange();
+      view = await (destination === "characters"
+        ? makeCharactersPane(renderer, paneOptions)
+        : destination === "story"
+          ? makeStoryPane(renderer, paneOptions)
+          : makeCampaignSettingsPane(renderer, paneOptions));
+    } catch (error) {
+      if (disposed || request !== activation) return;
+      showAuxiliary(placeholder(errorMessage(error), "error"));
+      focusSidebar("destinations");
+      return;
+    }
 
     if (disposed || request !== activation) {
       view.dispose();
@@ -442,6 +457,24 @@ export async function makeCampaignWorkspaceScreen(
     sessionMenu.setSelectedIndex(selectedIndex >= 0 ? selectedIndex : sessions.length);
   }
 
+  async function openCreated(session: Session): Promise<void> {
+    creating = true;
+    try {
+      const next = await listSessions(options.campaigns, campaign);
+      if (disposed) return;
+      updateSessions(next, session);
+      status.content = "";
+    } catch (error) {
+      if (disposed) return;
+      status.content = `Failed to list sessions: ${errorMessage(error)}`;
+      focusSidebar("sessions");
+      return;
+    } finally {
+      creating = false;
+    }
+    await activateSessionNow(session);
+  }
+
   let sessionDialog: ReturnType<typeof makeSessionDialog>;
   function openSessionDialog(): void {
     modalOpen = true;
@@ -449,28 +482,11 @@ export async function makeCampaignWorkspaceScreen(
   }
 
   sessionDialog = makeSessionDialog(renderer, {
-    onSubmit: (sessionTitle) => {
+    onSubmit: async (sessionTitle) => {
+      const session = await createSession(options.campaigns, campaign, sessionTitle);
+      // Created: from here on a failure is the sidebar's to say, not the form's.
       modalOpen = false;
-      creating = true;
-      status.fg = theme.textMuted;
-      status.content = "Creating session…";
-      void createSession(options.campaigns, campaign, sessionTitle)
-        .then(async (session) => {
-          if (disposed) return;
-          const next = await listSessions(options.campaigns, campaign);
-          if (disposed) return;
-          updateSessions(next, session);
-          status.content = "";
-          creating = false;
-          await activateSessionNow(session);
-        })
-        .catch((error: unknown) => {
-          if (disposed) return;
-          creating = false;
-          status.fg = theme.danger;
-          status.content = `Failed to create: ${errorMessage(error)}`;
-          focusSidebar("sessions");
-        });
+      if (!disposed) void openCreated(session);
     },
     onCancel: () => {
       modalOpen = false;
@@ -528,6 +544,10 @@ export async function makeCampaignWorkspaceScreen(
     }
   };
   renderer.keyInput.on("keypress", onScreenKeypress);
+  // A chat left working says when it is done, or has a question.
+  const unsubscribe = options.sessionChats.subscribe(() => {
+    if (!disposed) refreshSessionOptions();
+  });
 
   if (sessions.length > 0) await activateSessionNow(sessions[sessions.length - 1]!);
   else showAuxiliary(placeholder("No sessions yet — create one from the sidebar."));
@@ -545,6 +565,7 @@ export async function makeCampaignWorkspaceScreen(
       disposed = true;
       activation++;
       renderer.keyInput.off("keypress", onScreenKeypress);
+      unsubscribe();
       sessionDialog.close();
       renderer.root.remove(sessionDialog.layer);
       sessionDialog.layer.destroyRecursively();

@@ -7,6 +7,8 @@ export interface ConfirmDialogOptions {
   title: string;
   body?: string;
   confirmLabel: string;
+  /** Default "Cancel". */
+  cancelLabel?: string;
   onConfirm: () => void;
   onClose?: () => void;
   /** Defaults to false so Cancel holds initial focus. */
@@ -32,7 +34,7 @@ export function showConfirmDialog(renderer: CliRenderer, options: ConfirmDialogO
     );
   }
 
-  const addCancel = (): void => void dialog.addButton("Cancel", "ghost", () => dialog.close());
+  const addCancel = (): void => void dialog.addButton(options.cancelLabel ?? "Cancel", "ghost", () => dialog.close());
   const addConfirm = (): void =>
     void dialog.addButton(options.confirmLabel, "primary", () => {
       options.onConfirm();
@@ -49,7 +51,10 @@ export function showConfirmDialog(renderer: CliRenderer, options: ConfirmDialogO
 }
 
 export interface QuitGuardOptions {
+  /** Whether quitting now would lose something. */
   isDirty: () => boolean;
+  /** What to ask, read as it opens; by default, about unsaved changes. */
+  question?: () => { title: string; body: string; confirmLabel: string };
   /** Another dialog owns the keyboard; Ctrl+C then does nothing. */
   isBlocked?: () => boolean;
   /** The screen should stand its keys down while the dialog is up. */
@@ -58,8 +63,8 @@ export interface QuitGuardOptions {
 }
 
 /**
- * Ctrl+C on a screen holding unsaved edits asks before quitting, rather than
- * dropping them. A second Ctrl+C while it asks is the confirmation, the same
+ * Ctrl+C on a screen that would lose something (unsaved edits, runs going)
+ * asks before quitting. A second Ctrl+C while it asks is the confirmation, the same
  * double press the chat uses.
  */
 export function makeQuitGuard(
@@ -73,10 +78,15 @@ export function makeQuitGuard(
     if (options.isBlocked?.()) return "handled";
     asking = true;
     options.onOpen?.();
-    showConfirmDialog(renderer, {
+    const { title, body, confirmLabel } = options.question?.() ?? {
       title: "Quit without saving?",
-      body: "Your unsaved changes will be lost.\nPress Ctrl+C again to quit.",
+      body: "Your unsaved changes will be lost.",
       confirmLabel: "Quit",
+    };
+    showConfirmDialog(renderer, {
+      title,
+      body: `${body}\nPress Ctrl+C again to quit.`,
+      confirmLabel,
       onConfirm: quit,
       onClose: () => {
         asking = false;

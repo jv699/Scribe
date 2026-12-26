@@ -1,10 +1,11 @@
-import { LEAVE_MID_TURN } from "../src/chat/leave.ts";
+import { LEAVE_ENDED_CHAT, LEAVE_MID_TURN } from "../src/chat/leave.ts";
 import { describe, expect, test } from "bun:test";
-import { ConflictError } from "@scribe/core/platform/fs.ts";
+import { ConflictError, isConflict } from "@scribe/core/platform/fs.ts";
 import {
   createCampaign,
   loadCampaign,
   replaceStorySoFar,
+  rereadCampaign,
   updateCampaignDetails,
   type Campaign,
 } from "@scribe/core/store/campaigns.ts";
@@ -14,12 +15,17 @@ import {
   CAMPAIGN_GONE,
   deleteSessionQuestion,
   discardQuestion,
-  isConflict,
   leaveQuestions,
+  PANE_IDLE,
+  relistOnReload,
   reloadCampaign,
-  rereadCampaign,
+  reloadFailure,
+  runEdit,
   saveFailure,
+  type PaneStatus,
 } from "../src/campaign/panes.ts";
+import { openChatLog } from "@scribe/core/store/chat-log.ts";
+import { INLINE_TEXT_LIMIT } from "../src/platform/nsid.ts";
 import { openSpaceWorkspace } from "../src/platform/atproto-fs.ts";
 import { makeFakeSpace } from "./helpers/fake-space.ts";
 
@@ -68,18 +74,19 @@ describe("leaving a view or the chat", () => {
   test("showing a view over a busy chat doesn't ask: the chat keeps running, hidden", () => {
     expect(leaveQuestions({ unsaved: null, stopsChat: false, chatBusy: true })).toEqual([]);
   });
+
+  test("once the sign-in has ended, replacing a chat says what goes with it, never that it is kept", () => {
+    expect(leaveQuestions({ unsaved: "Characters", stopsChat: true, chatBusy: true, chatLost: true })).toEqual([
+      discardQuestion("Characters"),
+      LEAVE_ENDED_CHAT,
+    ]);
+    expect(leaveQuestions({ unsaved: null, stopsChat: false, chatBusy: true, chatLost: true })).toEqual([]);
+  });
 });
 
 describe("refused saves", () => {
-  test("a store's stale-copy refusal and a backend conflict are both conflicts", () => {
-    expect(isConflict(new ConflictError("x changed"))).toBe(true);
-    expect(isConflict(new Error("The story changed on disk; reload before saving."))).toBe(true);
-    expect(isConflict(new Error("Character changed on disk; reload before removing."))).toBe(true);
-    expect(isConflict(new Error("Campaign folder is unavailable."))).toBe(false);
-  });
-
   test("a conflict says nothing was saved, offers a reload, and warns it replaces the draft", () => {
-    const failure = saveFailure(new Error("Campaign details changed on disk; reload before saving."), "The campaign settings");
+    const failure = saveFailure(new ConflictError("changed"), "The campaign settings");
     expect(failure.conflict).toBe(true);
     expect(failure.message).toStartWith("The campaign settings changed somewhere else");
     expect(failure.message).toContain("nothing was saved");
@@ -87,7 +94,7 @@ describe("refused saves", () => {
   });
 
   test("a refused removal says so, with no draft to warn about", () => {
-    const failure = saveFailure(new Error("Character changed on disk; reload before removing."), "This character", {
+    const failure = saveFailure(new ConflictError("changed"), "This character", {
       action: "removed",
       replacesEdits: false,
     });
@@ -101,6 +108,35 @@ describe("refused saves", () => {
     const failure = saveFailure(error, "The story");
     expect(failure.conflict).toBe(false);
     expect(failure.message).toBe("Not saved: Use ### or deeper headings within campaign content; ## headings separate campaign sections.");
+  });
+});
+
+describe("a view's save, removal or reload", () => {
+  const refused = (error: unknown) => saveFailure(error, "The story");
+
+  test("is busy with the last result put away, then says what it did", async () => {
+    const shown: PaneStatus[] = [];
+    await runEdit((status) => shown.push(status), async () => "Saved.", refused);
+    expect(shown).toEqual([
+      { busy: true, failure: null, notice: null },
+      { busy: false, failure: null, notice: "Saved." },
+    ]);
+  });
+
+  test("refused, it is free again and says why", async () => {
+    const shown: PaneStatus[] = [];
+    await runEdit((status) => shown.push(status), () => Promise.reject(new ConflictError("changed")), refused);
+    expect(shown.at(-1)).toEqual({ busy: false, failure: refused(new ConflictError("changed")), notice: null });
+  });
+
+  test("a reload keeps the conflict up while it runs, and offers itself again when it fails", async () => {
+    const shown: PaneStatus[] = [];
+    const conflict: PaneStatus = { ...PANE_IDLE, failure: refused(new ConflictError("changed")) };
+    await runEdit((status) => shown.push(status), () => Promise.reject(new Error("offline")), reloadFailure, conflict);
+    expect(shown).toEqual([
+      { ...conflict, busy: true },
+      { busy: false, failure: { conflict: true, message: "Couldn't reload: offline" }, notice: null },
+    ]);
   });
 });
 
@@ -150,11 +186,11 @@ describe("conflicts end to end on the Space backend", () => {
   });
 
   test("re-reading updates the same campaign object the page holds", async () => {
-    const { space, fs, campaign } = await openCampaign();
+    const { fs, campaign } = await openCampaign();
     const elsewhere = (await loadCampaign(fs, campaign.dir))!;
     await replaceStorySoFar(fs, elsewhere, "Appended by the agent.", "");
     expect(campaign.storySoFar).toBe("");
-    expect(await rereadCampaign(space, campaign)).toBe(true);
+    expect(await rereadCampaign(fs, campaign)).toBe(true);
     expect(campaign.storySoFar).toBe("Appended by the agent.");
   });
 
@@ -162,5 +198,30 @@ describe("conflicts end to end on the Space backend", () => {
     const { fake, space, campaign } = await openCampaign();
     await fake.otherDevice.remove(`campaigns/${campaign.dir}/campaign.md`);
     await expect(reloadCampaign(space, campaign)).rejects.toThrow(CAMPAIGN_GONE);
+  });
+
+  test("a campaign whose file couldn't be downloaded isn't taken for a deleted one", async () => {
+    const { fake, campaign } = await openCampaign();
+    await storyFromElsewhere(fake, campaign, "x".repeat(INLINE_TEXT_LIMIT));
+    const space = await openSpaceWorkspace(fake);
+    fake.failNext("getBlob", new Error("network down"));
+    await expect(rereadCampaign(space.workspace.campaigns, campaign)).rejects.toThrow("network down");
+    expect(campaign.name).toBe("Curse of Strahd");
+    expect(await rereadCampaign(space.workspace.campaigns, campaign)).toBe(true);
+  });
+
+  test("a reloaded conversation is the one saved now, not the one this page last listed", async () => {
+    const { fake, space, fs, campaign } = await openCampaign();
+    const said = (...contents: string[]) => contents.map((content) => ({ role: "user" as const, content }));
+    const mine = relistOnReload(openChatLog(fs, campaign.dir, 1, "plan"), space.refresh);
+    expect(await mine.load()).toEqual([]);
+    const theirs = openChatLog((await openSpaceWorkspace(fake)).workspace.campaigns, campaign.dir, 1, "plan");
+    await theirs.save(said("one"));
+    expect(isConflict(await mine.save(said("mine")).catch((e: unknown) => e))).toBe(true);
+    // The other device goes on after the refusal.
+    await theirs.save(said("one", "two"));
+    expect(await mine.load()).toEqual(said("one", "two"));
+    await mine.save(said("one", "two", "mine"));
+    expect(await theirs.load().then(() => fake.snapshot().find((r) => r.path.endsWith(".jsonl"))!.record.text)).toContain("mine");
   });
 });

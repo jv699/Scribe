@@ -1,4 +1,3 @@
-import type { Settings } from "../store/settings.ts";
 import type {
   ChatEvent,
   ChatMessage,
@@ -10,8 +9,9 @@ import type {
   UsageInfo,
 } from "./types.ts";
 import { errorMessage } from "../format.ts";
+import { providerAdvice } from "../platform/advice.ts";
 import { keyFor } from "../platform/keys.ts";
-import { log, logContent, logError, registerSecret, since } from "../platform/logger.ts";
+import { errorFields, log, logContent, registerSecret, since } from "../platform/logger.ts";
 
 export interface OpenAIProviderOptions {
   baseUrl: string;
@@ -19,21 +19,6 @@ export interface OpenAIProviderOptions {
   apiKey: string;
   /** Name of the env var the key came from, used only to explain failures. */
   apiKeyEnv?: string;
-  /** How to explain failures the user can fix; the terminal app's words when omitted. */
-  advice?: ProviderAdvice;
-}
-
-/** What to tell the user to change when a request fails, in the host app's terms. */
-export interface ProviderAdvice {
-  /**
-   * Goes before the provider's own words when it answers 401 or 403: `ref` is
-   * the key's reference (undefined: none chosen), `set` whether it held a key.
-   * A 403 needn't be about the key: OpenRouter also answers it to a message
-   * its moderation flagged.
-   */
-  keyRefused(refusal: { ref: string | undefined; set: boolean; status: number }): string;
-  /** Follows "Couldn't reach <base URL>." */
-  unreachable: string;
 }
 
 /** A provider answered with a non-2xx status; `status` lets callers spot rate limits. */
@@ -73,11 +58,32 @@ interface StreamChoice {
     content?: string;
     tool_calls?: (RawToolCall & { index?: number | null })[];
   };
+  finish_reason?: string | null;
 }
 
-/** A message as it goes out: reasoning is for showing, and is never sent back. */
-function toWire({ reasoning: _reasoning, ...message }: ChatMessage): Omit<ChatMessage, "reasoning"> {
+/** A message as it goes out: its reasoning and how it ended are for showing, and are never sent back. */
+function toWire({ reasoning: _reasoning, cutOff: _cutOff, ...message }: ChatMessage): Omit<ChatMessage, "reasoning" | "cutOff"> {
   return message;
+}
+
+/** Conversations saved before empty replies were refused can hold one, and some providers refuse a request with it. */
+function saysSomething(message: ChatMessage): boolean {
+  return message.role !== "assistant" || message.content.trim() !== "" || !!message.tool_calls?.length;
+}
+
+/**
+ * The conversation as it goes out. Messages of the user's in a row, which an
+ * interrupted or failed reply leaves, go as one: some models' chat templates
+ * (Mistral's, Gemma's) refuse a conversation whose roles don't alternate.
+ */
+function wireMessages(messages: ChatMessage[]): ReturnType<typeof toWire>[] {
+  const wire: ReturnType<typeof toWire>[] = [];
+  for (const message of messages.filter(saysSomething).map(toWire)) {
+    const last = wire.at(-1);
+    if (message.role === "user" && last?.role === "user") wire[wire.length - 1] = { ...last, content: `${last.content}\n\n${message.content}` };
+    else wire.push(message);
+  }
+  return wire;
 }
 
 interface RawToolCall {
@@ -157,13 +163,15 @@ function* parseSSE(event: string, indexOf: ReturnType<typeof makeCallIndexer>): 
     } catch {
       continue; // Malformed keep-alives and partial lines.
     }
-    const delta = json?.choices?.[0]?.delta;
+    const choice = json?.choices?.[0];
+    const delta = choice?.delta;
     const reasoning = reasoningText(delta);
     if (reasoning) yield { type: "reasoning", delta: reasoning };
     if (delta?.content) yield { type: "text", delta: delta.content };
     for (const tc of delta?.tool_calls ?? []) {
       yield { type: "tool_call", toolCall: toToolCallDelta(indexOf(tc), tc) };
     }
+    if (choice?.finish_reason) yield { type: "finish", reason: choice.finish_reason };
     // Providers may report usage on a final chunk without choices.
     if (json?.usage) yield { type: "usage", usage: toUsageInfo(json.usage) };
     throwReportedError(json?.error);
@@ -215,16 +223,6 @@ async function errorDetail(response: Response): Promise<string> {
   return text.slice(0, 200);
 }
 
-/** The terminal app's advice: its Settings screen, and keys in environment variables. */
-const SETTINGS_ADVICE: ProviderAdvice = {
-  keyRefused: ({ ref, set }) => {
-    if (!ref) return "No API key is configured. Open Settings and set the API key environment variable.";
-    if (!set) return `The environment variable ${ref} is not set. Export it before starting Scribe, or change it in Settings.`;
-    return `The provider rejected the API key from ${ref}. Check the key, or change it in Settings.`;
-  },
-  unreachable: "Check the base URL in Settings and that the provider is running.",
-};
-
 /**
  * The request fields that carry reasoning effort. OpenAI's `reasoning_effort`
  * is what most compatible providers read (Gemini, Groq, xAI, Ollama, LM
@@ -257,6 +255,13 @@ export function hostOf(baseUrl: string): string {
   }
 }
 
+/** A base URL to show the user, without what can hold a secret: one edited by hand hasn't passed `baseUrlProblem`. */
+function shownAddress(baseUrl: string): string {
+  if (!/^https?:/i.test(baseUrl) || !URL.canParse(baseUrl)) return "the provider (its base URL isn't a valid address)";
+  const { origin, pathname, username, password, search, hash } = new URL(baseUrl);
+  return username || password || search || hash ? `${origin}${pathname}` : baseUrl;
+}
+
 /** Keep what a request sends out of the log: a provider's error can repeat the key it was given. */
 function registerRequestSecrets(baseUrl: string, apiKey: string): void {
   if (apiKey) registerSecret(apiKey);
@@ -266,14 +271,13 @@ function registerRequestSecrets(baseUrl: string, apiKey: string): void {
 
 export function createOpenAIProvider(options: OpenAIProviderOptions): ChatProvider {
   const baseUrl = options.baseUrl.replace(/\/+$/, "");
-  const advice = options.advice ?? SETTINGS_ADVICE;
   registerRequestSecrets(baseUrl, options.apiKey);
 
   return {
     async *streamChat(messages: ChatMessage[], chatOptions?: ChatOptions): AsyncGenerator<ChatEvent> {
       const body: Record<string, unknown> = {
         model: options.model,
-        messages: messages.map(toWire),
+        messages: wireMessages(messages),
         stream: true,
         // Unsupported compatible providers ignore this field.
         stream_options: { include_usage: true },
@@ -308,8 +312,8 @@ export function createOpenAIProvider(options: OpenAIProviderOptions): ChatProvid
           log("chat.aborted", { ...where, ms: since(started) });
           throw err;
         }
-        logError("chat.unreachable", err, { ...where, ms: since(started) });
-        throw new Error(`Couldn't reach ${baseUrl}. ${advice.unreachable}`);
+        log("chat.unreachable", { ...where, ms: since(started), ...errorFields(err) });
+        throw new Error(`Couldn't reach ${shownAddress(baseUrl)}. ${providerAdvice().unreachable}`);
       }
 
       if (!response.ok) {
@@ -317,7 +321,7 @@ export function createOpenAIProvider(options: OpenAIProviderOptions): ChatProvid
         // The provider's message can quote the prompt back (a moderation error), so it is content.
         log("chat.failed", { ...where, status: response.status, ms: since(started), ...(logContent() ? { detail: failure } : {}) });
         if (response.status === 401 || response.status === 403) {
-          const hint = advice.keyRefused({ ref: options.apiKeyEnv, set: options.apiKey !== "", status: response.status });
+          const hint = providerAdvice().keyRefused({ ref: options.apiKeyEnv, set: options.apiKey !== "", status: response.status });
           throw new ProviderHttpError(`${hint} ${failure}`, response.status);
         }
         throw new ProviderHttpError(failure + effortHint(response.status, effort, failure), response.status);
@@ -331,17 +335,19 @@ export function createOpenAIProvider(options: OpenAIProviderOptions): ChatProvid
         } else {
           // Support older endpoints and proxies without SSE.
           const json = (await response.json()) as {
-            choices?: { message?: RawReasoning & { content?: string; tool_calls?: RawToolCall[] } }[];
+            choices?: { message?: RawReasoning & { content?: string; tool_calls?: RawToolCall[] }; finish_reason?: string | null }[];
             usage?: RawUsage;
             error?: unknown;
           };
-          const message = json.choices?.[0]?.message;
+          const choice = json.choices?.[0];
+          const message = choice?.message;
           const reasoning = reasoningText(message);
           if (reasoning) yield { type: "reasoning", delta: reasoning };
           if (message?.content) yield { type: "text", delta: message.content };
           for (const [index, tc] of (message?.tool_calls ?? []).entries()) {
             yield { type: "tool_call", toolCall: toToolCallDelta(index, tc) };
           }
+          if (choice?.finish_reason) yield { type: "finish", reason: choice.finish_reason };
           if (json.usage) yield { type: "usage", usage: toUsageInfo(json.usage) };
           throwReportedError(json.error);
         }
@@ -398,17 +404,34 @@ function listedPrice(raw: string | number | undefined): number | undefined {
   return Number.isFinite(price) && price >= 0 ? price : undefined;
 }
 
+/** How long a provider gets to list its models, which some answer slowly and a hung one never does. */
+export const LIST_TIMEOUT_MS = 20_000;
+
 /**
  * Fetch model metadata from an OpenAI-compatible `GET /models` endpoint. Only
  * `id` is part of the official schema; `name`, `context_length`, and
  * `pricing` are read when present (OpenRouter includes them, most other
  * providers don't) and simply omitted otherwise.
  */
-export async function listModelInfos(options: { baseUrl: string; apiKey: string }): Promise<ModelInfo[]> {
+export async function listModelInfos(options: { baseUrl: string; apiKey: string; timeoutMs?: number }): Promise<ModelInfo[]> {
+  const { timeoutMs = LIST_TIMEOUT_MS } = options;
   const baseUrl = options.baseUrl.replace(/\/+$/, "");
   registerRequestSecrets(baseUrl, options.apiKey);
+  // Covers the body too, which can stall after the headers came.
+  const signal = AbortSignal.timeout(timeoutMs);
+  try {
+    return await fetchModelInfos(baseUrl, options.apiKey, signal);
+  } catch (error) {
+    if (!signal.aborted) throw error;
+    log("models.failed", { host: hostOf(baseUrl), timeout: true });
+    throw new Error(`The provider didn't list its models within ${timeoutMs / 1000} seconds`);
+  }
+}
+
+async function fetchModelInfos(baseUrl: string, apiKey: string, signal: AbortSignal): Promise<ModelInfo[]> {
   const response = await fetch(`${baseUrl}/models`, {
-    headers: options.apiKey ? { Authorization: `Bearer ${options.apiKey}` } : {},
+    headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : {},
+    signal,
   });
 
   if (!response.ok) {
@@ -438,20 +461,16 @@ export async function listModelInfos(options: { baseUrl: string; apiKey: string 
   return infos.sort((a, b) => a.id.localeCompare(b.id));
 }
 
-export async function listModels(options: { baseUrl: string; apiKey: string }): Promise<string[]> {
-  return (await listModelInfos(options)).map((info) => info.id);
-}
-
 /**
- * The key a named env var holds (through the host's `KeySource`); no name, or
- * an unset variable, is no key.
+ * The key a named env var holds (through the host's `KeySource`) for a request
+ * to `baseUrl`; no name, or an unset variable, is no key.
  */
-export function apiKeyFrom(apiKeyEnv: string | undefined): string {
+export function apiKeyFrom(apiKeyEnv: string | undefined, baseUrl?: string): string {
   const name = apiKeyEnv?.trim();
   // Not registered with the log here: Settings reads whatever variable is
   // typed (even HOME), and masking its value would blank paths. The provider
   // registers the key it actually sends.
-  return name ? (keyFor(name) ?? "") : "";
+  return name ? (keyFor(name, baseUrl) ?? "") : "";
 }
 
 /** A provider as the user enters it: any field may be blank or missing. */
@@ -479,14 +498,16 @@ export function modelOrDefault(model: string | undefined): string {
  */
 export function resolveProvider(fields: ProviderFields): OpenAIProviderOptions {
   const apiKeyEnv = fields.apiKeyEnv?.trim() ?? "";
+  const baseUrl = baseUrlOrDefault(fields.baseUrl);
   return {
-    baseUrl: baseUrlOrDefault(fields.baseUrl),
+    baseUrl,
     model: modelOrDefault(fields.model),
-    apiKey: apiKeyFrom(apiKeyEnv),
+    apiKey: apiKeyFrom(apiKeyEnv, baseUrl),
     ...(apiKeyEnv ? { apiKeyEnv } : {}),
   };
 }
 
-export function createProviderFromSettings(settings: Settings): ChatProvider {
-  return createOpenAIProvider(resolveProvider(settings));
+/** The client for these fields, for a chat or a benchmark run. */
+export function createProvider(fields: ProviderFields): ChatProvider {
+  return createOpenAIProvider(resolveProvider(fields));
 }

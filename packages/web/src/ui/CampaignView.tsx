@@ -21,14 +21,21 @@ import {
 import { sessionChatLog, sessionSetup } from "@scribe/core/chat-setup.ts";
 import { campaignCompletions } from "@scribe/core/completions.ts";
 import { errorMessage } from "@scribe/core/format.ts";
-import type { Campaign } from "@scribe/core/store/campaigns.ts";
+import { rereadCampaign, type Campaign } from "@scribe/core/store/campaigns.ts";
 import { createSession, listSessions, trashSession, type Session } from "@scribe/core/store/sessions.ts";
-import { deleteSessionQuestion, leaveQuestions, PANE_LABELS, type PaneName } from "../campaign/panes.ts";
+import {
+  CAMPAIGN_GONE,
+  deleteSessionQuestion,
+  leaveQuestions,
+  PANE_LABELS,
+  refreshProblem,
+  relistOnReload,
+  type PaneName,
+} from "../campaign/panes.ts";
 import type { ChatController } from "@scribe/core/chat/controller.ts";
-import type { LeaveCheck } from "../chat/leave.ts";
 import type { OpenedSpace } from "../storage.ts";
 import { CampaignSettingsPane, CharactersPane, StoryPane, type CampaignPaneProps } from "./CampaignPanes.tsx";
-import { ChatActivity, useLeaveCheck } from "./chat-shell.tsx";
+import { agreesTo, ChatActivity, useLeaveCheck } from "./chat-shell.tsx";
 import { DeleteButton } from "./DeleteButton.tsx";
 import { CoverView } from "./SceneView.tsx";
 import { Sprite } from "./Sprite.tsx";
@@ -43,18 +50,16 @@ const PANES: PaneName[] = ["characters", "story", "settings"];
 export interface CampaignViewProps extends ChatPageProps {
   space: OpenedSpace;
   campaign: Campaign;
-  /** Set while mounted to what leaving the campaign would lose, so the app's buttons and the tab ask first. */
-  leaveRef: { current: LeaveCheck | null };
 }
 
 export function CampaignView({
   space,
   campaign,
   settings,
-  updateSettings,
   modelProblem,
-  chatRef,
-  leaveRef,
+  page,
+  unsent,
+  ended,
   onOpenModel,
   onBack,
 }: CampaignViewProps) {
@@ -82,8 +87,19 @@ export function CampaignView({
     [],
   );
 
-  // Leaving the campaign loses the shown view's unsaved edits and stops a turn in flight.
-  useLeaveCheck(leaveRef, () => leaveQuestions({ unsaved: unsaved(), stopsChat: true, chatBusy: chatRef.current?.isBusy ?? false }));
+  /** What a move would lose: the shown view's unsaved edits and, when it `stopsChat`, a turn in flight. */
+  const questionsFor = (stopsChat: boolean) =>
+    leaveQuestions({
+      unsaved: unsaved(),
+      stopsChat,
+      chatBusy: page.chat?.isBusy ?? false,
+      chatLost: ended && (page.chat?.unsaved ?? false),
+    });
+  // The chat counts while it is hidden behind a view, too.
+  useLeaveCheck(page, {
+    questions: () => questionsFor(true),
+    unsaved: () => unsaved() !== null || (page.chat?.unsaved ?? false),
+  });
 
   const load = useCallback(async () => {
     try {
@@ -98,11 +114,25 @@ export function CampaignView({
   }, [fs, campaign]);
 
   useEffect(() => {
-    void load().then((found) => {
-      // Open the newest, as the terminal app does.
-      if (found && found.length > 0) setOpen(found[found.length - 1]!);
-    });
-  }, [load]);
+    void (async () => {
+      // What other devices did since the account was last listed, before a conversation opens from an old copy.
+      let problem = await refreshProblem(space);
+      try {
+        if (!(await rereadCampaign(fs, campaign))) {
+          setError(CAMPAIGN_GONE);
+          return;
+        }
+      } catch (e) {
+        // The page goes on with the copy it has.
+        problem ??= `Couldn't read the campaign: ${errorMessage(e)}`;
+      }
+      campaignChanged();
+      const found = await load();
+      if (found && problem) setError(problem);
+      // Open the newest, as the terminal app does, unless one was made meanwhile.
+      if (found && found.length > 0) setOpen((current) => current ?? found[found.length - 1]!);
+    })();
+  }, [load, space, campaign, campaignChanged]);
 
   // The newest session opens and is last in the list: scroll the list, and only the list, to the open row.
   // Showing a view can make that row taller, with what its hidden chat is doing.
@@ -128,9 +158,7 @@ export function CampaignView({
    * campaign), a turn in flight.
    */
   const guard = (stopsChat: boolean, go: () => void) => {
-    const questions = leaveQuestions({ unsaved: unsaved(), stopsChat, chatBusy: chatRef.current?.isBusy ?? false });
-    for (const question of questions) if (!window.confirm(question)) return;
-    go();
+    if (agreesTo(questionsFor(stopsChat))) go();
   };
 
   const showSession = (session: Session) => {
@@ -145,7 +173,7 @@ export function CampaignView({
   };
 
   const create = async (title: string) => {
-    const created = await createSession(fs, campaign, title);
+    const created = await page.land(createSession(fs, campaign, title));
     await load();
     showSession(created);
   };
@@ -156,13 +184,13 @@ export function CampaignView({
    * If the delete fails, the chat opens again from what it saved.
    */
   const remove = async (session: Session) => {
-    if (deleting !== null || !window.confirm(deleteSessionQuestion(session, chatRef.current?.isBusy ?? false))) return;
-    const stopped = chatRef.current?.stop();
+    if (deleting !== null || !window.confirm(deleteSessionQuestion(session, page.chat?.isBusy ?? false))) return;
+    const stopped = page.chat?.stop();
     setDeleting(session.number);
     setDeleteError(null);
     try {
       await stopped;
-      await trashSession(fs, campaign, session);
+      await page.land(trashSession(fs, campaign, session));
       const left = await load();
       // Unless another session was opened meanwhile.
       setOpen((current) => (current?.number === session.number ? (left?.at(-1) ?? null) : current));
@@ -180,7 +208,7 @@ export function CampaignView({
 
   const back = () => guard(true, onBack);
 
-  const paneProps: CampaignPaneProps = { space, campaign, dirtyRef, onCampaignChange: campaignChanged };
+  const paneProps: CampaignPaneProps = { space, campaign, dirtyRef, page, onCampaignChange: campaignChanged };
 
   return (
     <>
@@ -259,14 +287,16 @@ export function CampaignView({
               campaign={campaign}
               session={open}
               settings={settings}
-              updateSettings={updateSettings}
-              chatRef={chatRef}
+              page={page}
+              unsent={unsent}
+              ended={ended}
               onChat={setChat}
               modelProblem={modelProblem}
               onOpenModel={onOpenModel}
               onBack={back}
               onDelete={() => void remove(open)}
-              deleteDisabled={deleting !== null}
+              // Once the sign-in has ended a delete can only fail, having closed the chat.
+              deleteDisabled={deleting !== null || ended}
             />
           )}
         </div>
@@ -282,6 +312,7 @@ function SessionChat({
   space,
   campaign,
   session,
+  unsent,
   onDelete,
   deleteDisabled,
   ...page
@@ -294,15 +325,17 @@ function SessionChat({
   deleteDisabled: boolean;
 }) {
   const { workspace } = space;
+  const savedAs = `${campaign.dir}#${session.number}`;
   return (
     <ScribeChat
       {...page}
       mode="campaign"
-      savedAs={`${campaign.dir}#${session.number}`}
+      savedAs={savedAs}
       setup={({ settings, names, ask }) => ({
         loadTurnContext: () => sessionSetup(workspace, settings(), campaign, session, { names, ask }),
-        chatLog: sessionChatLog(workspace, campaign, session, names),
+        chatLog: relistOnReload(sessionChatLog(workspace, campaign, session, names), space.refresh),
         completions: campaignCompletions(workspace, campaign),
+        unsent: unsent.of(savedAs),
       })}
       title={`Session ${session.number}: ${session.title}`}
       emptyHint="Plan this session with Scribe. Type / for commands, or @ to mention a session or the campaign summary."
@@ -360,7 +393,7 @@ function NewSessionForm({ onCreate, onCancel }: { onCreate: (title: string) => P
     <form onSubmit={(e) => void submit(e)} className="new-session">
       <div className="field">
         <label htmlFor={id}>Session title</label>
-        <input id={id} autoFocus value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Into the Abbey" />
+        <input id={id} autoFocus readOnly={busy} value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Into the Abbey" />
       </div>
       {error && <p className="error">{error}</p>}
       <div className="buttons">

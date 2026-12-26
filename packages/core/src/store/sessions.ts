@@ -1,10 +1,10 @@
 import { baseName, dirName, joinPath, type ScribeFs } from "../platform/fs.ts";
 import { log } from "../platform/logger.ts";
 import { chatLogPath, type ChatLogMode } from "./chat-log.ts";
-import { freeName, markdownNames, moveToTrash, readMarkdownFiles } from "./files.ts";
-import { parseFrontmatter, serializeFrontmatter, updateFrontmatterFile } from "./frontmatter.ts";
-import { slugify, today } from "./naming.ts";
-import { assertCampaignUpdatable, updateCampaignMeta, type Campaign } from "./campaigns.ts";
+import { markdownNames, moveToTrash, readMarkdownFiles } from "./files.ts";
+import { parseFrontmatter, replaceBody, serializeFrontmatter, updateFrontmatterFile } from "./frontmatter.ts";
+import { createUniqueMarkdown, slugify, today } from "./naming.ts";
+import { assertCampaignFolder, claimSessionNumber, type Campaign } from "./campaigns.ts";
 
 export type SessionStatus = "planning" | "ready" | "played";
 
@@ -37,22 +37,26 @@ function sessionFromMarkdown(path: string, content: string): Session {
   };
 }
 
-/** Writes nothing when the campaign is gone, or when its `campaign.md` couldn't take the `nextSession` bump. */
+/**
+ * The number is claimed before the file is written, so a create that stops
+ * half-way skips a number rather than leaving it to be given out twice: two
+ * sessions with one number would share a conversation. Writes nothing when the
+ * campaign is gone, or when its `campaign.md` can't be updated.
+ */
 export async function createSession(fs: ScribeFs, campaign: Campaign, title: string): Promise<Session> {
-  await assertCampaignUpdatable(fs, campaign);
-  const number = campaign.nextSession;
+  await assertCampaignFolder(fs, campaign);
   const sessionsDir = joinPath(campaign.dir, SESSIONS_DIR);
-  const fileName = await freeName(fs, sessionsDir, `${String(number).padStart(3, "0")}-${slugify(title)}`, ".md");
-  const path = joinPath(sessionsDir, fileName);
+  // Throws for a folder the session couldn't be written in, before a number is spent on it.
+  await fs.list(sessionsDir);
+  const highest = Math.max(0, ...(await listSessions(fs, campaign)).map((session) => session.number));
+  const number = await claimSessionNumber(fs, campaign, highest + 1);
 
   const body = `# ${title}\n\n## Plan\n\n\n## Outcome\n`;
   const markdown = serializeFrontmatter(
     { number: String(number), title, status: "planning", created: today() },
     body,
   );
-  await fs.writeText(path, markdown, { expected: null });
-  await updateCampaignMeta(fs, campaign, { nextSession: number + 1 });
-  campaign.nextSession = number + 1;
+  const { path } = await createUniqueMarkdown(fs, sessionsDir, `${String(number).padStart(3, "0")}-${slugify(title)}`, markdown);
 
   return { number, title, status: "planning", created: today(), path };
 }
@@ -95,8 +99,12 @@ export async function readSessionNotes(fs: ScribeFs, session: Session): Promise<
   return parseFrontmatter(read.text).body;
 }
 
-export async function writeSessionNotes(fs: ScribeFs, session: Session, body: string): Promise<void> {
-  await updateFrontmatterFile(fs, session.path, (data) => ({ data, body }));
+/**
+ * Replace the notes, if they are still `seen`, the ones last read (a
+ * `ConflictError` otherwise). Returns the notes as they now read.
+ */
+export async function writeSessionNotes(fs: ScribeFs, session: Session, body: string, seen: string): Promise<string> {
+  return (await replaceBody(fs, session.path, body, seen)).body;
 }
 
 /**

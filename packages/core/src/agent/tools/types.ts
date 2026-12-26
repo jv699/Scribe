@@ -6,7 +6,6 @@
  */
 import type { ToolDefinition } from "../../provider/types.ts";
 import type { Campaign } from "../../store/campaigns.ts";
-import type { Session } from "../../store/sessions.ts";
 import type { SavedOneshot } from "../../store/oneshots.ts";
 import type { AskChannel } from "../ask.ts";
 import type { NameService } from "../../names/index.ts";
@@ -18,9 +17,18 @@ export type { AgentTool, ToolDefinition };
 
 export interface ActiveOneshot {
   current: SavedOneshot | null;
-  /** Called whenever a plan becomes active: read with read_oneshot or saved with save_session. */
-  onRead?: (oneshot: SavedOneshot) => void;
+  /**
+   * Called when a plan becomes active (read with read_oneshot, or saved with
+   * save_session), and with null when none is any more. See `setActivePlan`.
+   */
+  onChange?: (oneshot: SavedOneshot | null) => void;
 }
+
+/**
+ * Session notes as the model last saw them, by the session's path: what
+ * `update_session_notes` checks the file against before replacing it.
+ */
+export type SeenNotes = Map<string, string>;
 
 /** Fields are optional so context-free tools can resolve without a campaign. */
 export interface ToolContext {
@@ -31,7 +39,8 @@ export interface ToolContext {
    */
   workspace?: Workspace;
   campaign?: Campaign;
-  session?: Session;
+  /** What the prompt already showed of the notes. Omitted, nothing: `resolveTools` starts one. */
+  seenNotes?: SeenNotes;
   activeOneshot?: ActiveOneshot;
   defaultSystem?: string;
   /** Without a channel, ask_user is omitted. */

@@ -8,13 +8,13 @@ import {
   buildPlanningSystemPrompt,
   buildReportSystemPrompt,
 } from "../src/agent/context.ts";
-import { CORE_BENCH_PROMPT, CORE_CAMPAIGN_PROMPT, CORE_ONESHOT_PROMPT } from "../src/agent/prompts.ts";
+import { CORE_BENCH_PROMPT, CORE_CAMPAIGN_PROMPT, oneshotCorePrompt } from "../src/agent/prompts.ts";
 import { makeNames, oneshotSetup } from "../src/chat-setup.ts";
 import { makeAskChannel } from "../src/agent/ask.ts";
 import { bunMarkdown } from "./helpers/platform.ts";
 import type { Campaign } from "../src/store/campaigns.ts";
 import { createCharacter } from "../src/store/characters.ts";
-import type { Session } from "../src/store/sessions.ts";
+import { readSessionNotes, type Session } from "../src/store/sessions.ts";
 import type { Settings } from "../src/store/settings.ts";
 import { makeMemoryWorkspace, type MemoryWorkspace } from "./helpers/memory-fs.ts";
 
@@ -30,8 +30,7 @@ async function writeConfigFile(name: string, content: string): Promise<string> {
 }
 
 beforeEach(async () => {
-  // The folders are the workspace's business; the prompts read only the overrides from settings.
-  settings = { campaignsDir: "/unused", oneshotsDir: "/unused", sourcesDir: "/unused", benchDir: "/unused" };
+  settings = {};
 
   campaign = {
     name: "Curse of Strahd",
@@ -64,7 +63,7 @@ describe("prompt assembly", () => {
       className: "Noble",
       description: "Determined to escape Strahd.",
     });
-    const prompt = await buildPlanningSystemPrompt(workspace, campaign, session, settings);
+    const prompt = await buildPlanningSystemPrompt(workspace, campaign, session, await readSessionNotes(workspace.campaigns, session), settings);
     expect(prompt).toContain(CORE_CAMPAIGN_PROMPT.trim());
     expect(prompt).toContain("Curse of Strahd");
     expect(prompt).toContain("The party arrived in Vallaki.");
@@ -78,7 +77,7 @@ describe("prompt assembly", () => {
 
   test("user instructions are appended after the campaign context", async () => {
     await writeConfigFile("instructions.md", "Always address the user as Game Master.\n");
-    const prompt = await buildPlanningSystemPrompt(workspace, campaign, session, settings);
+    const prompt = await buildPlanningSystemPrompt(workspace, campaign, session, await readSessionNotes(workspace.campaigns, session), settings);
 
     expect(prompt).toContain("# User Instructions");
     expect(prompt).toContain("Always address the user as Game Master.");
@@ -101,7 +100,7 @@ describe("prompt assembly", () => {
     await workspace.sources.writeBytes("5e/Rules.pdf", await readFile(join(import.meta.dir, "fixtures", "rules.pdf")));
 
     const report = await buildReportSystemPrompt(workspace, campaign, session, settings);
-    const planning = await buildPlanningSystemPrompt(workspace, campaign, session, settings);
+    const planning = await buildPlanningSystemPrompt(workspace, campaign, session, await readSessionNotes(workspace.campaigns, session), settings);
 
     expect(report).not.toContain("# Source Documents");
     expect(report).not.toContain("search_sources");
@@ -111,7 +110,7 @@ describe("prompt assembly", () => {
 
   test("only the planning prompt tells the model to use generate_names", async () => {
     const report = await buildReportSystemPrompt(workspace, campaign, session, settings);
-    const planning = await buildPlanningSystemPrompt(workspace, campaign, session, settings);
+    const planning = await buildPlanningSystemPrompt(workspace, campaign, session, await readSessionNotes(workspace.campaigns, session), settings);
 
     expect(planning).toContain("generate_names");
     expect(report).not.toContain("generate_names");
@@ -122,7 +121,7 @@ describe("prompt assembly", () => {
     await writeConfigFile("oneshot-instructions.md", "Prefer four-hour adventures.\n");
     const prompt = await buildOneshotSystemPrompt(workspace, settings);
 
-    expect(prompt).toContain(CORE_ONESHOT_PROMPT.trim());
+    expect(prompt).toContain(oneshotCorePrompt().trim());
     expect(prompt).toContain("Prefer four-hour adventures.");
     // The campaign instructions layer must not leak into one-shot mode.
     expect(prompt).not.toContain("CAMPAIGN ONLY.");
@@ -172,7 +171,7 @@ describe("prompt assembly", () => {
     const overridePath = await writeConfigFile("my-core.md", "You are a terse assistant.\n");
     await writeConfigFile("instructions.md", "Always address the user as Game Master.\n");
 
-    const prompt = await buildPlanningSystemPrompt(workspace, campaign, session, {
+    const prompt = await buildPlanningSystemPrompt(workspace, campaign, session, await readSessionNotes(workspace.campaigns, session), {
       ...settings,
       systemPromptOverride: overridePath,
     });
@@ -184,7 +183,7 @@ describe("prompt assembly", () => {
   });
 
   test("an unreadable override falls back to the built-in core", async () => {
-    const prompt = await buildPlanningSystemPrompt(workspace, campaign, session, {
+    const prompt = await buildPlanningSystemPrompt(workspace, campaign, session, await readSessionNotes(workspace.campaigns, session), {
       ...settings,
       systemPromptOverride: "does-not-exist.md",
     });

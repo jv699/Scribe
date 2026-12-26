@@ -7,7 +7,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { errorMessage, formatBytes } from "@scribe/core/format.ts";
 import { listSources, listSystems, removeUploadedSource, type SourceDoc } from "@scribe/core/store/sources.ts";
-import type { LeaveCheck } from "../chat/leave.ts";
+import type { OpenPage } from "../chat/leave.ts";
 import { extractInWorker, type ExtractPdf } from "../sources/extract.ts";
 import { docDetails, groupBySystem, removeQuestion, systemProblem, uploadLeaveQuestions } from "../sources/library.ts";
 import { runUploads, statusText, statusTone, type UploadItem } from "../sources/queue.ts";
@@ -16,11 +16,11 @@ import { useLeaveCheck } from "./chat-shell.tsx";
 
 export function Sources({
   space,
-  leaveRef,
+  page,
   extract = extractInWorker,
 }: {
   space: OpenedSpace;
-  leaveRef: { current: LeaveCheck | null };
+  page: OpenPage;
   /** How a PDF is read; the extraction worker unless a test passes its own. */
   extract?: ExtractPdf;
 }) {
@@ -40,7 +40,7 @@ export function Sources({
   const mounted = useRef(true);
   const loads = useRef(0);
 
-  useLeaveCheck(leaveRef, () => uploadLeaveQuestions(run.current !== null));
+  useLeaveCheck(page, { questions: () => uploadLeaveQuestions(run.current !== null), unsaved: () => false });
 
   // Leaving the page stops the upload: the file being read is dropped, the rest never start.
   useEffect(() => {
@@ -99,6 +99,7 @@ export function Sources({
       await runUploads(fs, files, system.trim(), {
         extract,
         signal: controller.signal,
+        land: (save) => page.land(save),
         onChange: (next) => mounted.current && setItems(next),
         onSaved: () => void load(),
       });
@@ -118,7 +119,7 @@ export function Sources({
     setRemoving(doc.cachePath);
     setRemoveError(null);
     try {
-      await removeUploadedSource(fs, doc);
+      await page.land(removeUploadedSource(fs, doc));
     } catch (error) {
       if (mounted.current) setRemoveError(`Couldn't remove ${doc.title}: ${errorMessage(error)}`);
     } finally {

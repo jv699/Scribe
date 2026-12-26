@@ -106,6 +106,23 @@ describe("the upload queue", () => {
     expect((await listSources(fs)).map((d) => d.title)).toEqual(["First"]);
   });
 
+  test("each save is handed over as it begins, so signing out can wait for it; reading isn't", async () => {
+    const fs = makeMemoryWorkspace().sources;
+    const stages: string[] = [];
+    let status = "";
+    await runUploads(fs, [pdf("Core.pdf", "Rules"), pdf("Scan.pdf", " ")], "", {
+      extract: fakeExtract,
+      onChange: (items) => (status = statusText(items[0]!.status)),
+      land: async (save) => {
+        stages.push(status);
+        const saved = await save;
+        stages.push(`${(await listSources(fs)).length} saved`);
+        return saved;
+      },
+    });
+    expect(stages).toEqual(["Saving…", "1 saved"]);
+  });
+
   test("a bad system name fails each file with the store's reason", async () => {
     const fs = makeMemoryWorkspace().sources;
     expect(systemProblem("extracted")).toContain("can't be a system name");

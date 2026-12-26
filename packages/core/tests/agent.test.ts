@@ -3,16 +3,18 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { toolsFor, type AgentId } from "../src/agent/agents.ts";
-import { runAgent, type AgentTool } from "../src/agent/loop.ts";
+import { CALL_CUT_OFF, runAgent, type AgentTool, type ToolOutcome } from "../src/agent/loop.ts";
 import {
   ASK_DECLINED,
+  formatAskResult,
   makeAskChannel,
   parseAskResult,
   type AskAnswer,
   type AskChannel,
   type AskQuestion,
 } from "../src/agent/ask.ts";
-import { registry, resolveTools, toolLabel, toolNames, toolPastLabel } from "../src/agent/tools/index.ts";
+import { registry, resolveTools, toolLabel, toolPastLabel, type ToolName } from "../src/agent/tools/index.ts";
+import { EmptyReplyError } from "../src/provider/finish.ts";
 import type { ChatEvent, ChatMessage, ChatProvider } from "../src/provider/types.ts";
 import { createCampaign, loadCampaign, type Campaign } from "../src/store/campaigns.ts";
 import { saveOneshot } from "../src/store/oneshots.ts";
@@ -197,12 +199,94 @@ describe("agent loop", () => {
       ...echoTool,
       execute: () => { throw new Error("write failed"); },
     };
-    const result = await runAgent({ provider, tools: [failingTool] }, [{ role: "user", content: "hi" }]);
+    const failed: boolean[] = [];
+    const onToolEnd = (outcome: ToolOutcome) => void failed.push(outcome.failed);
+    const result = await runAgent({ provider, tools: [failingTool], onToolEnd }, [{ role: "user", content: "hi" }]);
+    expect(failed).toEqual([true, true]);
     expect(result.messages.filter((m) => m.role === "tool").map((m) => m.content)).toEqual([
       "Unknown tool: missing_tool",
       "Tool error: write failed",
     ]);
     expect(result.answer).toBe("done");
+  });
+
+  test("a tool whose result only reads like a failure didn't fail", async () => {
+    const failed: boolean[] = [];
+    await runAgent(
+      {
+        provider: makeToolProvider(),
+        tools: [{ ...echoTool, execute: () => "Tool error: is the title of chapter two" }],
+        onToolEnd: (outcome) => void failed.push(outcome.failed),
+      },
+      [{ role: "user", content: "hi" }],
+    );
+    expect(failed).toEqual([false]);
+  });
+
+  test("a reply cut off at the length limit is the answer, marked as cut off; a finished one isn't", async () => {
+    const replying = (reason: string): ChatProvider => ({
+      async *streamChat() {
+        yield text("Act one: the");
+        yield { type: "finish", reason };
+      },
+    });
+    const ask = (reason: string) => runAgent({ provider: replying(reason), tools: [] }, [{ role: "user", content: "plan" }]);
+    const cut = await ask("length");
+    expect(cut).toMatchObject({ answer: "Act one: the", cutOff: "length" });
+    expect(cut.messages.at(-1)).toEqual({ role: "assistant", content: "Act one: the", cutOff: "length" });
+    expect((await ask("content_filter")).cutOff).toBe("filter");
+    const whole = await ask("stop");
+    expect(whole).not.toHaveProperty("cutOff");
+    expect(whole.messages.at(-1)).toEqual({ role: "assistant", content: "Act one: the" });
+  });
+
+  test("a reply with nothing in it is an error that says why, not an answer", async () => {
+    const replying = (events: ChatEvent[]): ChatProvider => ({
+      async *streamChat() {
+        yield* events;
+      },
+    });
+    const ask = (events: ChatEvent[]) => runAgent({ provider: replying(events), tools: [] }, [{ role: "user", content: "plan" }]);
+    await expect(ask([])).rejects.toBeInstanceOf(EmptyReplyError);
+    await expect(ask([text(" \n"), { type: "finish", reason: "stop" }])).rejects.toThrow("empty reply");
+    await expect(ask([{ type: "reasoning", delta: "Hmm" }, { type: "finish", reason: "length" }])).rejects.toThrow("length limit");
+  });
+
+  test("an empty reply after tools ran says their work is kept, and doesn't ask for the message again", async () => {
+    let turn = 0;
+    const provider: ChatProvider = {
+      async *streamChat() {
+        if (++turn === 1) yield toolCallDelta(0, "c1", "echo", '{"word":"one"}');
+      },
+    };
+    const error = await runAgent({ provider, tools: [echoTool] }, [{ role: "user", content: "save it" }]).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(EmptyReplyError);
+    expect((error as Error).message).toContain("What it did before that is kept");
+    expect((error as Error).message).not.toMatch(/send your message again/i);
+  });
+
+  test("a call the reply was cut off in isn't run, and the model is told why; the whole ones before it are", async () => {
+    let turn = 0;
+    const provider: ChatProvider = {
+      async *streamChat() {
+        if (++turn > 1) {
+          yield text("done");
+          return;
+        }
+        yield toolCallDelta(0, "c1", "echo", '{"word":"one"}');
+        yield toolCallDelta(1, "c2", "echo", '{"word":"tw');
+        yield { type: "finish", reason: "length" };
+      },
+    };
+    const failed: boolean[] = [];
+    const result = await runAgent(
+      { provider, tools: [echoTool], onToolEnd: (outcome) => void failed.push(outcome.failed) },
+      [{ role: "user", content: "hi" }],
+    );
+    expect(result.messages.filter((m) => m.role === "tool").map((m) => m.content)).toEqual(["echoed: one", CALL_CUT_OFF]);
+    expect(failed).toEqual([false, true]);
+    // The answer itself came whole.
+    expect(result).not.toHaveProperty("cutOff");
   });
 
   test("a call without an id still runs, under an id of its own", async () => {
@@ -437,8 +521,16 @@ test("onToolCallDelta reports a tool call as it is written, before it runs", asy
 });
 
 describe("campaign tools", () => {
+  /** From one agent's tools, which share what the model has read. */
+  function notesTools(): { read: AgentTool; update: AgentTool } {
+    const tools = toolsFor("planning", fullContext());
+    const named = (name: string) => tools.find((tool) => tool.definition.function.name === name)!;
+    return { read: named("read_session_notes"), update: named("update_session_notes") };
+  }
+
   test("update_session_notes writes the session file body", async () => {
-    const update = grantedTool("planning", "update_session_notes");
+    const { read, update } = notesTools();
+    await read.execute({ number: 1 });
     const res = await update.execute({ number: 1, content: "## Plan\n\nAmbush!" });
     expect(res).toContain("Updated notes");
 
@@ -471,7 +563,8 @@ describe("campaign tools", () => {
   // Local models routinely send numbers as strings; numberArg coerces them for
   // the same reason boolArg accepts "true"/"false".
   test("accepts a session number sent as a string", async () => {
-    const update = grantedTool("planning", "update_session_notes");
+    const { read, update } = notesTools();
+    await read.execute({ number: "1" });
     expect(await update.execute({ number: "1", content: "## Plan\n\nFrom a string." })).toContain(
       "Updated notes",
     );
@@ -480,8 +573,8 @@ describe("campaign tools", () => {
   test("read_session_notes sees writes made earlier in the same run", async () => {
     // The agent drafts, then re-reads to refine — the read must not be served
     // from the campaign snapshot captured when tools were resolved.
-    const update = grantedTool("planning", "update_session_notes");
-    const read = grantedTool("planning", "read_session_notes");
+    const { read, update } = notesTools();
+    await read.execute({ number: 1 });
     await update.execute({ number: 1, content: "## Plan\n\nThe windmill." });
     expect(await read.execute({ number: 1 })).toContain("The windmill.");
   });
@@ -617,7 +710,7 @@ describe("draw_map tool", () => {
 
   test("save_session makes the saved plan the active one", async () => {
     let selected = "";
-    const active: ActiveOneshot = { current: null, onRead: (oneshot) => (selected = oneshot.displayName) };
+    const active: ActiveOneshot = { current: null, onChange: (oneshot) => (selected = oneshot?.displayName ?? "") };
     const pick = oneshotTools(active);
     await pick("save_session").execute({ title: "Abbey", content: schematic });
 
@@ -632,7 +725,7 @@ describe("saved one-shot tools", () => {
     await saveOneshot(oneshots, { title: "Lighthouse Siege", system: "5e", content: "old lighthouse" });
     await saveOneshot(oneshots, { title: "Moon Ritual", content: "old ritual" });
     let readName = "";
-    const active: ActiveOneshot = { current: null, onRead: (oneshot) => (readName = oneshot.displayName) };
+    const active: ActiveOneshot = { current: null, onChange: (oneshot) => (readName = oneshot?.displayName ?? "") };
     const tools = toolsFor("oneshot", { workspace, activeOneshot: active });
     const pick = (name: string) => tools.find((tool) => tool.definition.function.name === name)!;
 
@@ -703,9 +796,7 @@ describe("export_pdf tool", () => {
 
   test("needs a saved or opened plan", async () => {
     const pick = oneshotTools({ current: null });
-    expect(await pick("export_pdf").execute({})).toBe(
-      "(no PDF made: save the plan with save_session, or open one with read_oneshot, first)",
-    );
+    await expect(pick("export_pdf").execute({})).rejects.toThrow("save the plan with save_session, or open one with read_oneshot, first");
     expect(await namesIn(oneshots, "")).toEqual([]);
   });
 
@@ -730,8 +821,8 @@ describe("export_pdf tool", () => {
     const pick = oneshotTools({ current: null });
     await pick("read_oneshot").execute({ document: "abbey" });
 
-    expect(await pick("export_pdf").execute({})).toBe(
-      "(no PDF made: abbey.pdf already exists and wasn't made by Scribe; rename or move it to export a PDF)",
+    await expect(pick("export_pdf").execute({})).rejects.toThrow(
+      "abbey.pdf already exists and wasn't made by Scribe; rename or move it to export a PDF",
     );
     expect(await latin1Of(oneshots, "abbey.pdf")).toBe("%PDF-1.7 the user's own scan");
   });
@@ -943,6 +1034,11 @@ describe("ask_user tool", () => {
     expect(parseAskResult(String(result))?.answer).toBe("The missing bell-ringer");
   });
 
+  test("a question or an answer of several lines reads back whole", () => {
+    const answer = { question: "Which way?\n\n1. The mill\n2. The abbey", answers: ["The mill,\nat night"] };
+    expect(parseAskResult(formatAskResult(answer))).toEqual({ question: answer.question, answer: "The mill,\nat night" });
+  });
+
   test("joins multiple answers", async () => {
     const result = await askTool(stubAskChannel(["Rain", "Fog"])).execute({
       question: "Which omens?",
@@ -1048,7 +1144,7 @@ describe("tool registry", () => {
 
   test("campaign tools decline a context with no campaign", () => {
     // The property the Drafting Table depends on: resolving is safe, not fatal.
-    expect(resolveTools(toolNames, {})).toEqual([]);
+    expect(resolveTools(Object.keys(registry) as ToolName[], {})).toEqual([]);
   });
 });
 

@@ -16,8 +16,8 @@ import { makeModelCombobox } from "../components/model-combobox.ts";
 import { makeBaseUrlCombobox, refuseKeyVar, showVerdict } from "../components/provider-fields.ts";
 import { makeButton, makeButtonRow, makeFormRows, makeTextField, makeToggle, tabWalk, type Toggle } from "../components/ui.ts";
 import { theme } from "../theme.ts";
-import { showsThinking, withThinking, type Settings, type ThinkingMode } from "@scribe/core/store/settings.ts";
-import { abbreviateHome, defaultConfigDir, expandHome } from "../platform/settings-file.ts";
+import { showsThinking, withThinking, type ThinkingMode } from "@scribe/core/store/settings.ts";
+import { abbreviateHome, defaultConfigDir, expandHome, type TerminalSettings } from "../platform/settings-file.ts";
 import {
   baseUrlProblem,
   checkProvider,
@@ -30,8 +30,8 @@ import { DEFAULT_NAMES_KEY_ENV } from "@scribe/core/names/behind-the-name.ts";
 import type { Screen } from "./screen.ts";
 
 export interface SettingsScreenOptions {
-  settings: Settings;
-  onSaved: (next: Settings) => void | Promise<void>;
+  settings: TerminalSettings;
+  onSaved: (next: TerminalSettings) => void | Promise<void>;
   onBack: () => void;
 }
 
@@ -391,8 +391,9 @@ export async function makeSettingsScreen(
     if (benchDir === null) return;
     const namesApiKeyEnv = readKeyVar(namesKeyInput);
     if (namesApiKeyEnv === null) return;
-    let next: Settings = { ...saved, campaignsDir, oneshotsDir, sourcesDir, benchDir };
-    for (const { mode, toggle } of toggles) next = withThinking(next, mode, toggle.value);
+    let next: TerminalSettings = { ...saved, campaignsDir, oneshotsDir, sourcesDir, benchDir };
+    // One left alone stays unset, or the save would count it as changed.
+    for (const { mode, toggle } of toggles) if (toggle.value !== showsThinking(saved, mode)) next = withThinking(next, mode, toggle.value);
     if (baseUrl !== "") next.baseUrl = baseUrl;
     else delete next.baseUrl;
     const model = modelInput.value.trim();
@@ -444,7 +445,8 @@ export async function makeSettingsScreen(
     options.onBack();
   }
   function requestLeave(): void {
-    if (disposed || modalOpen) return;
+    // A save under way leaves by itself, and would leave its question behind.
+    if (disposed || modalOpen || saving) return;
     if (!isDirty()) {
       leave();
       return;
@@ -482,7 +484,7 @@ export async function makeSettingsScreen(
   let quitReturnTo: Renderable | null = null;
   const handleInterrupt = makeQuitGuard(renderer, {
     isDirty,
-    isBlocked: () => modalOpen,
+    isBlocked: () => modalOpen || saving,
     onOpen: () => {
       quitReturnTo = renderer.currentFocusedRenderable;
       modalOpen = true;

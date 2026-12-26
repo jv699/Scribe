@@ -6,14 +6,14 @@
 
 A bring-your-own-model TTRPG campaign builder and organizer for the terminal.
 You create campaigns for any system, plan sessions with an LLM agent in a chat,
-export the session notes as markdown to run at the table, then report what
-happened so the agent appends to a running campaign summary — its memory for
+and run them at the table from the markdown notes it writes. Afterwards you add
+what happened to the campaign's running summary, the agent's memory for
 planning the next session.
 
 The core loop:
 
 ```
-plan → export → play (offline, at the table) → report → summary grows → plan next
+plan → play from the notes (offline, at the table) → record what happened → plan next
 ```
 
 Everything Scribe writes is a plain markdown file in a folder you own. There is
@@ -51,8 +51,9 @@ Each release includes a `SHA256SUMS` file if you want to verify a download.
 The macOS Apple Silicon build is the one tested by hand; the others are built
 and published but have had less use — please open an issue if one misbehaves.
 
-Scribe is an interactive app and needs a real terminal. `scribe --help` and
-`scribe --version` are the only command-line options.
+Scribe is an interactive app and needs a real terminal, except in print mode:
+`scribe -p "<prompt>"` sends one prompt to the agent, prints the answer, and
+exits. `scribe --help` lists all the options.
 
 ### From source
 
@@ -106,16 +107,19 @@ Icelandic, Italian, …) are generated in that style instead.
    the session notes into a markdown file in the campaign folder.
 3. Run the session at the table from that file — open it in any editor, print
    it, or put it on a tablet.
-4. Come back and tell the agent what happened. It appends to the campaign's
-   **Story So Far**, which it reads when you plan the next session.
+4. Come back and write what happened in **Story So Far**, at the bottom of the
+   campaign's sidebar. The agent reads it when you plan the next session. (It
+   doesn't write there itself yet: reporting a session to the agent is being
+   redesigned.)
 
 In the chat, type `/` for commands and `@` to mention a session or source.
 
 ### One-shots
 
 The **Drafting Table** plans a standalone session with no campaign behind it.
-`/save` saves the plan to your one-shots folder and `/map` draws a full-page
-ASCII map of it. Saved drafts can be reopened and continued.
+`/save` saves the plan to your one-shots folder, `/map` draws a full-page ASCII
+map of it, and `/pdf` makes a printable PDF of both. Saved drafts can be
+reopened and continued.
 
 ## Rulebooks as sources
 
@@ -142,9 +146,11 @@ as empty; there is no OCR.
     Shadowdark/
       Shadowdark Core Rules.pdf
       extracted/          # cached extracted text, visible
+  Bench/                   # ScribeBench: one prompt's answers from several models
 ```
 
-All three folders can be moved from the Settings screen. App settings live in
+The campaigns folder and the other three can each be moved from the Settings
+screen. App settings live in
 `~/.config/scribe/config.json`; set `SCRIBE_CONFIG_DIR` to keep them somewhere
 else.
 
@@ -240,8 +246,9 @@ it puts pieces of your campaign in the file.
 - Only OpenAI-compatible APIs are supported.
 - A long-running campaign's summary is not yet compressed, so it can outgrow a
   small model's context window.
-- Edits you make to campaign files while Scribe is open are not picked up
-  until you reopen that screen.
+- Scribe doesn't watch your files. The agent reads a campaign's files again
+  before each message, and a campaign view when you open it, but session files
+  you add or remove yourself show up only when you open the campaign again.
 - Maps are available in the Drafting Table only, not in campaign sessions.
 
 ## Contributing
@@ -249,8 +256,10 @@ it puts pieces of your campaign in the file.
 `bun test` runs the tests, `bun run typecheck` type-checks, and `bun run build`
 produces a standalone binary in `dist/`.
 
-- [CLAUDE.md](CLAUDE.md) — the authoritative map of the codebase: per-module
-  notes, invariants, gotchas, and how releases are cut.
+- [CLAUDE.md](CLAUDE.md) — the authoritative map of the codebase: what holds
+  everywhere and how releases are cut. Each package has its own beside its code
+  ([core](packages/core/CLAUDE.md), [tui](packages/tui/CLAUDE.md),
+  [web](packages/web/CLAUDE.md)), with per-module notes, invariants and gotchas.
 - [PLAN-WEB.md](PLAN-WEB.md) — the web app's design and progress.
 - [PLAN.md](PLAN.md) — product design, domain model, and roadmap.
 

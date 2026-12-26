@@ -1,8 +1,8 @@
-import { baseName, dirName, joinPath, type ScribeFs } from "../platform/fs.ts";
+import { baseName, ConflictError, dirName, joinPath, type ScribeFs } from "../platform/fs.ts";
 import { assertCampaignFolder, type Campaign } from "./campaigns.ts";
-import { freeName, moveToTrash, readMarkdownFiles } from "./files.ts";
+import { moveToTrash, readMarkdownFiles } from "./files.ts";
 import { parseFrontmatter, serializeFrontmatter } from "./frontmatter.ts";
-import { slugify } from "./naming.ts";
+import { createUniqueMarkdown, slugify } from "./naming.ts";
 
 export interface Character {
   name: string;
@@ -40,10 +40,10 @@ async function assertCharacterPath(fs: ScribeFs, campaign: Campaign, path: strin
   await assertCampaignFolder(fs, campaign);
 }
 
-/** The file as it is now, refusing one that changed since `character` was read. */
+/** The file as it is now, or a `ConflictError` when it changed since `character` was read. */
 async function readUnchanged(fs: ScribeFs, character: Character, action: string): Promise<{ text: string; version: string }> {
   const current = await fs.readText(character.path);
-  if (current?.version !== character.revision) throw new Error(`Character changed on disk; reload before ${action}.`);
+  if (current?.version !== character.revision) throw new ConflictError(`Character changed on disk; reload before ${action}.`);
   return current;
 }
 
@@ -59,10 +59,8 @@ export async function createCharacter(fs: ScribeFs, campaign: Campaign, input: C
   await assertCampaignFolder(fs, campaign);
   const charactersDir = joinPath(campaign.dir, CHARACTERS_DIR);
   await fs.makeDir(charactersDir);
-  const fileName = await freeName(fs, charactersDir, slugify(input.name) || "character", ".md");
-  const path = joinPath(charactersDir, fileName);
   const content = serializeFrontmatter({ name: input.name, class: input.className }, `${input.description.trim()}\n`);
-  const version = await fs.writeText(path, content, { expected: null });
+  const { path, version } = await createUniqueMarkdown(fs, charactersDir, slugify(input.name) || "character", content);
   return characterFromMarkdown(path, content, version);
 }
 

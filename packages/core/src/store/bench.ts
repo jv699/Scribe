@@ -61,5 +61,11 @@ export async function writeBenchResult(fs: ScribeFs, folder: string, result: Ben
   data["toolCalls"] = String(result.toolCalls);
   const stem = slugify(result.model) || "model";
   // "prompt" is taken by the run's own prompt file.
-  return createUniqueMarkdown(fs, folder, stem === "prompt" ? "prompt-model" : stem, serializeFrontmatter(data, `${result.body.trim()}\n`));
+  const { path } = await createUniqueMarkdown(
+    fs,
+    folder,
+    stem === "prompt" ? "prompt-model" : stem,
+    serializeFrontmatter(data, `${result.body.trim()}\n`),
+  );
+  return path;
 }

@@ -2,7 +2,7 @@ import { errorMessage } from "../format.ts";
 import { isScribePlanPdf } from "../pdf.ts";
 import { UnsafePathError, baseName, dirName, joinPath, type ScribeFs } from "../platform/fs.ts";
 import { freeName, readMarkdownFiles } from "./files.ts";
-import { parseFrontmatter, serializeFrontmatter, updateFrontmatterFile } from "./frontmatter.ts";
+import { parseFrontmatter, replaceBody, serializeFrontmatter } from "./frontmatter.ts";
 import { createUniqueMarkdown, slugify, today } from "./naming.ts";
 
 /**
@@ -68,8 +68,9 @@ export async function findOneshot(fs: ScribeFs, identity: string): Promise<Saved
   return displayMatches.length === 1 ? displayMatches[0]! : null;
 }
 
+/** Replace a plan's body, if it is still the one in `saved` (a `ConflictError` otherwise). */
 export async function writeOneshot(fs: ScribeFs, saved: SavedOneshot, body: string): Promise<SavedOneshot> {
-  const next = await updateFrontmatterFile(fs, saved.path, (data) => ({ data, body }));
+  const next = await replaceBody(fs, saved.path, body, saved.body);
   return { ...saved, data: next.data, body: next.body };
 }
 
@@ -191,5 +192,5 @@ export async function saveOneshot(fs: ScribeFs, input: OneshotInput): Promise<st
   const content = serializeFrontmatter(data, input.content);
 
   // Exclusive creation handles concurrent saves and refuses symlink targets.
-  return createUniqueMarkdown(fs, "", slug, content);
+  return (await createUniqueMarkdown(fs, "", slug, content)).path;
 }
