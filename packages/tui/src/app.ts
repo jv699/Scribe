@@ -3,16 +3,17 @@
  * which screen shows, what connects the screens to the stores and the
  * settings, and how it all ends. `index.ts` starts it, and so do the tests.
  */
-import type { CliRenderer, KeyEvent } from "@opentui/core";
+import type { CliRenderer, KeyEvent, Renderable } from "@opentui/core";
 import { join } from "node:path";
 import { makeAskChannel } from "@scribe/core/agent/ask.ts";
 import { setActivePlan } from "@scribe/core/agent/tools/shared.ts";
 import type { ActiveOneshot } from "@scribe/core/agent/tools/types.ts";
 import { makeNames, oneshotSetup, sessionChatLog, sessionSetup } from "@scribe/core/chat-setup.ts";
 import type { ChatEffort, ChatModel } from "@scribe/core/chat/controller.ts";
+import { UnsentText } from "@scribe/core/chat/unsent.ts";
 import { oneshotCommands, thinkingCommand, type ChatThinkingMode, type ThinkingSetting } from "@scribe/core/commands.ts";
 import { campaignCompletions, oneshotCompletions } from "@scribe/core/completions.ts";
-import { errorMessage } from "@scribe/core/format.ts";
+import { errorMessage, plural } from "@scribe/core/format.ts";
 import type { Workspace } from "@scribe/core/platform/fs.ts";
 import { modelInfoFor } from "@scribe/core/provider/model-info.ts";
 import { createProvider, resolveProvider } from "@scribe/core/provider/openai.ts";
@@ -22,6 +23,7 @@ import type { Session } from "@scribe/core/store/sessions.ts";
 import { showsThinking, withThinking, type Settings } from "@scribe/core/store/settings.ts";
 import { indexSources } from "@scribe/core/store/sources.ts";
 import { makeCampaignDialog } from "./components/campaign-dialog.ts";
+import { makeQuitGuard } from "./components/confirm-dialog.ts";
 import { errorFields, log } from "./log.ts";
 import { bunMarkdown } from "./platform/index.ts";
 import { nodeWorkspace } from "./platform/node-workspace.ts";
@@ -93,6 +95,8 @@ export async function startApp(renderer: CliRenderer, options: AppOptions): Prom
 
   /** Session chats, which can work on while another screen shows. */
   const sessionChats = makeSessionChats(renderer);
+  /** Prompts typed and not sent in chats that have closed, until they open again. */
+  const unsent = new UnsentText();
 
   function discard(screen: Screen): void {
     screen.dispose?.();
@@ -148,6 +152,40 @@ export async function startApp(renderer: CliRenderer, options: AppOptions): Prom
     options.onExit();
   }
 
+  /** What had the keyboard when the question below came up. */
+  let quitReturnTo: Renderable | null = null;
+  let askingToQuit = false;
+  /**
+   * A chat out of sight says nothing when quitting stops it, so the app asks.
+   * The one in use shows its reply, and has its own double press.
+   */
+  const guardQuit = makeQuitGuard(renderer, {
+    isDirty: () => sessionChats.working().some(({ inUse }) => !inUse),
+    question: () => ({
+      title: "Quit before Scribe has finished?",
+      body: `Scribe is still at work in ${plural(sessionChats.working().length, "session")}, and will be stopped. What it has done so far is kept.`,
+      confirmLabel: "Stop and quit",
+    }),
+    onOpen: () => {
+      askingToQuit = true;
+      quitReturnTo = renderer.currentFocusedRenderable;
+    },
+    onClose: () => {
+      askingToQuit = false;
+      // A question from Scribe may have taken the keyboard meanwhile.
+      if (renderer.currentFocusedRenderable) return;
+      if (quitReturnTo && !quitReturnTo.isDestroyed) quitReturnTo.focus();
+      else current?.focus?.();
+    },
+  });
+
+  /** Quit, once whatever would be lost out of sight has been agreed to. */
+  async function requestQuit(): Promise<void> {
+    // A screen's own question still has itself to close, and hands back the focus as it does.
+    await Promise.resolve();
+    if (guardQuit(() => void quit()) === "quit") await quit();
+  }
+
   renderer.keyInput.on("keypress", (key: KeyEvent): void => {
     if (key.name !== "c" || !key.ctrl || key.shift || key.meta || key.option) return;
 
@@ -157,8 +195,8 @@ export async function startApp(renderer: CliRenderer, options: AppOptions): Prom
     key.stopPropagation();
     if (key.eventType === "repeat" || key.repeated) return;
 
-    if (current?.handleInterrupt?.(quit) === "handled") return;
-    void quit();
+    if (!askingToQuit && current?.handleInterrupt?.(() => void requestQuit()) === "handled") return;
+    void requestQuit();
   });
 
   let playIntro = options.playIntro ?? true;
@@ -190,7 +228,7 @@ export async function startApp(renderer: CliRenderer, options: AppOptions): Prom
       onOneshotPlanner: () => void navigate(makeOneshotPlanner),
       onBench: () =>
         void navigate(() => makeBenchScreen(renderer, { settings, workspace: workspace(), onBack: () => void showMenu() })),
-      onQuit: () => void quit(),
+      onQuit: () => void requestQuit(),
     });
   }
 
@@ -273,6 +311,7 @@ export async function startApp(renderer: CliRenderer, options: AppOptions): Prom
         thinkingCommand(thinkingSetting("oneshot")),
       ],
       onClear: () => setActivePlan(activeOneshot, null),
+      unsent: unsent.of(DRAFTING_TABLE),
       onBack: () => void showMenu(),
     });
     activeOneshot.onChange = (oneshot) => screen.setTitle(oneshot ? `${DRAFTING_TABLE} • ${oneshot.displayName}` : DRAFTING_TABLE);
@@ -314,6 +353,7 @@ export async function startApp(renderer: CliRenderer, options: AppOptions): Prom
         "Type @ to bring in a past session, the story so far, or a source, and / for commands.",
       loadTurnContext: () => sessionSetup(work, settings, campaign, session, { ask, names }),
       chatLog: sessionChatLog(work, campaign, session, names),
+      unsent: unsent.of(work.campaigns.describe(session.path)),
       ask,
       completions: campaignCompletions(work, campaign),
       commands: [thinkingCommand(thinkingSetting("campaign"))],

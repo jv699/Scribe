@@ -58,6 +58,7 @@ export function CampaignView({
   settings,
   modelProblem,
   page,
+  unsent,
   ended,
   onOpenModel,
   onBack,
@@ -287,6 +288,7 @@ export function CampaignView({
               session={open}
               settings={settings}
               page={page}
+              unsent={unsent}
               ended={ended}
               onChat={setChat}
               modelProblem={modelProblem}
@@ -310,6 +312,7 @@ function SessionChat({
   space,
   campaign,
   session,
+  unsent,
   onDelete,
   deleteDisabled,
   ...page
@@ -322,15 +325,17 @@ function SessionChat({
   deleteDisabled: boolean;
 }) {
   const { workspace } = space;
+  const savedAs = `${campaign.dir}#${session.number}`;
   return (
     <ScribeChat
       {...page}
       mode="campaign"
-      savedAs={`${campaign.dir}#${session.number}`}
+      savedAs={savedAs}
       setup={({ settings, names, ask }) => ({
         loadTurnContext: () => sessionSetup(workspace, settings(), campaign, session, { names, ask }),
         chatLog: relistOnReload(sessionChatLog(workspace, campaign, session, names), space.refresh),
         completions: campaignCompletions(workspace, campaign),
+        unsent: unsent.of(savedAs),
       })}
       title={`Session ${session.number}: ${session.title}`}
       emptyHint="Plan this session with Scribe. Type / for commands, or @ to mention a session or the campaign summary."

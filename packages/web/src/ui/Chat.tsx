@@ -355,7 +355,14 @@ function Prompt({ chat }: { chat: ChatController }) {
     // Keyed on the trigger and query only: the item list depends on nothing else.
   }, [activeKey]);
 
-  useEffect(() => input.current?.focus(), []);
+  // At the end of what is there already, typed before the chat was last left.
+  useEffect(() => {
+    const el = input.current;
+    if (!el) return;
+    el.focus();
+    el.setSelectionRange(el.value.length, el.value.length);
+    setCursor(el.value.length);
+  }, []);
 
   /** Escape was pressed once while Scribe was replying. */
   const [escaped, setEscaped] = useState(false);

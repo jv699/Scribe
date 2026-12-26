@@ -35,7 +35,7 @@ export interface DraftingTableProps extends ChatPageProps {
   space: OpenedSpace;
 }
 
-export function DraftingTable({ space, settings, modelProblem, page, ended, onOpenModel, onBack }: DraftingTableProps) {
+export function DraftingTable({ space, settings, modelProblem, page, unsent, ended, onOpenModel, onBack }: DraftingTableProps) {
   const fs = space.workspace.oneshots;
   const closeDrawer = useCloseDrawer();
   const [plans, setPlans] = useState<SavedOneshot[] | null>(null);
@@ -149,6 +149,7 @@ export function DraftingTable({ space, settings, modelProblem, page, ended, onOp
             space={space}
             settings={settings}
             page={page}
+            unsent={unsent}
             ended={ended}
             onChat={setChat}
             modelProblem={modelProblem}
@@ -168,6 +169,7 @@ export function DraftingTable({ space, settings, modelProblem, page, ended, onOp
 
 function OneshotChat({
   space,
+  unsent,
   onActive,
   ...page
 }: ChatPageProps & {
@@ -189,6 +191,7 @@ function OneshotChat({
           completions: oneshotCompletions(workspace),
           commands: oneshotCommands(workspace, activeOneshot),
           onClear: () => setActivePlan(activeOneshot, null),
+          unsent: unsent.of(TITLE),
         };
       }}
       emptyHint="Describe what you have in mind and Scribe will help shape it. Type / for commands (/save keeps the plan in your account, /map draws it) and @ to bring in a saved plan."

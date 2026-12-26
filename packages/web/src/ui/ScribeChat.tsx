@@ -11,6 +11,7 @@ import { errorMessage } from "@scribe/core/format.ts";
 import type { NameService } from "@scribe/core/names/index.ts";
 import { showsThinking, THINKING_SETTINGS, type Settings } from "@scribe/core/store/settings.ts";
 import { ChatController, type ChatControllerOptions } from "@scribe/core/chat/controller.ts";
+import type { UnsentText } from "@scribe/core/chat/unsent.ts";
 import { CHAT_ENDED, type OpenPage } from "../chat/leave.ts";
 import { followModel, webChatModel } from "../model/provider.ts";
 import type { AccountSettings } from "../model/settings.ts";
@@ -24,6 +25,8 @@ export interface ChatPageProps {
   modelProblem: string | null;
   /** Told which chat is open and what leaving would lose, so any way out asks first. */
   page: OpenPage;
+  /** This account's prompts typed and not sent in chats that have closed. */
+  unsent: UnsentText;
   /** The sign-in ended with unsaved text on the page: it stays up only to be copied. */
   ended: boolean;
   onOpenModel: () => void;
@@ -38,9 +41,9 @@ export interface ChatParts {
   names: NameService;
 }
 
-export type ChatSetup = Pick<ChatControllerOptions, "loadTurnContext" | "chatLog" | "completions" | "commands" | "onClear">;
+export type ChatSetup = Pick<ChatControllerOptions, "loadTurnContext" | "chatLog" | "completions" | "commands" | "onClear" | "unsent">;
 
-export interface ScribeChatProps extends ChatPageProps {
+export interface ScribeChatProps extends Omit<ChatPageProps, "unsent"> {
   /** Which "show thinking" setting it follows. */
   mode: ChatThinkingMode;
   /** Called once per try at loading: another conversation needs another `key`. */

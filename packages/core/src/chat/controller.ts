@@ -49,7 +49,7 @@ export interface ChatTurnContext {
   tools?: AgentTool[];
 }
 
-/** Where the prompt's text lives, for a view whose own text field holds it. */
+/** Where a prompt's text is held: a view's own text field, or what keeps it while there is no chat. */
 export interface ChatDraft {
   get(): string;
   set(text: string): void;
@@ -80,6 +80,8 @@ export interface ChatControllerOptions extends ChatModel {
   onBack?: () => void;
   /** Omitted, the controller holds the draft. */
   draft?: ChatDraft;
+  /** Where what was typed and not sent goes when the chat is left, and comes back from when it is opened again. */
+  unsent?: ChatDraft;
   /**
    * Let a turn in flight carry on after `dispose` and save what came of it,
    * rather than stopping it: for a host that outlives its chat screens.
@@ -98,6 +100,9 @@ const CHANGED_ELSEWHERE =
 
 /** Below a reply the user interrupted. */
 export const INTERRUPTED = "Interrupted. What should Scribe do next?";
+
+/** Where a turn's message came from. */
+type TurnOrigin = "prompt" | "command" | "queue";
 
 function draftHere(): ChatDraft {
   let text = "";
@@ -135,7 +140,8 @@ export class ChatController {
   private readonly builtInAndOwn: ChatCommand[];
   private readonly prompt: ChatDraft;
   private busy = false;
-  private preparingPrompt = false;
+  /** The message whose turn is being prepared: not in the conversation yet. */
+  private preparing: { text: string; origin: TurnOrigin } | null = null;
   private disposed = false;
   /** There is a turn to interrupt: not once it is over and only being saved. */
   private running = false;
@@ -161,6 +167,8 @@ export class ChatController {
     });
     this.messages = this.transcript.messages;
     this.prompt = options.draft ?? draftHere();
+    const unsent = options.unsent?.get();
+    if (unsent) this.prompt.set(unsent);
     this.showThinking = options.showThinking ?? true;
     const effort = options.effort;
     this.builtInAndOwn = [
@@ -340,7 +348,7 @@ export class ChatController {
    */
   send(): void {
     const text = this.draft.trim();
-    if (text === "" || this.preparingPrompt) return;
+    if (text === "" || this.preparing?.origin === "prompt") return;
     if (this.ended !== null) {
       this.notice(this.ended, "danger");
       return;
@@ -395,6 +403,12 @@ export class ChatController {
     this.queued = [];
     this.changed();
     return text;
+  }
+
+  /** All that was typed and not sent, in that order. A prompt's text stays in the draft until its turn is prepared. */
+  private get typed(): string {
+    const preparing = this.preparing?.origin === "queue" ? [this.preparing.text] : [];
+    return [...preparing, ...this.queued, this.draft].filter((text) => text.trim() !== "").join("\n\n");
   }
 
   /** Text back into the prompt beside any draft: ahead of it unless the draft is older. */
@@ -582,7 +596,7 @@ export class ChatController {
    * A prompt turn clears the draft once it starts; command and queue turns
    * leave the draft alone. A queue turn that can't start goes back to the prompt.
    */
-  private submit(text: string, origin: "prompt" | "command" | "queue"): Promise<void> {
+  private submit(text: string, origin: TurnOrigin): Promise<void> {
     const turn = this.runTurn(text, origin);
     this.turn = turn;
     void turn.finally(() => {
@@ -591,10 +605,10 @@ export class ChatController {
     return turn;
   }
 
-  private async runTurn(text: string, origin: "prompt" | "command" | "queue"): Promise<void> {
+  private async runTurn(text: string, origin: TurnOrigin): Promise<void> {
     this.busy = true;
     this.running = true;
-    this.preparingPrompt = origin === "prompt";
+    this.preparing = { text, origin };
     const sent = this.draft;
     this.setState("working");
     const started = performance.now();
@@ -608,7 +622,7 @@ export class ChatController {
     } catch (error) {
       const interrupted = this.stopping && this.ended === null;
       log("chat.turn-end", { outcome: interrupted ? "interrupted" : "not-prepared", ms: since(started), ...(!interrupted && errorFields(error)) });
-      this.preparingPrompt = false;
+      this.preparing = null;
       this.endTurn();
       if (this.disposed) return;
       this.setState("idle");
@@ -620,7 +634,7 @@ export class ChatController {
       else this.notice(`Couldn't prepare this turn: ${errorMessage(error)}`, "danger");
       return;
     }
-    this.preparingPrompt = false;
+    this.preparing = null;
     if (this.disposed) {
       this.endTurn();
       return;
@@ -707,12 +721,14 @@ export class ChatController {
   }
 
   /**
-   * Leave the chat. An open question is dismissed. A turn in flight is stopped
-   * and saves what it had done, or with `finishAfterLeaving` carries on.
+   * Leave the chat. An open question is dismissed, and what was typed and not
+   * sent goes to `unsent`. A turn in flight is stopped and saves what it had
+   * done, or with `finishAfterLeaving` carries on.
    */
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.options.unsent?.set(this.typed);
     this.listeners.clear();
     this.detachAsk?.();
     if (this.abort && !this.options.finishAfterLeaving) {

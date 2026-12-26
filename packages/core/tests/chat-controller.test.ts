@@ -3,6 +3,7 @@ import { makeAskChannel, ASK_USER_TOOL_NAME } from "../src/agent/ask.ts";
 import { CALL_NOT_RUN, CALL_UNFINISHED, type AgentTool } from "../src/agent/loop.ts";
 import type { ChatEvent, ChatMessage, ChatOptions, ChatProvider, ModelInfo } from "../src/provider/types.ts";
 import { ChatController, INTERRUPTED, type ChatControllerOptions, type ChatTurnContext } from "../src/chat/controller.ts";
+import { UnsentText } from "../src/chat/unsent.ts";
 import { toolsFor } from "../src/agent/agents.ts";
 import { setActivePlan } from "../src/agent/tools/shared.ts";
 import type { ActiveOneshot } from "../src/agent/tools/types.ts";
@@ -653,6 +654,89 @@ describe("interrupting a turn", () => {
     land();
     await settle(chat, () => chat.messages.at(-1)?.content === "Next.");
     expect(notices(chat)).toEqual([]);
+  });
+});
+
+describe("what was typed and not sent", () => {
+  test("is there when the conversation is opened again, and only there, until it is sent", async () => {
+    const unsent = new UnsentText();
+    const open = (name: string) => makeChat({ provider: scriptedProvider([[text("Ok.")]]), unsent: unsent.of(name) });
+    const first = await open("one");
+    first.setDraft("half a thought");
+    first.dispose();
+
+    const other = await open("two");
+    expect(other.draft).toBe("");
+    other.dispose();
+
+    const again = await open("one");
+    expect(again.draft).toBe("half a thought");
+    again.send();
+    await settle(again);
+    again.dispose();
+    expect((await open("one")).draft).toBe("");
+  });
+
+  test("includes what was queued behind a reply, in the order it was typed", async () => {
+    const unsent = new UnsentText().of("one");
+    const endless: Reply = async function* () {
+      yield text("Ok");
+      await new Promise(() => {});
+    };
+    const chat = await makeChat({ provider: scriptedProvider([endless]), unsent });
+    chat.setDraft("first");
+    chat.send();
+    await settle(chat, () => chat.messages.at(-1)?.content === "Ok");
+    chat.setDraft("second");
+    chat.send();
+    chat.setDraft("third");
+    chat.dispose();
+    expect(unsent.get()).toBe("second\n\nthird");
+  });
+
+  test("includes a message whose turn was still being prepared", async () => {
+    const unsent = new UnsentText().of("one");
+    const provider = scriptedProvider([]);
+    const chat = await makeChat({ provider, unsent, loadTurnContext: () => new Promise(() => {}) });
+    chat.setDraft("the message");
+    chat.send();
+    chat.dispose();
+    expect(unsent.get()).toBe("the message");
+    expect(provider.requests).toEqual([]);
+  });
+
+  test("includes one that was queued, once its own turn is being prepared", async () => {
+    const unsent = new UnsentText().of("one");
+    let finish = () => {};
+    const held: Reply = async function* () {
+      yield text("Ok.");
+      await new Promise<void>((resolve) => (finish = resolve));
+    };
+    let turns = 0;
+    const provider = scriptedProvider([held]);
+    const loadTurnContext = async () => (++turns === 1 ? {} : new Promise<never>(() => {}));
+    const chat = await makeChat({ provider, unsent, loadTurnContext });
+    chat.setDraft("first");
+    chat.send();
+    await settle(chat, () => chat.messages.at(-1)?.content === "Ok.");
+    chat.setDraft("second");
+    chat.send();
+    chat.setDraft("third");
+    finish();
+    await settle(chat, () => turns === 2);
+    expect(chat.queued).toEqual([]);
+    chat.dispose();
+    expect(unsent.get()).toBe("second\n\nthird");
+  });
+
+  test("outlives an opening that failed", async () => {
+    const unsent = new UnsentText().of("one");
+    unsent.set("half a thought");
+    const chatLog = { load: () => Promise.reject(new Error("offline")), save: async () => {} };
+    const chat = new ChatController({ provider: scriptedProvider([]), chatLog, unsent });
+    await expect(chat.start()).rejects.toThrow("offline");
+    chat.dispose();
+    expect(unsent.get()).toBe("half a thought");
   });
 });
 

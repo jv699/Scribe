@@ -78,6 +78,7 @@ The High findings came first, in five pull requests, tests included. All are in
 | 10 | Web | W3-W6, X3, M10 | Fixed |
 | 11 | Interrupting a reply | none (decision D5) | Built |
 | 12 | Structure | rest of C4, M4, M5 | Fixed |
+| 13 | Unsent prompts, and quitting while a reply is running | none (decisions D9, D10) | Built |
 
 PRs 1 to 3 go in order, since they share core files. 4 and 5 can run side by side.
 A lower finding joins one of these only when a High fix needs it.
@@ -89,7 +90,6 @@ Suggested order for the rest:
 
 | Work | Findings |
 |---|---|
-| Unsent prompts, and Ctrl+C while a reply is running | none (decisions D9, D10) |
 | Docs, unused exports, and checks that keep the rules | N1-N3, rest of S9 |
 
 ### Cross-app comparison
@@ -225,10 +225,12 @@ recommended: D3, D6, D7, D9, D10, D12; and D5, in another form than recommended.
   copying (recommended), but clear it at once after a sign-out in another tab,
   since that may be a shared computer.
 - **D9. Decided.** A prompt typed but not sent is lost on leaving a web chat, or an idle
-  terminal one. Keep it for the session in memory (recommended), or leave it.
+  terminal one. Keep it for the session in memory (recommended), or leave it. Built in
+  PR 13: on the web it goes with the sign-in, since that may be a shared computer.
 - **D10. Decided.** Ctrl+C in the terminal while a reply is running behind another view, or
   since PR 4 in a session that isn't open, quits at once. Ask first, as
-  ScribeBench does (recommended), or leave it.
+  ScribeBench does (recommended), or leave it. Built in PR 13,
+  for the menu's Quit too.
 - **D11 (S1). Decided.** When the web picks up other devices' changes: on opening a
   campaign or the Drafting Table (recommended), or only with a Refresh button.
 - **D12 (N1). Decided.** Session reporting: correct the README now and design its return

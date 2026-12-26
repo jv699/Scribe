@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { BrowserOAuthClient, OAuthSession } from "@atproto/oauth-client-browser";
+import { UnsentText } from "@scribe/core/chat/unsent.ts";
 import { errorMessage } from "@scribe/core/format.ts";
 import { errorFields, log, logContent, since } from "@scribe/core/platform/logger.ts";
 import type { Campaign } from "@scribe/core/store/campaigns.ts";
@@ -29,8 +30,17 @@ type State =
   | { kind: "unavailable"; message: string }
   | { kind: "signed-out"; notice?: string; done?: string }
   | { kind: "opening"; session: OAuthSession }
-  /** `ended`: the sign-in is over, and the page stays up only for its unsaved text to be copied. */
-  | { kind: "ready"; session: OAuthSession; handle: string | null; space: OpenedSpace; settings: AccountSettings; ended?: boolean }
+  | {
+      kind: "ready";
+      session: OAuthSession;
+      handle: string | null;
+      space: OpenedSpace;
+      settings: AccountSettings;
+      /** Goes with the sign-in: whoever signs in next, maybe on a shared computer, must not find it. */
+      unsent: UnsentText;
+      /** The sign-in is over, and the page stays up only for its unsaved text to be copied. */
+      ended?: boolean;
+    }
   | { kind: "failed"; session: OAuthSession; handle: string | null; message: string };
 
 /** The landscape behind signing in: a seed whose moon stays clear of the wordmark. */
@@ -108,7 +118,7 @@ export function App() {
     const [handle, result] = await Promise.all([accountHandle(session), opening]);
     // Signed out meanwhile. Nothing may be awaited after this: the user can sign out during any wait.
     if (current.current !== session) return;
-    if ("opened" in result) setState({ kind: "ready", session, handle, ...result.opened });
+    if ("opened" in result) setState({ kind: "ready", session, handle, unsent: new UnsentText(), ...result.opened });
     else if (isSessionError(result.error)) {
       current.current = null;
       setState({ kind: "signed-out", notice: SESSION_LOST });
@@ -315,7 +325,7 @@ function Ready({
   /** Delete the Space and sign out. */
   onDelete: () => Promise<void>;
 }) {
-  const { space, settings } = state;
+  const { space, settings, unsent } = state;
   const modelProblem = providerProblem(useSyncExternalStore(settings.subscribe, settings.get));
 
   if (view.kind === "model") {
@@ -340,6 +350,7 @@ function Ready({
         settings={settings}
         modelProblem={modelProblem}
         page={page}
+        unsent={unsent}
         ended={state.ended === true}
         onOpenModel={() => guard(() => setView({ kind: "model" }))}
         onBack={() => setView({ kind: "campaigns" })}
@@ -357,6 +368,7 @@ function Ready({
         settings={settings}
         modelProblem={modelProblem}
         page={page}
+        unsent={unsent}
         ended={state.ended === true}
         onOpenModel={() => guard(() => setView({ kind: "model" }))}
         onBack={() => setView({ kind: "campaigns" })}
