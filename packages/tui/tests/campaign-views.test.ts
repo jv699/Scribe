@@ -17,14 +17,14 @@ import { setupRenderer, wait, type RendererHarness } from "./helpers/renderer.ts
 let renderer: TestRenderer;
 let keys: RendererHarness["keys"];
 let captureCharFrame: () => string;
-let renderOnce: () => Promise<void>;
+let saved: RendererHarness["saved"];
 let testDir: string;
 let fs: NodeFs;
 let campaign: Campaign;
 let screen: Screen;
 
 beforeEach(async () => {
-  ({ renderer, keys, captureCharFrame, renderOnce } = await setupRenderer({ width: 80, height: 24 }));
+  ({ renderer, keys, captureCharFrame, saved } = await setupRenderer({ width: 80, height: 24 }));
   testDir = await mkdtemp(join(tmpdir(), "scribe-campaign-views-"));
   fs = makeNodeFs(testDir);
   campaign = await createCampaign(fs, { name: "Strahd", system: "5e", description: "Mists." });
@@ -46,11 +46,10 @@ afterEach(async () => {
   await rm(testDir, { recursive: true, force: true });
 });
 
-/** The frame, with the text wrapped inside a dialog or a pane put back on one line. */
+/** The frame, once any save is over, with the text wrapped inside a dialog or a pane put back on one line. */
 async function frame(): Promise<string> {
   await wait(30);
-  await renderOnce();
-  return captureCharFrame().replace(/[│┃▌▐█]/g, " ").replace(/\s+/g, " ");
+  return (await saved()).replace(/[│┃▌▐█]/g, " ").replace(/\s+/g, " ");
 }
 
 async function click(text: string): Promise<string> {
