@@ -1,8 +1,8 @@
 /**
  * The terminal app's settings: a JSON config file (default
  * `~/.config/scribe/config.json`, moved with `SCRIBE_CONFIG_DIR`), `~`
- * expansion, and the folders the settings name. The `Settings` shape and its
- * pure helpers live in core (`@scribe/core/store/settings.ts`).
+ * expansion, and the folders they name, which only this app has. The settings
+ * every host shares live in core (`@scribe/core/store/settings.ts`).
  */
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
@@ -13,10 +13,9 @@ import { keyVarProblem } from "@scribe/core/provider/check.ts";
 import type { ReasoningEffort } from "@scribe/core/provider/types.ts";
 import { makeSerial } from "@scribe/core/serial.ts";
 import {
-  DIR_SETTINGS,
   parseConfigObject,
-  PATH_SETTINGS,
   settingsFromConfig,
+  textSetting,
   THINKING_SETTINGS,
   type Settings,
   type ThinkingMode,
@@ -27,12 +26,41 @@ import { makeNodeFs } from "./node-fs.ts";
 
 export { abbreviateHome, expandHome };
 
-const DEFAULT_SETTINGS: Settings = {
+/** Where each kind of file is kept. */
+export interface FolderSettings {
+  /** One folder per campaign. */
+  campaignsDir: string;
+  oneshotsDir: string;
+  /** Source PDFs organized by system folder. */
+  sourcesDir: string;
+  /** ScribeBench runs; unlike the others, created by the first run rather than at startup. */
+  benchDir: string;
+}
+
+export interface TerminalSettings extends Settings, FolderSettings {}
+
+const DEFAULT_FOLDERS: FolderSettings = {
   campaignsDir: join(homedir(), "Scribe"),
   oneshotsDir: join(homedir(), "Scribe", "One-Shots"),
   sourcesDir: join(homedir(), "Scribe", "Sources"),
   benchDir: join(homedir(), "Scribe", "Bench"),
 };
+
+/** Paths to prompt files; `~` is expanded in them as in the folders. */
+const PATH_SETTINGS = ["systemPromptOverride", "oneshotPromptOverride"] as const satisfies readonly (keyof Settings)[];
+
+/** The settings a config file holds, with its `~` expanded and the default for each folder it doesn't name. */
+function terminalSettings(config: Record<string, unknown>): TerminalSettings {
+  const settings: TerminalSettings = { ...DEFAULT_FOLDERS, ...settingsFromConfig(config) };
+  for (const key of Object.keys(DEFAULT_FOLDERS) as (keyof FolderSettings)[]) {
+    settings[key] = expandHome(textSetting(config[key]) ?? DEFAULT_FOLDERS[key]);
+  }
+  for (const key of PATH_SETTINGS) {
+    const path = settings[key];
+    if (path) settings[key] = expandHome(path);
+  }
+  return settings;
+}
 
 export function defaultConfigDir(): string {
   // Relocates config and instruction files together.
@@ -55,7 +83,7 @@ const KEY_SETTINGS = ["apiKeyEnv", "namesApiKeyEnv"] as const satisfies readonly
 export type KeyProblems = { [K in (typeof KEY_SETTINGS)[number]]?: string };
 
 export interface LoadedSettings {
-  settings: Settings;
+  settings: TerminalSettings;
   status: ConfigStatus;
   keyProblems: KeyProblems;
   folderProblems: FolderProblems;
@@ -65,7 +93,7 @@ export interface LoadedSettings {
  * Load settings, creating the config file (and campaigns dir) with defaults
  * on first run. `configPath` is injectable for tests.
  */
-export async function loadSettings(configPath: string = defaultConfigPath()): Promise<Settings> {
+export async function loadSettings(configPath: string = defaultConfigPath()): Promise<TerminalSettings> {
   return (await loadSettingsWithStatus(configPath)).settings;
 }
 
@@ -86,23 +114,13 @@ export async function loadSettingsWithStatus(
   configPath: string = defaultConfigPath(),
 ): Promise<LoadedSettings> {
   const file = await openConfig(configPath);
-  let settings: Settings = { ...DEFAULT_SETTINGS };
-  if (file.text !== null) {
-    const config = parseConfigObject(file.text);
-    if (!config) {
-      throw new Error(
-        `${abbreviateHome(configPath)} isn't valid JSON. Fix it, or move it aside and Scribe will start with fresh settings.`,
-      );
-    }
-    settings = settingsFromConfig(config, DEFAULT_SETTINGS);
+  const config = file.text === null ? {} : parseConfigObject(file.text);
+  if (!config) {
+    throw new Error(
+      `${abbreviateHome(configPath)} isn't valid JSON. Fix it, or move it aside and Scribe will start with fresh settings.`,
+    );
   }
-
-  for (const key of DIR_SETTINGS) settings[key] = expandHome(settings[key]);
-  for (const key of PATH_SETTINGS) {
-    const path = settings[key];
-    if (path) settings[key] = expandHome(path);
-  }
-
+  const settings = terminalSettings(config);
   const keyProblems = dropBadKeyVars(settings, configPath);
 
   if (file.text === null) await file.replace(settings);
@@ -122,7 +140,7 @@ function isBadKeyVar(setting: unknown): boolean {
   return value !== "" && keyFor(value) === undefined && keyVarProblem(value) !== null;
 }
 
-function dropBadKeyVars(settings: Settings, configPath: string): KeyProblems {
+function dropBadKeyVars(settings: TerminalSettings, configPath: string): KeyProblems {
   const problems: KeyProblems = {};
   for (const key of KEY_SETTINGS) {
     if (!isBadKeyVar(settings[key])) continue;
@@ -180,13 +198,13 @@ async function configTarget(path: string): Promise<string> {
 }
 
 /** The folders the app expects to exist. Not the bench folder: its first run makes it. */
-const FOLDER_SETTINGS = ["campaignsDir", "oneshotsDir", "sourcesDir"] as const;
+const FOLDER_SETTINGS = ["campaignsDir", "oneshotsDir", "sourcesDir"] as const satisfies readonly (keyof FolderSettings)[];
 
 /** Why a folder the settings name can't be used, for each that can't. */
 export type FolderProblems = Partial<Record<(typeof FOLDER_SETTINGS)[number], string>>;
 
 /** Makes them, refusing a changed one that can't be made. One that was there before mustn't keep other settings from being saved. */
-async function ensureDirs(next: Settings, saved: Settings): Promise<void> {
+async function ensureDirs(next: TerminalSettings, saved: TerminalSettings): Promise<void> {
   for (const key of FOLDER_SETTINGS) {
     const problem = await folderProblem(next[key]);
     if (problem && next[key] !== saved[key]) throw new Error(problem);
@@ -216,11 +234,11 @@ const queueSave = makeSerial();
  * as far as this run knows. Everything else stays as it is on disk, as in
  * `saveConfigKeys`. With no file there (any more), `next` is written whole.
  */
-export function saveSettings(next: Settings, saved: Settings, configPath: string = defaultConfigPath()): Promise<void> {
+export function saveSettings(next: TerminalSettings, saved: TerminalSettings, configPath: string = defaultConfigPath()): Promise<void> {
   return queueSave(async () => {
     await ensureDirs(next, saved);
     const changes: Record<string, unknown> = {};
-    for (const key of new Set([...Object.keys(saved), ...Object.keys(next)]) as Set<keyof Settings>) {
+    for (const key of new Set([...Object.keys(saved), ...Object.keys(next)]) as Set<keyof TerminalSettings>) {
       if (next[key] !== saved[key]) changes[key] = next[key];
     }
     await editConfig(configPath, (config) => {
@@ -240,8 +258,8 @@ export function saveSettings(next: Settings, saved: Settings, configPath: string
  * would pass for the user's whole configuration.
  */
 function saveConfigKeys(
-  changes: { [K in keyof Settings]?: Settings[K] | undefined },
-  saved: Settings,
+  changes: { [K in keyof TerminalSettings]?: TerminalSettings[K] | undefined },
+  saved: TerminalSettings,
   configPath: string,
 ): Promise<void> {
   return queueSave(() => editConfig(configPath, (config) => withChanges(config ?? { ...saved }, changes)));
@@ -274,7 +292,7 @@ async function editConfig(
 /** Save only `reasoningEffort` (unset removes it); see `saveConfigKeys`. */
 export function saveReasoningEffort(
   effort: ReasoningEffort | undefined,
-  saved: Settings,
+  saved: TerminalSettings,
   configPath: string = defaultConfigPath(),
 ): Promise<void> {
   return saveConfigKeys({ reasoningEffort: effort }, saved, configPath);
@@ -284,7 +302,7 @@ export function saveReasoningEffort(
 export function saveThinking(
   mode: ThinkingMode,
   show: boolean,
-  saved: Settings,
+  saved: TerminalSettings,
   configPath: string = defaultConfigPath(),
 ): Promise<void> {
   return saveConfigKeys({ [THINKING_SETTINGS[mode]]: show }, saved, configPath);

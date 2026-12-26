@@ -9,7 +9,8 @@ import type { CompletionItem } from "@scribe/core/completions.ts";
 import { formatDollars, formatTokenCount } from "@scribe/core/format.ts";
 import { cutOffNote, type CutOff } from "@scribe/core/provider/finish.ts";
 import { REASONING_EFFORTS, type ReasoningEffort } from "@scribe/core/provider/types.ts";
-import type { ChatController, ChatItem } from "@scribe/core/chat/controller.ts";
+import type { ChatController } from "@scribe/core/chat/controller.ts";
+import type { TranscriptItem } from "@scribe/core/chat/recorder.ts";
 import { activeCompletion, applyCompletion, type ActiveCompletion } from "@scribe/core/chat/completion.ts";
 import { CopyButton } from "./CopyButton.tsx";
 import { Prose } from "./Prose.tsx";
@@ -160,7 +161,7 @@ function Transcript({
   emptyHint,
 }: {
   chat: ChatController;
-  rows: ChatItem[];
+  rows: TranscriptItem[];
   askIds: Set<string>;
   emptyHint: string | undefined;
 }) {
@@ -208,7 +209,7 @@ function Transcript({
 /** Stable keys: a row's object identity, numbered on first sight. */
 const keys = new WeakMap<object, number>();
 let nextKey = 0;
-function rowKey(row: ChatItem, index: number): string | number {
+function rowKey(row: TranscriptItem, index: number): string | number {
   const target = row.kind === "message" ? row.message : row.kind === "activity" ? row.activity : null;
   if (!target) return `notice-${index}`;
   let key = keys.get(target);
@@ -228,7 +229,7 @@ function Row({
   showThinking,
   streaming,
 }: {
-  row: ChatItem;
+  row: TranscriptItem;
   askIds: Set<string>;
   showThinking: boolean;
   streaming: boolean;

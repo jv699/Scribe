@@ -25,7 +25,7 @@ import { makeCampaignDialog } from "./components/campaign-dialog.ts";
 import { errorFields, log } from "./log.ts";
 import { bunMarkdown } from "./platform/index.ts";
 import { nodeWorkspace } from "./platform/node-workspace.ts";
-import { defaultConfigDir, folderProblem, saveReasoningEffort, saveSettings, saveThinking, type LoadedSettings } from "./platform/settings-file.ts";
+import { defaultConfigDir, folderProblem, saveReasoningEffort, saveSettings, saveThinking, type LoadedSettings, type TerminalSettings } from "./platform/settings-file.ts";
 import { makeBenchScreen } from "./screens/bench.ts";
 import { makeCampaignWorkspaceScreen, sessionChatTitle, type SessionChatHost } from "./screens/campaign-workspace.ts";
 import { makeChatScreen, type ChatScreen } from "./screens/chat.ts";
@@ -71,7 +71,7 @@ function defaultChatModel(settings: Settings): ChatModel {
   };
 }
 
-function withEffort(from: Settings, effort: ReasoningEffort | undefined): Settings {
+function withEffort(from: TerminalSettings, effort: ReasoningEffort | undefined): TerminalSettings {
   const { reasoningEffort: _before, ...rest } = from;
   return effort ? { ...rest, reasoningEffort: effort } : rest;
 }
@@ -79,9 +79,9 @@ function withEffort(from: Settings, effort: ReasoningEffort | undefined): Settin
 export async function startApp(renderer: CliRenderer, options: AppOptions): Promise<App> {
   const { loaded, configDir = defaultConfigDir(), chatModel = defaultChatModel } = options;
   const configPath = join(configDir, "config.json");
-  let settings: Settings = loaded.settings;
+  let settings: TerminalSettings = loaded.settings;
   /** What the config file holds, as far as this run knows: `settings`, less a /thinking whose save failed. */
-  let savedSettings: Settings = settings;
+  let savedSettings: TerminalSettings = settings;
 
   /** The stores for the folders the settings name now: Settings can change them. */
   const workspace = (): ReturnType<typeof nodeWorkspace> => nodeWorkspace(settings, configDir);
@@ -255,6 +255,8 @@ export async function startApp(renderer: CliRenderer, options: AppOptions): Prom
     const ask = makeAskChannel();
     const activeOneshot: ActiveOneshot = { current: null };
     const work = workspace();
+    // Made once per chat, outside loadTurnContext, so it remembers names across turns.
+    const names = makeNames(settings);
     const screen = await makeChatScreen(renderer, {
       ...chatModel(settings),
       effort: reasoningEffort,
@@ -263,7 +265,7 @@ export async function startApp(renderer: CliRenderer, options: AppOptions): Prom
       emptyHint:
         "Plan a one-shot or brainstorm an idea: describe what you have in mind and Scribe will help shape it.\n\n" +
         "Type / for commands (/save keeps the plan, /map draws it) and @ to bring in a saved one-shot or a source.",
-      ...(await oneshotSetup(work, settings, activeOneshot, { ask, names: makeNames(settings), renderMarkdown: bunMarkdown })),
+      loadTurnContext: () => oneshotSetup(work, settings, activeOneshot, { ask, names, renderMarkdown: bunMarkdown }),
       ask,
       completions: oneshotCompletions(work),
       commands: [

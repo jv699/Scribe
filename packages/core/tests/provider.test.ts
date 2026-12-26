@@ -376,10 +376,6 @@ describe("provider client", () => {
     const baseUrl = await startServer("stream");
     process.env["SCRIBE_TEST_KEY"] = "secret-value";
     const settings: Settings = {
-      campaignsDir: "/tmp/x",
-      oneshotsDir: "/tmp/o",
-      sourcesDir: "/tmp/s",
-      benchDir: "/tmp/b",
       baseUrl,
       model: "env-model",
       apiKeyEnv: "SCRIBE_TEST_KEY",

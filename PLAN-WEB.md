@@ -448,8 +448,8 @@ is the reference. The web backend must plan for:
 - **`makeDir` is a no-op** on a record store; nothing in core depends on empty
   folders being listable.
 - **`Workspace.readPromptOverride`** has no meaning on the web; return `null`.
-- **`settingsFromConfig(raw, defaults)`** needs web defaults (fixed logical
-  roots, no `~`).
+- **`settingsFromConfig(raw)`** reads only the settings every host has; the
+  folders are the terminal app's own.
 
 ### Phase 3 status, 2026-12-15
 

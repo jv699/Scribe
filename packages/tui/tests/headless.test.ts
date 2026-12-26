@@ -9,7 +9,7 @@ import type { ChatEvent, ChatMessage, ChatProvider, ToolDefinition } from "@scri
 import { createCampaign, type Campaign } from "@scribe/core/store/campaigns.ts";
 import { openChatLog } from "@scribe/core/store/chat-log.ts";
 import { createSession, listSessions, readSessionNotes } from "@scribe/core/store/sessions.ts";
-import type { Settings } from "@scribe/core/store/settings.ts";
+import type { TerminalSettings } from "../src/platform/settings-file.ts";
 import { installNodePlatform } from "../src/platform/index.ts";
 import { makeNodeFs } from "../src/platform/node-fs.ts";
 
@@ -45,7 +45,7 @@ function scriptedProvider(script: ChatEvent[][]): ChatProvider & {
 }
 
 let dir: string;
-let settings: Settings;
+let settings: TerminalSettings;
 let realConfigDir: string | undefined;
 let stdout: string;
 let stderr: string;

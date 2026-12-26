@@ -287,7 +287,7 @@ describe("chat screen", () => {
         execute: () => "ok",
       },
     ];
-    current = await makeChatScreen(renderer, { provider: errorProvider, tools, chatLog, onBack: () => {} });
+    current = await makeChatScreen(renderer, { provider: errorProvider, loadTurnContext: async () => ({ tools }), chatLog, onBack: () => {} });
     renderer.root.add(current.node);
     current.focus?.();
 
@@ -400,7 +400,7 @@ describe("chat screen", () => {
           execute: async () => (await held, "ok"),
         },
       ];
-      current = await makeChatScreen(renderer, { provider, tools, onBack: () => {} });
+      current = await makeChatScreen(renderer, { provider, loadTurnContext: async () => ({ tools }), onBack: () => {} });
       renderer.root.add(current.node);
       current.focus?.();
       await ask();
@@ -458,7 +458,7 @@ describe("chat screen", () => {
 
     current = await makeChatScreen(renderer, {
       provider: slowToolProvider,
-      tools,
+      loadTurnContext: async () => ({ tools }),
       onBack: () => {
         wentBack = true;
       },
@@ -510,7 +510,7 @@ describe("chat screen", () => {
           return "wrote the notes";
         },
       };
-      const chat = await makeChatScreen(renderer, { provider, tools: [slow], chatLog, onBack: () => {} });
+      const chat = await makeChatScreen(renderer, { provider, loadTurnContext: async () => ({ tools: [slow] }), chatLog, onBack: () => {} });
       renderer.root.add(chat.node);
       chat.focus?.();
       await keys.typeText("plan it");
@@ -632,7 +632,7 @@ describe("chat screen", () => {
 
     current = await makeChatScreen(renderer, {
       provider: captureProvider,
-      systemPrompt: "You are a one-shot planner.",
+      loadTurnContext: async () => ({ systemPrompt: "You are a one-shot planner." }),
       onBack: () => {},
     });
     renderer.root.add(current.node);
@@ -675,8 +675,7 @@ describe("chat screen", () => {
 
     current = await makeChatScreen(renderer, {
       provider: toolProvider,
-      systemPrompt: "You plan.",
-      tools,
+      loadTurnContext: async () => ({ systemPrompt: "You plan.", tools }),
       onBack: () => {},
     });
     renderer.root.add(current.node);
@@ -731,7 +730,7 @@ describe("chat screen", () => {
     async function runTurn(): Promise<string> {
       current = await makeChatScreen(renderer, {
         provider: activityProvider(),
-        tools: stubTools,
+        loadTurnContext: async () => ({ tools: stubTools }),
         onBack: () => {},
       });
       renderer.root.add(current.node);
@@ -773,7 +772,7 @@ describe("chat screen", () => {
           yield { type: "tool_call", toolCall: { index: 0, id: "", name: "", arguments: "}" } };
         },
       };
-      current = await makeChatScreen(renderer, { provider, tools: stubTools, onBack: () => {} });
+      current = await makeChatScreen(renderer, { provider, loadTurnContext: async () => ({ tools: stubTools }), onBack: () => {} });
       renderer.root.add(current.node);
       current.focus?.();
       await keys.typeText("what happened?", 5);
@@ -904,7 +903,7 @@ describe("chat screen", () => {
     ): Promise<string> {
       current = await makeChatScreen(renderer, {
         provider: options.provider ?? thinkingProvider(),
-        tools: options.tools ?? stubTools,
+        loadTurnContext: async () => ({ tools: options.tools ?? stubTools }),
         ...(options.showThinking !== undefined ? { showThinking: options.showThinking } : {}),
         // Stands in for /thinking, without its settings file.
         commands: [{ name: "thinking", description: "", whileBusy: true, run: (chat) => chat.setShowThinking(true) }],
@@ -936,7 +935,6 @@ describe("chat screen", () => {
       let release!: () => void;
       const released = new Promise<void>((resolve) => (release = resolve));
       const frame = await runTurn({
-        tools: [],
         provider: {
           async *streamChat(): AsyncGenerator<ChatEvent> {
             yield { type: "reasoning", delta: "**Reading the room**\n\nThe table wants a heist. " };
@@ -963,7 +961,6 @@ describe("chat screen", () => {
     test("a long headline is cut to the row, never wrapped", async () => {
       const long = "Weighing every possible ending for the haunted toy workshop ".repeat(3);
       const frame = await runTurn({
-        tools: [],
         provider: {
           async *streamChat(): AsyncGenerator<ChatEvent> {
             yield { type: "reasoning", delta: `**${long.trim()}**` };
@@ -1053,8 +1050,7 @@ describe("chat screen", () => {
 
     current = await makeChatScreen(renderer, {
       provider: chattyProvider,
-      systemPrompt: "You plan.",
-      tools,
+      loadTurnContext: async () => ({ systemPrompt: "You plan.", tools }),
       model: "test-model",
       onBack: () => {},
     });
@@ -1173,7 +1169,7 @@ describe("chat screen", () => {
       const channel = makeAskChannel();
       current = await makeChatScreen(renderer, {
         provider: askingProvider(args, replyDelay),
-        tools: resolveTools(["ask_user"], { ask: channel }),
+        loadTurnContext: async () => ({ tools: resolveTools(["ask_user"], { ask: channel }) }),
         ask: channel,
         ...(chatLog ? { chatLog } : {}),
         onBack: () => {
@@ -1211,7 +1207,7 @@ describe("chat screen", () => {
       const channel = makeAskChannel();
       current = await makeChatScreen(renderer, {
         provider: askingProvider(ONE_OF_TWO),
-        tools: resolveTools(["ask_user"], { ask: channel }),
+        loadTurnContext: async () => ({ tools: resolveTools(["ask_user"], { ask: channel }) }),
         ask: channel,
         isInputActive: () => active,
         onStateChange: (state) => states.push(state),

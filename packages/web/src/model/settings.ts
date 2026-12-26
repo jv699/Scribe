@@ -15,19 +15,6 @@ import { hasKey, KEY_REFS, OPENROUTER_KEY_REF } from "./keys.ts";
 
 export const WEB_SETTINGS_FILE = "settings.json";
 
-/**
- * The defaults. The four folder settings mean nothing on the web — the stores
- * are prefixes of the Space, fixed by the backend — but `Settings` requires
- * them, so they hold fixed logical placeholders that are never shown, saved,
- * or used as paths.
- */
-export const WEB_DEFAULTS: Settings = Object.freeze({
-  campaignsDir: "campaigns",
-  oneshotsDir: "oneshots",
-  sourcesDir: "sources",
-  benchDir: "bench",
-});
-
 /** The settings the web app uses, and the only keys it writes. */
 export const WEB_SETTING_KEYS = [
   "baseUrl",
@@ -51,8 +38,8 @@ export interface LoadedWebSettings {
 
 /** The web keys of `raw`, well-typed, with `apiKeyEnv` dropped unless it is one of the web's key references. */
 function webSettingsFrom(raw: Record<string, unknown>): Settings {
-  const all = settingsFromConfig(raw, WEB_DEFAULTS);
-  const settings: Settings = { ...WEB_DEFAULTS };
+  const all = settingsFromConfig(raw);
+  const settings: Settings = {};
   for (const key of WEB_SETTING_KEYS) {
     if (all[key] !== undefined) (settings as unknown as Record<string, unknown>)[key] = all[key];
   }
@@ -68,9 +55,9 @@ function webSettingsFrom(raw: Record<string, unknown>): Settings {
  */
 export async function loadWebSettings(workspace: Workspace): Promise<LoadedWebSettings> {
   const file = await workspace.config.readText(WEB_SETTINGS_FILE);
-  if (!file) return { settings: { ...WEB_DEFAULTS }, version: null };
+  if (!file) return { settings: {}, version: null };
   const raw = parseConfigObject(file.text);
-  return { settings: raw ? webSettingsFrom(raw) : { ...WEB_DEFAULTS }, version: file.version };
+  return { settings: webSettingsFrom(raw ?? {}), version: file.version };
 }
 
 function applyPatch(settings: Settings, patch: WebSettingsPatch): Settings {

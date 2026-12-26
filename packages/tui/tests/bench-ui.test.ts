@@ -10,7 +10,7 @@ import type { ChatProvider } from "@scribe/core/provider/types.ts";
 import { makeBenchScreen, type BenchScreenOptions } from "../src/screens/bench.ts";
 import { makeRunPane } from "../src/screens/bench-views.ts";
 import type { Screen } from "../src/screens/screen.ts";
-import type { Settings } from "@scribe/core/store/settings.ts";
+import type { TerminalSettings } from "../src/platform/settings-file.ts";
 import { RGBA } from "@opentui/core";
 import { theme } from "../src/theme.ts";
 import { setupRenderer, wait, type RendererHarness } from "./helpers/renderer.ts";
@@ -25,7 +25,7 @@ let captureCharFrame: RendererHarness["captureCharFrame"];
 let cellAt: RendererHarness["cellAt"];
 let renderOnce: RendererHarness["renderOnce"];
 let dir: string;
-let settings: Settings;
+let settings: TerminalSettings;
 let screen: Screen | null = null;
 let realConfigDir: string | undefined;
 

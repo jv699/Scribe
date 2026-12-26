@@ -18,7 +18,7 @@ import { makeSessionChats } from "../src/screens/session-chats.ts";
 import { makeChatScreen } from "../src/screens/chat.ts";
 import { startApp, type App, type AppOptions } from "../src/app.ts";
 import type { LoadedSettings } from "../src/platform/settings-file.ts";
-import type { Settings } from "@scribe/core/store/settings.ts";
+import type { TerminalSettings } from "../src/platform/settings-file.ts";
 import type { ChatProvider } from "@scribe/core/provider/types.ts";
 import { createCampaign, listCampaigns, loadCampaign, type Campaign } from "@scribe/core/store/campaigns.ts";
 import { createSession, setSessionStatus } from "@scribe/core/store/sessions.ts";
@@ -34,7 +34,7 @@ import { makeNodeFs, type NodeFs } from "../src/platform/node-fs.ts";
 
 /** This test's scratch folder; nothing outside it is touched. */
 let home: string;
-let settings: Settings;
+let settings: TerminalSettings;
 let campaignsDir: string;
 /** The campaigns store, rooted at `campaignsDir`. */
 let fs: NodeFs;
@@ -1310,6 +1310,32 @@ describe("the app", () => {
     await wait(900);
     keys.pressKey("ESCAPE");
     expect(await frame(80)).toContain("ScribeBench");
+  });
+
+  test("instructions edited while the Drafting Table is open count from the next message", async () => {
+    const prompts: string[] = [];
+    await restart({}, {
+      chatModel: () => ({
+        provider: {
+          async *streamChat(messages) {
+            prompts.push(messages[0]?.content ?? "");
+            yield { type: "text", delta: `Reply ${prompts.length}.` };
+          },
+        },
+        model: "test-model",
+        modelInfo: Promise.resolve(undefined),
+      }),
+    });
+    await click("Drafting Table");
+    await keys.typeText("a heist", 1);
+    keys.pressEnter();
+    expect(await frame()).toContain("Reply 1.");
+    await mkdir(join(home, "config"), { recursive: true });
+    await writeFile(join(home, "config", "oneshot-instructions.md"), "Always include a goose.");
+    await keys.typeText("another", 1);
+    keys.pressEnter();
+    expect(await frame()).toContain("Reply 2.");
+    expect(prompts.map((prompt) => prompt.includes("Always include a goose."))).toEqual([false, true]);
   });
 
   test("a session's conversation is kept, so leaving it doesn't say otherwise", async () => {

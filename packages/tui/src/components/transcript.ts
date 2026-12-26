@@ -12,6 +12,7 @@ import { makeAccentPanel } from "./ui.ts";
 import { makeShimmerText, type ShimmerText } from "./shimmer-text.ts";
 import { ASK_USER_TOOL_NAME, parseAskResult } from "@scribe/core/agent/ask.ts";
 import { toolCallIds } from "@scribe/core/agent/loop.ts";
+import type { TranscriptItem } from "@scribe/core/chat/recorder.ts";
 import { cutOffNote } from "@scribe/core/provider/finish.ts";
 import type { ChatMessage } from "@scribe/core/provider/types.ts";
 
@@ -22,9 +23,9 @@ export interface TranscriptOptions {
   showReasoning?: boolean;
 }
 
-export interface TranscriptActivity {
-  /** `endedAt` lets a replayed activity keep its real duration. */
-  finish(endedAt?: number): void;
+/** The row of an activity that is going on. */
+interface ActivityRow {
+  finish(endedAt: number): void;
   /**
    * The model's reasoning so far (the whole text each time, not a delta). The
    * row shows its headline (`reasoningHeadline`), dimmed after the label, and
@@ -140,11 +141,12 @@ export function reasoningTail(text: string, width: number, rows: number = REASON
 
 export interface Transcript {
   node: BoxRenderable;
-  sync(messages: readonly ChatMessage[]): void;
-  /** Groups consecutive activities until a message or notice arrives. UI-only. */
-  /** `startedAt` lets a replay (e.g. a ScribeBench run opened mid-way) show true durations. */
-  beginActivity(present: string, past: string, startedAt?: number): TranscriptActivity;
-  addNotice(text: string, tone?: "muted" | "danger"): void;
+  /**
+   * Show these rows, all of them each time (a `TranscriptRecorder`'s): the ones
+   * already up are kept and brought up to date. Consecutive activities share a
+   * block until a message or notice arrives.
+   */
+  show(rows: readonly TranscriptItem[]): void;
   /** Show or hide every activity's reasoning, earlier ones included. */
   setShowReasoning(show: boolean): void;
   reset(): void;
@@ -262,12 +264,12 @@ export function makeTranscript(renderer: CliRenderer, options: TranscriptOptions
     entries.splice(index, 1);
   }
 
-  function pin(pinned: BoxRenderable): void {
-    entries.push({ kind: "pinned", node: pinned });
-    node.add(pinned);
+  function pin(row: BoxRenderable): void {
+    entries.push({ kind: "pinned", node: row });
+    node.add(row);
   }
 
-  function beginActivity(present: string, past: string, startedAt: number = Date.now()): TranscriptActivity {
+  function beginActivity(present: string, past: string, startedAt: number): ActivityRow {
     if (!openGroup) {
       const { node: blockNode, body } = makeQuietBlock();
       openGroup = body;
@@ -331,7 +333,7 @@ export function makeTranscript(renderer: CliRenderer, options: TranscriptOptions
     reasoningViews.add(paint);
 
     return {
-      finish(endedAt: number = Date.now()): void {
+      finish(endedAt): void {
         if (settled) return;
         settled = true;
         liveShimmers.delete(shimmer);
@@ -339,8 +341,8 @@ export function makeTranscript(renderer: CliRenderer, options: TranscriptOptions
         shimmer.stop(label);
         paint();
       },
-      setReasoning(text: string): void {
-        // A replay re-sends the whole text on every refresh.
+      setReasoning(text): void {
+        // `show` sends the whole text every time.
         if (activityNode.isDestroyed || text === reasoningText) return;
         reasoningText = text;
         title = readHeadline(text);
@@ -366,11 +368,7 @@ export function makeTranscript(renderer: CliRenderer, options: TranscriptOptions
     for (const paint of reasoningViews) paint();
   }
 
-  /** Suppresses duplicate notices only while the matching notice remains last. */
-  let lastNotice: { text: string; node: BoxRenderable } | null = null;
-
-  function addNotice(text: string, tone: "muted" | "danger" = "muted"): void {
-    if (lastNotice?.text === text && entries[entries.length - 1]?.node === lastNotice.node) return;
+  function addNotice(text: string, tone: "muted" | "danger"): void {
     openGroup = null;
     const { node: blockNode, body } = makeQuietBlock();
     body.add(
@@ -380,12 +378,12 @@ export function makeTranscript(renderer: CliRenderer, options: TranscriptOptions
       }),
     );
     pin(blockNode);
-    lastNotice = { text, node: blockNode };
   }
 
   function reset(): void {
     openGroup = null;
-    lastNotice = null;
+    pinned.clear();
+    live.clear();
     for (const shimmer of liveShimmers) shimmer.stop();
     liveShimmers.clear();
     reasoningViews.clear();
@@ -438,5 +436,43 @@ export function makeTranscript(renderer: CliRenderer, options: TranscriptOptions
     }
   }
 
-  return { node, sync, beginActivity, addNotice, setShowReasoning, reset };
+  /** The notices and activities that have a row, and those rows while they can still change. */
+  const pinned = new Set<TranscriptItem>();
+  const live = new Map<TranscriptItem, ActivityRow>();
+
+  function show(rows: readonly TranscriptItem[]): void {
+    const shown = new Set(rows);
+    for (const [item, row] of live) {
+      if (shown.has(item)) continue;
+      row.remove();
+      live.delete(item);
+      pinned.delete(item);
+    }
+    // Settled rows never go one by one: the conversation was cleared or reloaded.
+    if (rows.length === 0 || [...pinned].some((item) => !shown.has(item))) reset();
+    const messages: ChatMessage[] = [];
+    for (const item of rows) {
+      if (item.kind === "message") {
+        messages.push(item.message);
+        continue;
+      }
+      if (!pinned.has(item)) {
+        pinned.add(item);
+        // Rows append at the end, so the messages above this one go in first.
+        sync(messages);
+        if (item.kind === "notice") addNotice(item.text, item.tone);
+        else live.set(item, beginActivity(item.activity.present, item.activity.past, item.activity.startedAt));
+      }
+      const row = live.get(item);
+      if (item.kind === "notice" || !row) continue;
+      row.setReasoning(item.activity.reasoning);
+      if (item.activity.endedAt !== undefined) {
+        row.finish(item.activity.endedAt);
+        live.delete(item);
+      }
+    }
+    sync(messages);
+  }
+
+  return { node, show, setShowReasoning, reset };
 }

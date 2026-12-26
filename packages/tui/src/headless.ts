@@ -22,7 +22,7 @@ import type { ChatMessage, ChatProvider, UsageInfo } from "@scribe/core/provider
 import { listCampaigns, type Campaign } from "@scribe/core/store/campaigns.ts";
 import { listSessions, type Session } from "@scribe/core/store/sessions.ts";
 import type { Settings } from "@scribe/core/store/settings.ts";
-import { abbreviateHome, defaultConfigPath, type ConfigStatus } from "./platform/settings-file.ts";
+import { abbreviateHome, defaultConfigPath, type ConfigStatus, type TerminalSettings } from "./platform/settings-file.ts";
 
 export interface PrintRequest {
   /** The prompt argument; null when there was none. */
@@ -35,7 +35,7 @@ export interface PrintRequest {
 }
 
 export interface PrintDeps {
-  settings: Settings;
+  settings: TerminalSettings;
   /** How the settings were loaded; anything but "loaded" means the user never chose them. Default "loaded". */
   configStatus?: ConfigStatus;
   /** Why the config's API key setting had to be ignored, if it was. */

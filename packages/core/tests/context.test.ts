@@ -30,8 +30,7 @@ async function writeConfigFile(name: string, content: string): Promise<string> {
 }
 
 beforeEach(async () => {
-  // The folders are the workspace's business; the prompts read only the overrides from settings.
-  settings = { campaignsDir: "/unused", oneshotsDir: "/unused", sourcesDir: "/unused", benchDir: "/unused" };
+  settings = {};
 
   campaign = {
     name: "Curse of Strahd",

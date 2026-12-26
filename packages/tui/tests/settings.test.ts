@@ -7,7 +7,7 @@ import { setupRenderer, wait } from "./helpers/renderer.ts";
 import { looksLikeApiKey } from "@scribe/core/provider/check.ts";
 import { HELP, HELP_WIDTH, makeSettingsScreen } from "../src/screens/settings.ts";
 import type { Screen } from "../src/screens/screen.ts";
-import type { Settings } from "@scribe/core/store/settings.ts";
+import type { TerminalSettings } from "../src/platform/settings-file.ts";
 import { installNodePlatform } from "../src/platform/index.ts";
 
 // The terminal app's keys and log, as src/index.ts installs them.
@@ -18,7 +18,7 @@ let captureCharFrame: () => string;
 let renderOnce: () => Promise<void>;
 let keys: ReturnType<typeof createMockKeys>;
 let current: Screen | null = null;
-let saved: Settings | null = null;
+let saved: TerminalSettings | null = null;
 let wentBack = false;
 /** The "Show thinking" toggles, between the last text field and Save. */
 const TOGGLES = 3;
@@ -38,12 +38,12 @@ afterEach(() => {
 
 /** Fixtures may leave out the bench folder; it gets the real default. */
 async function open(
-  partial: Omit<Settings, "benchDir"> & { benchDir?: string },
-  onSaved: (next: Settings) => void | Promise<void> = (next) => {
+  partial: Omit<TerminalSettings, "benchDir"> & { benchDir?: string },
+  onSaved: (next: TerminalSettings) => void | Promise<void> = (next) => {
     saved = next;
   },
 ): Promise<void> {
-  const settings: Settings = { benchDir: join(homedir(), "Scribe", "Bench"), ...partial };
+  const settings: TerminalSettings = { benchDir: join(homedir(), "Scribe", "Bench"), ...partial };
   current = await makeSettingsScreen(renderer, {
     settings,
     onSaved,

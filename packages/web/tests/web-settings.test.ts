@@ -10,7 +10,6 @@ import {
   providerProblem,
   providerReady,
   updateWebSettings,
-  WEB_DEFAULTS,
   WEB_SETTINGS_FILE,
 } from "../src/model/settings.ts";
 
@@ -27,7 +26,7 @@ describe("web settings", () => {
   test("no file means the defaults, with placeholder folders and no ~", async () => {
     const workspace = makeMemoryWorkspace();
     const { settings, version } = await loadWebSettings(workspace);
-    expect(settings).toEqual(WEB_DEFAULTS);
+    expect(settings).toEqual({});
     expect(version).toBeNull();
     expect(JSON.stringify(settings)).not.toContain("~");
   });
@@ -63,7 +62,7 @@ describe("web settings", () => {
   test("a hand-broken file reads as the defaults, and the next save replaces it", async () => {
     const workspace = makeMemoryWorkspace();
     await workspace.config.writeText(WEB_SETTINGS_FILE, "{ not json");
-    expect((await loadWebSettings(workspace)).settings).toEqual(WEB_DEFAULTS);
+    expect((await loadWebSettings(workspace)).settings).toEqual({});
     await updateWebSettings(workspace, { model: "m" });
     expect(await savedFile(workspace)).toEqual({ model: "m" });
   });
@@ -74,7 +73,7 @@ describe("web settings", () => {
       WEB_SETTINGS_FILE,
       JSON.stringify({ model: 3, apiKeyEnv: "sk-or-v1-pasted-by-hand", campaignsDir: "/elsewhere", reasoningEffort: "max", baseUrl: "https://x/v1" }),
     );
-    expect((await loadWebSettings(workspace)).settings).toEqual({ ...WEB_DEFAULTS, baseUrl: "https://x/v1" });
+    expect((await loadWebSettings(workspace)).settings).toEqual({ baseUrl: "https://x/v1" });
   });
 
   test("a patch can't put a key where a key reference goes", async () => {
@@ -182,19 +181,19 @@ describe("the account's settings in use", () => {
 
 describe("whether a chat can run", () => {
   test("needs a base URL and a model", () => {
-    expect(providerProblem(WEB_DEFAULTS)).toBe("Choose a model first.");
-    expect(providerReady({ ...WEB_DEFAULTS, baseUrl: "http://127.0.0.1:11434/v1", model: "llama3" })).toBe(true);
-    expect(providerProblem({ ...WEB_DEFAULTS, baseUrl: "127.0.0.1:11434", model: "llama3" })).toContain("http");
+    expect(providerProblem({})).toBe("Choose a model first.");
+    expect(providerReady({ baseUrl: "http://127.0.0.1:11434/v1", model: "llama3" })).toBe(true);
+    expect(providerProblem({ baseUrl: "127.0.0.1:11434", model: "llama3" })).toContain("http");
   });
 
   test("needs the referenced key in memory, and says which", () => {
     setKeySource(webKeySource);
-    const openrouter = { ...WEB_DEFAULTS, baseUrl: OPENROUTER_BASE_URL, model: "m", apiKeyEnv: OPENROUTER_KEY_REF };
+    const openrouter = { baseUrl: OPENROUTER_BASE_URL, model: "m", apiKeyEnv: OPENROUTER_KEY_REF };
     expect(providerProblem(openrouter)).toContain("Connect OpenRouter");
     setKey(OPENROUTER_KEY_REF, "k", OPENROUTER_BASE_URL);
     expect(providerReady(openrouter)).toBe(true);
 
-    const pasted = { ...WEB_DEFAULTS, baseUrl: "https://other/v1", model: "m", apiKeyEnv: PASTED_KEY_REF };
+    const pasted = { baseUrl: "https://other/v1", model: "m", apiKeyEnv: PASTED_KEY_REF };
     expect(providerProblem(pasted)).toContain("Enter the API key again");
     setKey(PASTED_KEY_REF, "k2", "https://other/v1");
     expect(providerReady(pasted)).toBe(true);
