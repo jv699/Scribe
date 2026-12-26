@@ -1083,6 +1083,23 @@ describe("clicking a button", () => {
     expect(exits).toBe(1);
   });
 
+  test("a dialog takes the keyboard back from a screen that took it, before it acts on a key", async () => {
+    let confirmed = 0;
+    const beneath = new BoxRenderable(renderer, { focusable: true });
+    renderer.root.add(beneath);
+    showConfirmDialog(renderer, { title: "Really?", confirmLabel: "Yes", onConfirm: () => confirmed++ });
+    await keys.pressKeys(["TAB"], 10);
+    const yes = renderer.currentFocusedRenderable;
+    beneath.focus();
+    keys.pressEnter();
+    await wait(10);
+    expect(confirmed).toBe(0);
+    expect(renderer.currentFocusedRenderable).toBe(yes);
+    keys.pressEnter();
+    await wait(10);
+    expect(confirmed).toBe(1);
+  });
+
   test("leaves the keyboard with the question it opened", async () => {
     let clicks = 0;
     let deleted = 0;

@@ -1,4 +1,4 @@
-import { BoxRenderable, type CliRenderer, type KeyEvent, type Renderable } from "@opentui/core";
+import { BoxRenderable, RenderableEvents, type CliRenderer, type KeyEvent, type Renderable } from "@opentui/core";
 import { makeDialog } from "./dialog.ts";
 import { BUTTON_GAP, makeButton, tabWalk } from "./ui.ts";
 
@@ -26,6 +26,8 @@ export function makeActionDialog(renderer: CliRenderer, options: ActionDialogOpt
   const buttonRow = new BoxRenderable(renderer, { flexDirection: "row" });
   const buttons: Renderable[] = [];
   let buttonRowAdded = false;
+  /** The button that has the focus, or had it before something beneath took it. */
+  let chosen: Renderable | null = null;
 
   function addButton(label: string, variant: "primary" | "ghost", action: () => void): Renderable {
     if (!buttonRowAdded) {
@@ -36,6 +38,7 @@ export function makeActionDialog(renderer: CliRenderer, options: ActionDialogOpt
     if (buttons.length > 0) buttonRow.add(new BoxRenderable(renderer, { width: BUTTON_GAP }));
     buttonRow.add(button);
     buttons.push(button);
+    button.on(RenderableEvents.FOCUSED, () => (chosen = button));
     if (buttons.length === 1) button.focus();
     return button;
   }
@@ -43,9 +46,18 @@ export function makeActionDialog(renderer: CliRenderer, options: ActionDialogOpt
   const onKeypress = (key: KeyEvent): void => {
     if (key.name === "c" && key.ctrl) return;
     key.stopPropagation();
-    if (key.name === "escape") close();
-    // The focused button is after the listeners that mustn't hear the key, so it gets it from here.
-    else if (!tabWalk(renderer, buttons, key)) buttons.find((button) => button.focused)?.onKeyDown?.(key);
+    if (key.name === "escape") {
+      close();
+      return;
+    }
+    // A screen beneath can take the focus by itself: one that finishes loading, or has a question.
+    // The key then only brings it back, since no button showed as chosen.
+    if (!chosen?.focused) {
+      chosen?.focus();
+      return;
+    }
+    // The button is after the listeners that mustn't hear the key, so it gets it from here.
+    if (!tabWalk(renderer, buttons, key)) chosen.onKeyDown?.(key);
   };
 
   let closed = false;
