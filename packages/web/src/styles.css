@@ -154,6 +154,8 @@ button.quiet:focus-visible { outline-offset: -2px; }
 @media (hover: none) {
   .spot:not(.fire) .tag { opacity: 1; max-width: 9rem; }
   .spot.outer .tag { bottom: calc(100% + 2.2rem); }
+  /* A tap leaves :hover on, and whoever tapped the fire has already stoked it. */
+  .spot.fire:not(:focus-visible) .tag { opacity: 0; }
 }
 .previously { box-sizing: border-box; width: min(38rem, 100% - 1rem); max-width: none; max-height: calc(100dvh - 2rem); padding: 0; border: 0; background: transparent; }
 .previously::backdrop { background: var(--scrim); }
