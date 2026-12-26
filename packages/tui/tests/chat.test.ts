@@ -314,6 +314,107 @@ describe("chat screen", () => {
     expect(wentBack).toBe(true);
   });
 
+  describe("Escape while Scribe is replying", () => {
+    let release: () => void;
+    let held: Promise<void>;
+    /** Writes, then waits for `release` or for its request to be aborted. */
+    const slow: ChatProvider = {
+      async *streamChat(_messages, options) {
+        yield { type: "text", delta: "Once upon a" };
+        await Promise.race([
+          held,
+          new Promise((_, reject) => options?.signal?.addEventListener("abort", () => reject(options.signal?.reason))),
+        ]);
+        yield { type: "text", delta: " time." };
+      },
+    };
+    const escape = async (): Promise<string> => {
+      keys.pressKey("ESCAPE");
+      await wait(60);
+      await renderOnce();
+      return captureCharFrame();
+    };
+    beforeEach(() => {
+      held = new Promise((resolve) => (release = resolve));
+    });
+
+    async function ask(): Promise<string> {
+      await keys.typeText("a story", 2);
+      keys.pressEnter();
+      await wait(40);
+      await renderOnce();
+      return captureCharFrame();
+    }
+
+    test("interrupts on the second press and stays; then it goes back again", async () => {
+      await open(slow);
+      expect(await ask()).toContain("Esc twice to interrupt");
+      let frame = await escape();
+      expect(frame).toContain("Press Escape again to interrupt");
+      expect(frame).not.toContain("Interrupted.");
+      frame = await escape();
+      expect(frame).toContain("Once upon a");
+      expect(frame).toContain("Interrupted. What should Scribe do next?");
+      expect(frame).toContain("Esc twice to go back");
+      expect(wentBack).toBe(false);
+
+      // This conversation has no log, so leaving it still says so.
+      expect(await escape()).toContain("Press Escape again to leave it.");
+      await escape();
+      expect(wentBack).toBe(true);
+    });
+
+    test("a reply that ends between the two presses doesn't turn the second into leaving", async () => {
+      await open(slow);
+      await ask();
+      await escape();
+      release();
+      await wait(30);
+      await renderOnce();
+      expect(captureCharFrame()).not.toContain("again to interrupt");
+      const frame = await escape();
+      expect(frame).toContain("Once upon a time.");
+      expect(frame).not.toContain("Interrupted.");
+      expect(frame).not.toContain("Press Escape again");
+      expect(wentBack).toBe(false);
+    });
+
+    test("another key cancels the first press", async () => {
+      await open(slow);
+      await ask();
+      await escape();
+      await keys.typeText("x", 1);
+      expect(await escape()).toContain("Press Escape again to interrupt");
+      expect(captureCharFrame()).not.toContain("Interrupted.");
+    });
+
+    test("says it is stopping while a tool that was running finishes", async () => {
+      const provider: ChatProvider = {
+        async *streamChat() {
+          yield { type: "tool_call", toolCall: { index: 0, id: "c1", name: "echo", arguments: "{}" } };
+        },
+      };
+      const tools: AgentTool[] = [
+        {
+          definition: { type: "function", function: { name: "echo", description: "echo", parameters: { type: "object", properties: {} } } },
+          execute: async () => (await held, "ok"),
+        },
+      ];
+      current = await makeChatScreen(renderer, { provider, tools, onBack: () => {} });
+      renderer.root.add(current.node);
+      current.focus?.();
+      await ask();
+      await escape();
+      expect(await escape()).toContain("Stopping…");
+      release();
+      await wait(30);
+      await renderOnce();
+      const frame = captureCharFrame();
+      expect(frame).toContain("Interrupted. What should Scribe do next?");
+      expect(frame).not.toContain("Stopping…");
+    });
+  });
+
   test("updates the Drafting Table title in place", async () => {
     const screen = await makeChatScreen(renderer, { provider: okProvider, onBack: () => {} });
     current = screen;
@@ -369,9 +470,8 @@ describe("chat screen", () => {
     keys.pressEnter();
     await wait(60); // still mid-turn
 
-    keys.pressKey("ESCAPE");
-    await wait(30);
-    keys.pressKey("ESCAPE");
+    await keys.typeText("/back", 5);
+    keys.pressEnter();
     await wait(30);
     expect(wentBack).toBe(true);
     // Navigation owners dispose after handling the request; the chat no

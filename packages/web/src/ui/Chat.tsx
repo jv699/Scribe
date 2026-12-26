@@ -322,6 +322,9 @@ const ActivityRow = memo(function ActivityRow({
   );
 });
 
+/** How soon the second Escape must follow the first to interrupt a reply, as in the terminal app. */
+const DOUBLE_PRESS_MS = 750;
+
 function Prompt({ chat }: { chat: ChatController }) {
   const input = useRef<HTMLTextAreaElement>(null);
   const [cursor, setCursor] = useState(0);
@@ -352,6 +355,14 @@ function Prompt({ chat }: { chat: ChatController }) {
   }, [activeKey]);
 
   useEffect(() => input.current?.focus(), []);
+
+  /** Escape was pressed once while Scribe was replying. */
+  const [escaped, setEscaped] = useState(false);
+  useEffect(() => {
+    if (!escaped) return;
+    const timer = setTimeout(() => setEscaped(false), DOUBLE_PRESS_MS);
+    return () => clearTimeout(timer);
+  }, [escaped]);
 
   const pick = (item: CompletionItem, completion: ActiveCompletion) => {
     const next = applyCompletion(chat.draft, completion, item);
@@ -387,6 +398,13 @@ function Prompt({ chat }: { chat: ChatController }) {
         return;
       }
     }
+    // A held key isn't a second press, and Escape may belong to an input method.
+    if (event.key === "Escape" && !event.repeat && !event.nativeEvent.isComposing) {
+      setEscaped(!escaped && chat.interruptible);
+      if (escaped) chat.interrupt();
+      return;
+    }
+    if (escaped && !event.repeat) setEscaped(false);
     if (event.key === "ArrowUp" && chat.draft === "" && chat.queued.length > 0) {
       event.preventDefault();
       chat.editQueue();
@@ -432,7 +450,26 @@ function Prompt({ chat }: { chat: ChatController }) {
         onKeyDown={onKeyDown}
         rows={3}
       />
-      <p className="hint">Enter sends · Shift+Enter for a new line</p>
+      <div className="prompt-foot">
+        <p className="hint">
+          {escaped && chat.interruptible
+            ? "Press Escape again to interrupt"
+            : `Enter sends · Shift+Enter for a new line${chat.interruptible ? " · Esc twice to interrupt" : ""}`}
+        </p>
+        {(chat.interruptible || chat.stopping) && (
+          <button
+            type="button"
+            className="ghost"
+            disabled={chat.stopping}
+            onClick={() => {
+              chat.interrupt();
+              input.current?.focus();
+            }}
+          >
+            {chat.stopping ? "Stopping…" : "Stop"}
+          </button>
+        )}
+      </div>
     </div>
   );
 }

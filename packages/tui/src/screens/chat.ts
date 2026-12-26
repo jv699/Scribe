@@ -23,6 +23,9 @@ import type { Screen } from "./screen.ts";
 const DOUBLE_PRESS_MS = 750;
 const QUIT_HINT = "Press Ctrl+C again to quit";
 const BACK_HINT = "Press Escape again to go back";
+const INTERRUPT_HINT = "Press Escape again to interrupt";
+/** While a tool that was already running finishes. */
+const STOPPING_HINT = "Stopping…";
 /** For a conversation with no log. It takes longer to read, so the second press gets longer too. */
 const LOSE_HINT = "This conversation isn't saved. Press Escape again to leave it.";
 const LOSE_PRESS_MS = 2500;
@@ -326,16 +329,24 @@ export async function makeChatScreen(renderer: CliRenderer, options: ChatScreenO
     }
     updateQuestion();
     updateDialog();
+    prompt.setEscape(chat.interruptible ? "interrupt" : "go back");
+    // The press it asks for would do nothing once the reply has ended.
+    if (pendingShortcut === null || (pendingShortcut === "interrupt" && !chat.interruptible)) showRestingHint();
   }
+
+  /** The hint while no second press is awaited. */
+  function showRestingHint(): void {
+    prompt.setHint(chat.stopping ? STOPPING_HINT : undefined);
+  }
+
+  let pendingShortcut: "quit" | "back" | "interrupt" | null = null;
+  let shortcutDeadline = 0;
+  let shortcutTimer: ReturnType<typeof setTimeout> | undefined;
 
   chat.subscribe(update);
   // What there is before anything happens: a saved effort shows from the start.
   update();
   await chat.start();
-
-  let pendingShortcut: "quit" | "back" | null = null;
-  let shortcutDeadline = 0;
-  let shortcutTimer: ReturnType<typeof setTimeout> | undefined;
 
   function disarmShortcut(): void {
     pendingShortcut = null;
@@ -344,10 +355,10 @@ export async function makeChatScreen(renderer: CliRenderer, options: ChatScreenO
       clearTimeout(shortcutTimer);
       shortcutTimer = undefined;
     }
-    prompt.setHint();
+    showRestingHint();
   }
 
-  function armShortcut(shortcut: "quit" | "back", hint: string, forMs = DOUBLE_PRESS_MS): void {
+  function armShortcut(shortcut: "quit" | "back" | "interrupt", hint: string, forMs = DOUBLE_PRESS_MS): void {
     disarmShortcut();
     pendingShortcut = shortcut;
     prompt.setHint(hint);
@@ -356,7 +367,7 @@ export async function makeChatScreen(renderer: CliRenderer, options: ChatScreenO
       shortcutTimer = undefined;
       pendingShortcut = null;
       shortcutDeadline = 0;
-      if (!disposed) prompt.setHint();
+      if (!disposed) showRestingHint();
     }, forMs);
   }
 
@@ -373,11 +384,22 @@ export async function makeChatScreen(renderer: CliRenderer, options: ChatScreenO
     return "handled";
   }
 
-  function handleBack(): void {
+  /** Escape stops the reply while there is one, and leaves the chat when there isn't. */
+  function handleEscape(): void {
     const now = Date.now();
+    // Also when the reply has ended since the first press: this one wasn't meant to leave the chat.
+    if (pendingShortcut === "interrupt" && shortcutDeadline > now) {
+      disarmShortcut();
+      chat.interrupt();
+      return;
+    }
     if (pendingShortcut === "back" && shortcutDeadline > now) {
       disarmShortcut();
       options.onBack();
+      return;
+    }
+    if (chat.interruptible) {
+      armShortcut("interrupt", INTERRUPT_HINT);
       return;
     }
     if (!options.chatLog && chat.messages.length > 0) armShortcut("back", LOSE_HINT, LOSE_PRESS_MS);
@@ -424,7 +446,7 @@ export async function makeChatScreen(renderer: CliRenderer, options: ChatScreenO
       key.preventDefault();
       // A held key is not a deliberate second press when the terminal reports repeats.
       if (key.eventType === "repeat" || key.repeated) return;
-      handleBack();
+      handleEscape();
       return;
     }
 

@@ -114,6 +114,9 @@ const CHANGED_ELSEWHERE =
   "This conversation was changed somewhere else (another window, tab or device), so what was said here since isn't saved. " +
   "Copy anything you want to keep, then type /reload to see it as it is now.";
 
+/** Below a reply the user interrupted. */
+export const INTERRUPTED = "Interrupted. What should Scribe do next?";
+
 function draftHere(): ChatDraft {
   let text = "";
   return { get: () => text, set: (next) => void (text = next) };
@@ -152,6 +155,10 @@ export class ChatController {
   private busy = false;
   private preparingPrompt = false;
   private disposed = false;
+  /** There is a turn to interrupt: not once it is over and only being saved. */
+  private running = false;
+  /** The turn was interrupted, and ends once the tool it is running, if any, returns. */
+  stopping = false;
   private live: Activity | null = null;
   private thinking = false;
   private answerQuestion: ((answer: AskAnswer | null) => void) | null = null;
@@ -221,6 +228,8 @@ export class ChatController {
 
   private endTurn(): void {
     this.busy = false;
+    this.running = false;
+    this.stopping = false;
     if (this.nextModel) this.setModel(this.nextModel);
   }
 
@@ -368,6 +377,27 @@ export class ChatController {
     }
     if (this.changedElsewhere) this.sayChangedElsewhere();
     else void this.submit(text, "prompt");
+  }
+
+  /** Whether `interrupt` would stop something now. */
+  get interruptible(): boolean {
+    return this.running && !this.stopping && !this.disposed && this.ended === null;
+  }
+
+  /**
+   * Stop the turn in flight and stay in the chat. What it has done is kept and
+   * saved; a tool already running finishes, and nothing after it runs. What
+   * was queued comes back to the prompt, since it was written for a reply that
+   * won't come. What is sent from here on goes out once the turn has ended.
+   */
+  interrupt(): void {
+    if (!this.interruptible) return;
+    this.stopping = true;
+    this.editQueue();
+    // Before the question goes, so the turn doesn't carry on without an answer.
+    this.abort?.abort(new Error(INTERRUPTED));
+    this.answer(null);
+    this.changed();
   }
 
   /** Up on an empty prompt: queued messages come back for editing. Returns whether it took any. */
@@ -653,6 +683,7 @@ export class ChatController {
 
   private async runTurn(text: string, origin: "prompt" | "command" | "queue"): Promise<void> {
     this.busy = true;
+    this.running = true;
     this.preparingPrompt = origin === "prompt";
     const sent = this.draft;
     this.setState("working");
@@ -663,8 +694,10 @@ export class ChatController {
     try {
       turnContext = (await this.options.loadTurnContext?.()) ?? {};
       if (this.ended !== null) throw new Error(this.ended);
+      if (this.stopping) throw new Error(INTERRUPTED);
     } catch (error) {
-      log("chat.turn-end", { outcome: "not-prepared", ms: since(started), ...errorFields(error) });
+      const interrupted = this.stopping && this.ended === null;
+      log("chat.turn-end", { outcome: interrupted ? "interrupted" : "not-prepared", ms: since(started), ...(!interrupted && errorFields(error)) });
       this.preparingPrompt = false;
       this.endTurn();
       if (this.disposed) return;
@@ -673,12 +706,13 @@ export class ChatController {
       const rest = this.takeQueue();
       if (origin === "queue") this.restoreToPrompt(rest === null ? text : `${text}\n\n${rest}`);
       else if (rest !== null) this.restoreToPrompt(rest, origin === "prompt");
-      this.notice(`Couldn't prepare this turn: ${errorMessage(error)}`, "danger");
+      if (interrupted) this.notice(INTERRUPTED);
+      else this.notice(`Couldn't prepare this turn: ${errorMessage(error)}`, "danger");
       return;
     }
     this.preparingPrompt = false;
     if (this.disposed) {
-      this.busy = false;
+      this.endTurn();
       return;
     }
     // Only what was sent goes: the prompt can be typed in while the turn is prepared.
@@ -723,18 +757,22 @@ export class ChatController {
       log("chat.turn-end", { outcome: "done", ms: since(started), messages: this.messages.length });
     } catch (error) {
       failed = true;
-      if (abort.signal.aborted) log("chat.turn-end", { outcome: "stopped", ms: since(started) });
+      if (abort.signal.aborted) log("chat.turn-end", { outcome: this.stopping ? "interrupted" : "stopped", ms: since(started) });
       else log("chat.turn-end", { outcome: "failed", ms: since(started), ...errorFields(error) });
       dropUnfinishedAssistant(this.messages);
       answerUnfinishedCalls(this.messages);
       if (!this.disposed) {
         this.endActivity();
-        // `ended` already says why the turn stopped.
-        if (this.ended === null) this.notice(`Error: ${errorMessage(error)}`, "danger");
+        // `ended` and the notice below already say why the turn stopped.
+        if (this.ended === null && !this.stopping) this.notice(`Error: ${errorMessage(error)}`, "danger");
       }
     } finally {
       this.abort = null;
       this.endActivity();
+      const interrupted = this.stopping;
+      this.running = false;
+      this.stopping = false;
+      if (interrupted && this.ended === null) this.notice(INTERRUPTED);
       this.changed();
       // Saved even when the chat was left mid-turn: what the turn did is kept, unless
       // the conversation was opened again and has saved since. That one wins.
@@ -749,7 +787,7 @@ export class ChatController {
         const next = this.takeQueue();
         // A provider that just failed would likely fail again, a conversation changed
         // somewhere else has to be reloaded, and an ended one is over: let the user resend.
-        const held = failed || this.changedElsewhere || this.ended !== null;
+        const held = (failed && !interrupted) || this.changedElsewhere || this.ended !== null;
         if (next !== null && held) this.restoreToPrompt(next);
         if (next !== null && !held) void this.submit(next, "queue");
         else this.setState("idle");
