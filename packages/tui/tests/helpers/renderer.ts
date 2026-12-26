@@ -27,6 +27,14 @@ export interface RendererHarness {
    * only the first `columns` columns of each row when given (e.g. a sidebar).
    */
   cellAt: (text: string, columns?: number) => { fg: RGBA; bg: RGBA };
+  /**
+   * Once the save just asked for is over, the frame it left. Saves are flushed
+   * to the disk, which can take any time at all on a busy machine: after one,
+   * wait with this, never for a fixed time.
+   */
+  saved: () => Promise<string>;
+  /** The first frame with `text` in it: for a save that says nothing while it runs, as a create form's does. */
+  shown: (text: string) => Promise<string>;
 }
 
 export interface SetupRendererOptions {
@@ -53,8 +61,24 @@ export async function setupRenderer(options: SetupRendererOptions): Promise<Rend
     }
     throw new Error(`no span at ${x},${y}`);
   };
+  const frameWhere = async (ready: (frame: string) => boolean, problem: string): Promise<string> => {
+    // Under bun's own limit of five seconds a test, so this is the error that shows.
+    const deadline = Date.now() + 4000;
+    await wait(20);
+    for (;;) {
+      await setup.renderOnce();
+      const frame = setup.captureCharFrame();
+      if (ready(frame)) return frame;
+      if (Date.now() > deadline) throw new Error(`${problem}:\n${frame}`);
+      await wait(10);
+    }
+  };
+  const saved = (): Promise<string> => frameWhere((frame) => !/Saving(…|\.\.\.)/.test(frame), "still saving");
+  const shown = (text: string): Promise<string> => frameWhere((frame) => frame.includes(text), `"${text}" never showed`);
   return {
     cellAt,
+    saved,
+    shown,
     renderer: setup.renderer,
     keys: createMockKeys(setup.renderer),
     captureCharFrame: setup.captureCharFrame,
