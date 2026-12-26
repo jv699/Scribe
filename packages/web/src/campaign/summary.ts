@@ -1,4 +1,4 @@
-/** What the campaign list says about each campaign, beyond its name and system. */
+/** What the campaign list and the home page say about a campaign, beyond its name and system. */
 import type { ScribeFs } from "@scribe/core/platform/fs.ts";
 import type { Campaign } from "@scribe/core/store/campaigns.ts";
 import { latestSession } from "@scribe/core/store/sessions.ts";
@@ -43,4 +43,25 @@ export function campaignBlurb(campaign: Pick<Campaign, "shortDescription" | "des
     image: nothing,
   }).split("\0");
   return (paragraphs.find((text) => /\p{L}/u.test(text)) ?? "").replace(/\s+/g, " ").trim();
+}
+
+/**
+ * Where the Story So Far left off, as markdown: its last part under a heading
+ * (one of its topmost kind, so a part keeps its own subheadings), or the last
+ * few paragraphs of a story without any.
+ */
+export function lastChapter(story: string): string {
+  const text = story.trim();
+  const headings = [...text.matchAll(/^(#{1,6}) .*$/gm)].map((match) => {
+    const rest = text.slice(match.index + match[0].length).trim();
+    return { level: match[1]!.length, start: match.index, rest, next: /^(#{1,6}) /.exec(rest)?.[1]?.length };
+  });
+  // One with nothing under it yet says nothing.
+  const parts = headings.filter(({ level, rest, next }) => rest !== "" && (next === undefined || next > level));
+  // A title over the whole story isn't a part of it.
+  const [title, ...others] = headings;
+  if (title?.start === 0 && title === parts[0] && title.next !== undefined && parts.length > 1 && others.every(({ level }) => level > title.level)) parts.shift();
+  const top = Math.min(...parts.map(({ level }) => level));
+  const last = parts.findLast(({ level }) => level === top);
+  return last ? text.slice(last.start) : text.split(/\n\s*\n/).slice(-3).join("\n\n");
 }

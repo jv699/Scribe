@@ -21,10 +21,10 @@ export function Privacy() {
 
         <h2>In your account</h2>
         <p>
-          Your campaigns, session notes, conversations with Scribe, one-shots, the text of the PDFs you add, and your
-          settings are stored in a private space in your own AT Protocol account (such as a Bluesky account). They
-          aren't public. You can read them, and so can any app you allow to. The company or person hosting your account
-          can read them too: they are not end-to-end encrypted.
+          Your campaigns, session notes, conversations with Scribe, one-shots, the text of the PDFs you add, your
+          settings, and which campaigns you opened last are stored in a private space in your own AT Protocol account
+          (such as a Bluesky account). They aren't public. You can read them, and so can any app you allow to. The
+          company or person hosting your account can read them too: they are not end-to-end encrypted.
         </p>
 
         <h2>In this browser</h2>
