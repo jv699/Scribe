@@ -9,6 +9,7 @@ import { keyFor } from "@scribe/core/platform/keys.ts";
 import { isConflict, type Workspace } from "@scribe/core/platform/fs.ts";
 import { baseUrlProblem } from "@scribe/core/provider/check.ts";
 import { hostOf } from "@scribe/core/provider/openai.ts";
+import { makeSerial } from "@scribe/core/serial.ts";
 import { parseConfigObject, settingsFromConfig, type Settings } from "@scribe/core/store/settings.ts";
 import { hasKey, KEY_REFS, OPENROUTER_KEY_REF } from "./keys.ts";
 
@@ -112,6 +113,65 @@ export async function updateWebSettings(workspace: Workspace, patch: WebSettings
       if (attempt === 0 && isConflict(error)) continue;
       throw error;
     }
+  }
+}
+
+/**
+ * The signed-in account's settings, as this tab uses them: the one place they
+ * are read from and changed through.
+ */
+export class AccountSettings {
+  /** Changes in use here that couldn't be saved (yet): the next save tries them again. */
+  private unsaved: WebSettingsPatch = {};
+  private readonly listeners = new Set<() => void>();
+  /** In call order, so two quick changes of one setting can't land the wrong way round. */
+  private readonly queue = makeSerial();
+
+  constructor(
+    private readonly workspace: Workspace,
+    private current: Settings,
+  ) {}
+
+  static async open(workspace: Workspace): Promise<AccountSettings> {
+    return new AccountSettings(workspace, (await loadWebSettings(workspace)).settings);
+  }
+
+  readonly get = (): Settings => this.current;
+
+  readonly subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => void this.listeners.delete(listener);
+  };
+
+  /** Change some settings: in use once they are saved. Rejects, with nothing changed, when they can't be. */
+  update(patch: WebSettingsPatch): Promise<void> {
+    return this.save(patch);
+  }
+
+  /** Change some settings at once, then save them. When that fails it rejects, and they stay as set until the page is reloaded. */
+  updateNow(patch: WebSettingsPatch): Promise<void> {
+    this.unsaved = { ...this.unsaved, ...patch };
+    this.use(applyPatch(this.current, patch));
+    return this.save({});
+  }
+
+  private save(patch: WebSettingsPatch): Promise<void> {
+    return this.queue(async () => {
+      const held = this.unsaved;
+      const sent = { ...held, ...patch };
+      // The save before this one took it along.
+      if (Object.keys(sent).length === 0) return;
+      const saved = await updateWebSettings(this.workspace, sent);
+      // What was changed again while this saved is still to be saved.
+      const left = WEB_SETTING_KEYS.filter((key) => Object.hasOwn(this.unsaved, key) && !(Object.hasOwn(held, key) && this.unsaved[key] === held[key]));
+      this.unsaved = Object.fromEntries(left.map((key) => [key, this.unsaved[key]]));
+      this.use(applyPatch(saved, this.unsaved));
+    });
+  }
+
+  private use(settings: Settings): void {
+    this.current = settings;
+    for (const listener of [...this.listeners]) listener();
   }
 }
 

@@ -75,6 +75,41 @@ export function saveFailure(error: unknown, what: string, wording: ConflictWordi
   return { conflict: false, message: `Not ${wording.action ?? "saved"}: ${errorMessage(error)}` };
 }
 
+/** How a view's save, removal or reload stands. */
+export interface PaneStatus {
+  busy: boolean;
+  failure: SaveFailure | null;
+  /** What it did, once it is done. */
+  notice: string | null;
+}
+
+export const PANE_IDLE: PaneStatus = { busy: false, failure: null, notice: null };
+
+/**
+ * Run a view's save, removal or reload, showing how it stands: busy while it
+ * runs, then what it did (`work` says) or why it was refused. `shown` stays up
+ * meanwhile: a reload keeps the conflict it is for.
+ */
+export async function runEdit(
+  show: (status: PaneStatus) => void,
+  work: () => Promise<string>,
+  refused: (error: unknown) => SaveFailure,
+  shown: PaneStatus = PANE_IDLE,
+): Promise<void> {
+  show({ ...shown, busy: true });
+  try {
+    const notice = await work();
+    show({ ...PANE_IDLE, notice });
+  } catch (error) {
+    show({ ...PANE_IDLE, failure: refused(error) });
+  }
+}
+
+/** A reload that failed: what it was for still stands, so it can be tried again. */
+export function reloadFailure(error: unknown): SaveFailure {
+  return { conflict: true, message: `Couldn't reload: ${errorMessage(error)}` };
+}
+
 // Re-reading
 
 /**

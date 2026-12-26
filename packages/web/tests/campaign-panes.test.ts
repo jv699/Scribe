@@ -16,9 +16,13 @@ import {
   deleteSessionQuestion,
   discardQuestion,
   leaveQuestions,
+  PANE_IDLE,
   relistOnReload,
   reloadCampaign,
+  reloadFailure,
+  runEdit,
   saveFailure,
+  type PaneStatus,
 } from "../src/campaign/panes.ts";
 import { openChatLog } from "@scribe/core/store/chat-log.ts";
 import { INLINE_TEXT_LIMIT } from "../src/platform/nsid.ts";
@@ -104,6 +108,35 @@ describe("refused saves", () => {
     const failure = saveFailure(error, "The story");
     expect(failure.conflict).toBe(false);
     expect(failure.message).toBe("Not saved: Use ### or deeper headings within campaign content; ## headings separate campaign sections.");
+  });
+});
+
+describe("a view's save, removal or reload", () => {
+  const refused = (error: unknown) => saveFailure(error, "The story");
+
+  test("is busy with the last result put away, then says what it did", async () => {
+    const shown: PaneStatus[] = [];
+    await runEdit((status) => shown.push(status), async () => "Saved.", refused);
+    expect(shown).toEqual([
+      { busy: true, failure: null, notice: null },
+      { busy: false, failure: null, notice: "Saved." },
+    ]);
+  });
+
+  test("refused, it is free again and says why", async () => {
+    const shown: PaneStatus[] = [];
+    await runEdit((status) => shown.push(status), () => Promise.reject(new ConflictError("changed")), refused);
+    expect(shown.at(-1)).toEqual({ busy: false, failure: refused(new ConflictError("changed")), notice: null });
+  });
+
+  test("a reload keeps the conflict up while it runs, and offers itself again when it fails", async () => {
+    const shown: PaneStatus[] = [];
+    const conflict: PaneStatus = { ...PANE_IDLE, failure: refused(new ConflictError("changed")) };
+    await runEdit((status) => shown.push(status), () => Promise.reject(new Error("offline")), reloadFailure, conflict);
+    expect(shown).toEqual([
+      { ...conflict, busy: true },
+      { busy: false, failure: { conflict: true, message: "Couldn't reload: offline" }, notice: null },
+    ]);
   });
 });
 

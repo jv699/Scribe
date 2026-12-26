@@ -16,7 +16,7 @@ import { nodeWorkspace } from "./platform/node-workspace.ts";
 import type { ScribeFs, Workspace } from "@scribe/core/platform/fs.ts";
 import { baseUrlProblem, keyVarUnsetProblem } from "@scribe/core/provider/check.ts";
 import { cutOffNote, type CutOff } from "@scribe/core/provider/finish.ts";
-import { createProviderFromSettings, resolveProvider } from "@scribe/core/provider/openai.ts";
+import { createProvider, resolveProvider } from "@scribe/core/provider/openai.ts";
 import type { ChatLogStore } from "@scribe/core/chat/controller.ts";
 import type { ChatMessage, ChatProvider, UsageInfo } from "@scribe/core/provider/types.ts";
 import { listCampaigns, type Campaign } from "@scribe/core/store/campaigns.ts";
@@ -131,7 +131,7 @@ export async function runPrint(request: PrintRequest, deps: PrintDeps): Promise<
         `The environment variable ${deps.settings.apiKeyEnv?.trim()} (your API key, per Settings) is not set. Export it and run again.`,
       );
     }
-    provider = deps.provider ?? createProviderFromSettings(deps.settings);
+    provider = deps.provider ?? createProvider(deps.settings);
     target = await resolveTarget(request, deps.settings, deps.workspace ?? nodeWorkspace(deps.settings));
     if (target.chatLog) messages.push(...(await target.chatLog.load()));
   } catch (error) {

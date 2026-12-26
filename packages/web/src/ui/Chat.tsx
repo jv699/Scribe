@@ -3,8 +3,6 @@
  * Behavior lives in the controller; this file only lays it out.
  */
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
-import Markdown, { type Components } from "react-markdown";
-import remarkGfm from "remark-gfm";
 import { ASK_USER_TOOL_NAME, parseAskResult, type AskQuestion } from "@scribe/core/agent/ask.ts";
 import { toolCallIds } from "@scribe/core/agent/loop.ts";
 import type { CompletionItem } from "@scribe/core/completions.ts";
@@ -14,11 +12,11 @@ import { REASONING_EFFORTS, type ReasoningEffort } from "@scribe/core/provider/t
 import type { ChatController, ChatItem } from "@scribe/core/chat/controller.ts";
 import { activeCompletion, applyCompletion, type ActiveCompletion } from "@scribe/core/chat/completion.ts";
 import { CopyButton } from "./CopyButton.tsx";
+import { Prose } from "./Prose.tsx";
 
 export interface ChatProps {
   chat: ChatController;
   title: string;
-  model: string;
   /** Shown while the conversation is empty. */
   emptyHint?: string;
   /** Shown in the prompt's place when no turn can run (no model, no key): the conversation stays readable. */
@@ -33,21 +31,21 @@ export function ChatHeader({ title, model, actions }: { title: string; model?: s
     <div className="chat-header">
       <span className="chat-title">{title}</span>
       <span className="chat-side">
-        {model !== undefined && <span className="chat-model">{model}</span>}
+        {model && <span className="chat-model">{model}</span>}
         {actions}
       </span>
     </div>
   );
 }
 
-export function Chat({ chat, title, model, emptyHint, blocked, actions }: ChatProps) {
+export function Chat({ chat, title, emptyHint, blocked, actions }: ChatProps) {
   useSyncExternalStore(chat.subscribe, chat.getVersion);
   const rows = chat.rows();
   const askIds = toolCallIds(chat.messages, ASK_USER_TOOL_NAME);
 
   return (
     <section className="chat">
-      <ChatHeader title={title} model={modelLine(chat, model)} actions={actions} />
+      <ChatHeader title={title} model={modelLine(chat)} actions={actions} />
       <Transcript chat={chat} rows={rows} askIds={askIds} emptyHint={emptyHint} />
       {chat.queued.length > 0 && (
         <p className="queued muted">
@@ -137,8 +135,10 @@ function EffortDialog({ chat, current }: { chat: ChatController; current: Reason
   );
 }
 
-function modelLine(chat: ChatController, model: string): string {
-  const parts = [chat.modelInfo?.name ?? model];
+/** The model answering this chat, its effort, and what it has used; no name while none is chosen. */
+function modelLine(chat: ChatController): string {
+  const model = chat.modelInfo?.name ?? chat.model;
+  const parts = model ? [model] : [];
   if (chat.effort) parts.push(`${chat.effort} effort`);
   const usage = chat.lastUsage;
   if (usage) {
@@ -257,15 +257,6 @@ const UserRow = memo(function UserRow({ content }: { content: string }) {
   return <div className="msg user">{content}</div>;
 });
 
-/**
- * Model text never loads anything by itself: an image is shown as its alt
- * text, because a reply steered by text it read (a source, a shared
- * campaign) could otherwise send conversation content out in an image URL.
- */
-export const MARKDOWN_COMPONENTS: Components = {
-  img: ({ alt }) => <span className="muted">[image{alt ? `: ${alt}` : ""}]</span>,
-};
-
 /** A reply, and once it is all there, what can be done with it. Copying takes the markdown the model wrote. */
 const AssistantRow = memo(function AssistantRow({
   content,
@@ -279,9 +270,7 @@ const AssistantRow = memo(function AssistantRow({
   if (content.trim() === "") return null;
   return (
     <div className="msg assistant">
-      <Markdown remarkPlugins={[remarkGfm]} components={MARKDOWN_COMPONENTS}>
-        {content}
-      </Markdown>
+      <Prose>{content}</Prose>
       {cutOff && <p className="error">{cutOffNote(cutOff)}</p>}
       {!streaming && (
         <div className="msg-actions">

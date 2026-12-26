@@ -118,6 +118,21 @@ async function runPrompt(prompt: string): Promise<void> {
 const bgAt = (text: string): RGBA => cellAt(text, 32).bg;
 
 describe("ScribeBench screen", () => {
+  test("quitting with a run going waits for its result to be written", async () => {
+    await mount(hanging);
+    await checkFirstModel();
+    await runPrompt("A heist");
+    keys.pressTab();
+    keys.pressEnter();
+    await wait(150);
+    const saved = screen!.dispose!();
+    screen = null;
+    expect(saved).toBeInstanceOf(Promise);
+    await saved;
+    const [folder] = await readdir(settings.benchDir);
+    expect((await readdir(join(settings.benchDir, folder!))).sort()).toEqual(["m1.md", "prompt.md"]);
+  });
+
   test("starts with no models and points at Add Model", async () => {
     await mount(answering);
     const frame = captureCharFrame();

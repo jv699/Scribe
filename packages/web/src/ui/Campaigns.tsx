@@ -2,10 +2,10 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import { errorMessage } from "@scribe/core/format.ts";
 import { createCampaign, listCampaigns, type Campaign } from "@scribe/core/store/campaigns.ts";
 import { campaignBlurb, latestLine } from "../campaign/summary.ts";
-import type { LeaveCheck } from "../chat/leave.ts";
+import { LEAVE_NEW_CAMPAIGN, type OpenPage } from "../chat/leave.ts";
 import type { Scene } from "../scene.ts";
 import type { OpenedSpace } from "../storage.ts";
-import { useLeaveCheck } from "./chat-shell.tsx";
+import { agreesTo, useLeaveCheck } from "./chat-shell.tsx";
 import { CoverView, SceneView } from "./SceneView.tsx";
 
 /** The landscape over the list: the app's own, the same for everyone. */
@@ -13,11 +13,11 @@ const HERO: Scene = { seed: "hearth", place: "camp", sky: "ember" };
 
 export function Campaigns({
   space,
-  leaveRef,
+  page,
   onOpen,
 }: {
   space: OpenedSpace;
-  leaveRef: { current: LeaveCheck | null };
+  page: OpenPage;
   onOpen: (campaign: Campaign) => void;
 }) {
   const fs = space.workspace.campaigns;
@@ -61,7 +61,7 @@ export function Campaigns({
     return (
       <NewCampaignForm
         space={space}
-        leaveRef={leaveRef}
+        page={page}
         onDone={async (created) => {
           setCreating(false);
           if (created) await load();
@@ -108,11 +108,11 @@ export function Campaigns({
 
 function NewCampaignForm({
   space,
-  leaveRef,
+  page,
   onDone,
 }: {
   space: OpenedSpace;
-  leaveRef: { current: LeaveCheck | null };
+  page: OpenPage;
   onDone: (created: boolean) => void | Promise<void>;
 }) {
   const [name, setName] = useState("");
@@ -121,7 +121,10 @@ function NewCampaignForm({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  useLeaveCheck(leaveRef, { questions: () => [], unsaved: () => `${name}${system}${description}`.trim() !== "" });
+  const unsaved = () => `${name}${system}${description}`.trim() !== "";
+  /** While it is being created there is nothing left to lose: leaving doesn't stop it. */
+  const questions = () => (unsaved() && !busy ? [LEAVE_NEW_CAMPAIGN] : []);
+  useLeaveCheck(page, { questions, unsaved });
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -132,11 +135,13 @@ function NewCampaignForm({
     setBusy(true);
     setError(null);
     try {
-      await createCampaign(space.workspace.campaigns, {
-        name: name.trim(),
-        system: system.trim(),
-        description: description.trim(),
-      });
+      await page.land(
+        createCampaign(space.workspace.campaigns, {
+          name: name.trim(),
+          system: system.trim(),
+          description: description.trim(),
+        }),
+      );
       await onDone(true);
     } catch (e) {
       setError(`Couldn't create the campaign: ${errorMessage(e)}`);
@@ -171,7 +176,7 @@ function NewCampaignForm({
         <button type="submit" disabled={busy}>
           {busy ? "Creating…" : "Create"}
         </button>
-        <button type="button" className="ghost" disabled={busy} onClick={() => void onDone(false)}>
+        <button type="button" className="ghost" disabled={busy} onClick={() => agreesTo(questions()) && void onDone(false)}>
           Cancel
         </button>
       </div>

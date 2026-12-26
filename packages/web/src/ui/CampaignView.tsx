@@ -33,10 +33,9 @@ import {
   type PaneName,
 } from "../campaign/panes.ts";
 import type { ChatController } from "@scribe/core/chat/controller.ts";
-import type { LeaveCheck } from "../chat/leave.ts";
 import type { OpenedSpace } from "../storage.ts";
 import { CampaignSettingsPane, CharactersPane, StoryPane, type CampaignPaneProps } from "./CampaignPanes.tsx";
-import { ChatActivity, useLeaveCheck } from "./chat-shell.tsx";
+import { agreesTo, ChatActivity, useLeaveCheck } from "./chat-shell.tsx";
 import { DeleteButton } from "./DeleteButton.tsx";
 import { CoverView } from "./SceneView.tsx";
 import { Sprite } from "./Sprite.tsx";
@@ -51,18 +50,14 @@ const PANES: PaneName[] = ["characters", "story", "settings"];
 export interface CampaignViewProps extends ChatPageProps {
   space: OpenedSpace;
   campaign: Campaign;
-  /** Set while mounted to what leaving the campaign would lose, so the app's buttons and the tab ask first. */
-  leaveRef: { current: LeaveCheck | null };
 }
 
 export function CampaignView({
   space,
   campaign,
   settings,
-  updateSettings,
   modelProblem,
-  chatRef,
-  leaveRef,
+  page,
   ended,
   onOpenModel,
   onBack,
@@ -96,13 +91,13 @@ export function CampaignView({
     leaveQuestions({
       unsaved: unsaved(),
       stopsChat,
-      chatBusy: chatRef.current?.isBusy ?? false,
-      chatLost: ended && (chatRef.current?.unsaved ?? false),
+      chatBusy: page.chat?.isBusy ?? false,
+      chatLost: ended && (page.chat?.unsaved ?? false),
     });
   // The chat counts while it is hidden behind a view, too.
-  useLeaveCheck(leaveRef, {
+  useLeaveCheck(page, {
     questions: () => questionsFor(true),
-    unsaved: () => unsaved() !== null || (chatRef.current?.unsaved ?? false),
+    unsaved: () => unsaved() !== null || (page.chat?.unsaved ?? false),
   });
 
   const load = useCallback(async () => {
@@ -162,8 +157,7 @@ export function CampaignView({
    * campaign), a turn in flight.
    */
   const guard = (stopsChat: boolean, go: () => void) => {
-    for (const question of questionsFor(stopsChat)) if (!window.confirm(question)) return;
-    go();
+    if (agreesTo(questionsFor(stopsChat))) go();
   };
 
   const showSession = (session: Session) => {
@@ -178,7 +172,7 @@ export function CampaignView({
   };
 
   const create = async (title: string) => {
-    const created = await createSession(fs, campaign, title);
+    const created = await page.land(createSession(fs, campaign, title));
     await load();
     showSession(created);
   };
@@ -189,13 +183,13 @@ export function CampaignView({
    * If the delete fails, the chat opens again from what it saved.
    */
   const remove = async (session: Session) => {
-    if (deleting !== null || !window.confirm(deleteSessionQuestion(session, chatRef.current?.isBusy ?? false))) return;
-    const stopped = chatRef.current?.stop();
+    if (deleting !== null || !window.confirm(deleteSessionQuestion(session, page.chat?.isBusy ?? false))) return;
+    const stopped = page.chat?.stop();
     setDeleting(session.number);
     setDeleteError(null);
     try {
       await stopped;
-      await trashSession(fs, campaign, session);
+      await page.land(trashSession(fs, campaign, session));
       const left = await load();
       // Unless another session was opened meanwhile.
       setOpen((current) => (current?.number === session.number ? (left?.at(-1) ?? null) : current));
@@ -213,7 +207,7 @@ export function CampaignView({
 
   const back = () => guard(true, onBack);
 
-  const paneProps: CampaignPaneProps = { space, campaign, dirtyRef, onCampaignChange: campaignChanged };
+  const paneProps: CampaignPaneProps = { space, campaign, dirtyRef, page, onCampaignChange: campaignChanged };
 
   return (
     <>
@@ -292,8 +286,7 @@ export function CampaignView({
               campaign={campaign}
               session={open}
               settings={settings}
-              updateSettings={updateSettings}
-              chatRef={chatRef}
+              page={page}
               ended={ended}
               onChat={setChat}
               modelProblem={modelProblem}

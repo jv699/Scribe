@@ -75,6 +75,7 @@ The High findings came first, in five pull requests, tests included. All are in
 | 7 | Chat and tools | C5, C6, C7, half of C4 | Fixed |
 | 8 | Settings and logging | M3, M6, M7, M8, M9 | Fixed |
 | 9 | Terminal | T2, T1, T3-T8, X5, rest of S8 | Fixed |
+| 10 | Web | W3-W6, X3, M10 | Fixed |
 
 PRs 1 to 3 go in order, since they share core files. 4 and 5 can run side by side.
 A lower finding joins one of these only when a High fix needs it.
@@ -86,7 +87,6 @@ Suggested order for the rest:
 
 | Work | Findings |
 |---|---|
-| Web: leave registry and shared editor first | W3-W6, X3, M10 |
 | Structure | rest of C4, M4, M5 |
 | Docs, unused exports, and checks that keep the rules | N1-N3, rest of S9 |
 
@@ -96,7 +96,7 @@ Suggested order for the rest:
 |---|---|---|---|---|
 | X1 | **Terminal: an outside edit blocks campaign saves until the campaign is reopened.** The workspace keeps the campaign it loaded on opening (`tui/src/index.ts`, `showCampaignWorkspace`). After `campaign.md` changes elsewhere, Story and Settings show the old text and refuse every save with "reload before saving", but the terminal has no reload. The web re-reads when a view opens and offers Reload (`web/src/campaign/panes.ts`). **Fixed (PR 6):** `rereadCampaign` and the wording of a conflict (`conflictMessage`) are in core and used by both apps. The terminal reads the campaign again as a view opens, and a save or removal refused because of someone else's change asks "Reload" or "Not now", which keeps what was typed. Characters get the same. | Medium | M | Reproduced in the real screens; now tested there |
 | X2 | **Terminal: a refused New Campaign loses what was typed.** The dialog closes before the campaign is created (`tui/src/components/campaign-dialog.ts`, `submit`), so a background with a `##` heading is refused and the text is gone. The web form stays open. **Fixed (PR 4):** the form closes only once the campaign exists; until then it keeps what was typed and says why. New Session shares the form and the fault, and got the same fix. | High | S | Reproduced in the real app; now tested, and checked there |
-| X3 | **Web: `/thinking` sticks after a failed save.** `ThinkingSetting.set` promises the change holds until restart even when saving fails. The terminal does that; the web's `updateSettings` (`web/src/ui/App.tsx`) applies only what was saved, so the notice is wrong and the next `/thinking` changes nothing. | Low | S | Reproduced with the real command and each app's `set` logic copied |
+| X3 | **Web: `/thinking` sticks after a failed save.** `ThinkingSetting.set` promises the change holds until restart even when saving fails. The terminal does that; the web's `updateSettings` (`web/src/ui/App.tsx`) applies only what was saved, so the notice is wrong and the next `/thinking` changes nothing. **Fixed (PR 10):** the web's settings have one owner (`AccountSettings`), which uses such a change at once, keeps it when its save fails, and sends it with the next save. | Low | S | Reproduced with the real command and each app's `set` logic copied; now tested, and checked in a browser |
 | X4 | **Conflicts are recognized by wording.** Three store checks throw a plain `Error` saying "changed on disk; reload before" (`store/campaigns.ts`, `store/characters.ts`), and the web matches that text with a regular expression. **Fixed (PR 6):** all three throw `ConflictError`, and the web's own `isConflict` is gone. | Medium | S | Read; now tested |
 | X5 | **Terminal: leaving the Drafting Table doesn't say the conversation will be lost.** The web asks in those words; the terminal says only "Press Escape again to go back". **Fixed (PR 9):** once there is a conversation, the first Escape says it isn't saved, and the second gets longer to follow. | Low | S | Read; now tested |
 
@@ -158,7 +158,7 @@ well as plans.
 | M7 | **Two ways to log an error, and the older one can log campaign text.** `logError` always writes the message; `errorFields` is careful. A failed bench save logs a folder named after the prompt. **Fixed (PR 8):** `logError` is gone, and `errorFields` is the one way to log an error. It now gives the system's code (`ENOENT`) too. The terminal's log of an uncaught error also held its stack, which opens with the message; it keeps only the frames, as the web's did. | Medium | S | Bench case reproduced; now tested |
 | M8 | **Listing models has no time limit,** so a hung `/models` leaves a ScribeBench model stuck on "checking". **Fixed (PR 8):** a listing gives up after 20 seconds, body included. | Low | S | Read; now tested |
 | M9 | **A password inside a base URL is accepted,** saved, and written to bench results. **Fixed (PR 8):** refused, as is anything after a `?` or `#`, and neither print mode nor a "Couldn't reach" error repeats what such an address holds. Neither worked for chats: requests carry their own `Authorization`, and add their path at the end. | Low | S | Reproduced; now tested |
-| M10 | **Small ones:** the web chat header can name a model it isn't using; "Connected" survives a changed key; terminal wording is the default advice in core; two identical provider builders; quitting as a bench run ends can lose its result file. | Low | S | Read |
+| M10 | **Small ones:** the web chat header can name a model it isn't using; "Connected" survives a changed key; terminal wording is the default advice in core; two identical provider builders; quitting as a bench run ends can lose its result file. **Fixed (PR 10):** a chat moves to the model the settings name and shows that one; a changed key clears the verdict; each app installs its own advice; one builder, `createProvider`; quitting waits for the result files. | Low | S | Read; now tested, the verdict checked in a browser |
 
 ### Web app
 
@@ -166,19 +166,20 @@ well as plans.
 |---|---|---|---|---|
 | W1 | **When the sign-in ends, unsaved text is destroyed, even the text being saved.** Any session end replaces the page with the sign-in screen (`web/src/ui/App.tsx`). The sign-in library reports the end before the failed save returns, so a long story edit goes with it. `PLAN-WEB.md` says to keep the draft. **Fixed (PR 5):** as D8 says. When a sign-in expires or is revoked, a page holding unsaved text stays up under a notice: a campaign view's edits, a new campaign's form, a prompt not sent, a reply cut off, the Drafting Table's conversation. The chat stops, and nothing more is asked of the account. A sign-out in any tab still clears every tab at once. | High | M | Reproduced in the app over a stand-in sign-in and account; its rules are tested, the screens checked by hand |
 | W2 | **Text typed while a campaign view is saving is dropped.** Buttons are disabled during a save, but the fields aren't, and the editor then closes. All three editors. **Fixed (PR 5):** a field takes no text while its form saves, in the editors and in the New campaign and New session forms. It didn't need W4's shared hook, which stays open. | High by the scale, small in practice | S | Reproduced in a browser, and checked there |
-| W3 | **Leaving is one question but several mechanisms.** Signing out or closing the tab right after leaving a chat can cut off its last save, though the app says the work is kept. The New campaign form is never asked about (since PR 5 it does survive an expired sign-in). Fix: one small registry of what the open page would lose and which saves are still landing, in place of the two shared refs. | Medium | M | Read |
-| W4 | **The three campaign editors repeat one save, conflict and reload flow.** Fix: one `useEditor` hook; each view keeps its fields and store calls. | Medium | S-M | Read |
-| W5 | **Links in replies, plans and the story open in the same tab,** which leaves the app and forgets the key. Fix: open web links in a new tab, and show relative ones as text. | Medium | S | Markup reproduced |
-| W6 | **Small ones:** the plan reader's Reload doesn't check the account for changes; signing out at one narrow moment can bring the signed-in screen back; settings are saved through two paths; `isSettled` in `sources/queue.ts` is unused. | Low | S | Read |
+| W3 | **Leaving is one question but several mechanisms.** Signing out or closing the tab right after leaving a chat can cut off its last save, though the app says the work is kept. The New campaign form is never asked about (since PR 5 it does survive an expired sign-in). **Fixed (PR 10):** one registry, `OpenPage`, holds what the open page would lose, its chat, and every save still on its way. Closing the tab warns while there is one, signing out waits for them (10 s at most), and New campaign asks. | Medium | M | Read; now tested, and checked in a browser |
+| W4 | **The three campaign editors repeat one save, conflict and reload flow.** **Fixed (PR 10):** one `useEditor` hook; each view keeps its fields, store calls and wording. | Medium | S-M | Read; the flow is tested, the views checked in a browser |
+| W5 | **Links in replies, plans and the story open in the same tab,** which leaves the app and forgets the key. **Fixed (PR 10):** web links open in a new tab; any other link is only its text. | Medium | S | Markup reproduced; now tested |
+| W6 | **Small ones:** the plan reader's Reload doesn't check the account for changes; signing out at one narrow moment can bring the signed-in screen back; settings are saved through two paths; `isSettled` in `sources/queue.ts` is unused. **Fixed (PR 10):** all four. | Low | S | Read; the first two checked in a browser |
 
 This review also found S1, X4, C2, M2 and part of M10 independently. It adds one
 route to M2: the form puts a new key in memory before the save succeeds, so after
 a failed save the new key can go to the old provider. For S1 it adds a second
 part: list the account again when a campaign or the Drafting Table opens.
 
-**Tests.** No component is rendered in a test. Moving W3, W4 and the session
-steps in `App.tsx` into plain modules would let `bun:test` cover nearly all of the
-risk with no new dependency. A DOM library isn't recommended yet.
+**Tests.** W3, W4 and what happens when a session ends are in plain modules since
+PR 10, which `bun:test` covers with no new dependency. The rest of the session
+steps in `App.tsx`, and the screens themselves, are still checked only by hand. A
+DOM library isn't recommended yet.
 
 ### Terminal app
 

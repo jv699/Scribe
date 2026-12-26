@@ -1,18 +1,22 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterAll, afterEach, expect, test } from "bun:test";
 import { checkProvider } from "@scribe/core/provider/check.ts";
 import { forgetAllKeys, installWebKeySource, OPENROUTER_KEY_REF, PASTED_KEY_REF, setKey } from "../src/model/keys.ts";
-import { createWebProvider, WEB_ADVICE } from "../src/model/provider.ts";
-import { WEB_DEFAULTS } from "../src/model/settings.ts";
-import { modelInfoFor } from "../src/ui/chat-shell.tsx";
+import { setProviderAdvice, providerAdvice } from "@scribe/core/platform/advice.ts";
+import { makeMemoryWorkspace } from "@scribe/core/testing/memory-fs.ts";
+import { followModel, installWebAdvice, webChatModel } from "../src/model/provider.ts";
+import { AccountSettings, updateWebSettings, WEB_DEFAULTS } from "../src/model/settings.ts";
 
 /** Words for the terminal app only: the web has no Settings screen and no environment. */
 const TERMINAL_WORDS = /settings|environment|export/i;
 
+const before = providerAdvice();
 installWebKeySource();
+installWebAdvice();
+afterAll(() => setProviderAdvice(before));
 afterEach(forgetAllKeys);
 
 async function failure(baseUrl: string, apiKeyEnv?: string): Promise<string> {
-  const provider = createWebProvider({ ...WEB_DEFAULTS, baseUrl, model: "m", ...(apiKeyEnv ? { apiKeyEnv } : {}) });
+  const { provider } = webChatModel({ ...WEB_DEFAULTS, baseUrl, model: "m", ...(apiKeyEnv ? { apiKeyEnv } : {}) });
   try {
     for await (const _ of provider.streamChat([{ role: "user", content: "hi" }])) break;
   } catch (error) {
@@ -37,7 +41,7 @@ test("a refused key says what to do on the Model page, for each kind of key", as
   }
 
   // Test connection says the same as a chat.
-  expect(await checkProvider({ baseUrl, model: "m", apiKeyEnv: OPENROUTER_KEY_REF }, { advice: WEB_ADVICE })).toBe(messages[0]!);
+  expect(await checkProvider({ baseUrl, model: "m", apiKeyEnv: OPENROUTER_KEY_REF })).toBe(messages[0]!);
 });
 
 test("a 403 isn't blamed on the key: a flagged message gets one too", async () => {
@@ -73,7 +77,7 @@ test("neither a chat nor a connection test sends a key to an address it wasn't g
   const baseUrl = `${server.url}v1`;
   setKey(PASTED_KEY_REF, "x-key", "https://x.example/v1");
   await failure(baseUrl, PASTED_KEY_REF);
-  await checkProvider({ baseUrl, model: "m", apiKeyEnv: PASTED_KEY_REF }, { advice: WEB_ADVICE });
+  await checkProvider({ baseUrl, model: "m", apiKeyEnv: PASTED_KEY_REF });
   expect(sent.length).toBeGreaterThan(0);
   expect(sent.join()).not.toContain("x-key");
 
@@ -90,12 +94,39 @@ test("model info is asked of the chosen provider only, and of nobody before one 
     return Response.json({ data: [{ id: "m", name: "Mine" }] });
   }) as unknown as typeof fetch;
   try {
-    expect(await modelInfoFor(WEB_DEFAULTS)).toBeUndefined();
-    expect(await modelInfoFor({ ...WEB_DEFAULTS, model: "m" })).toBeUndefined();
+    expect(await webChatModel(WEB_DEFAULTS).modelInfo).toBeUndefined();
+    expect(await webChatModel({ ...WEB_DEFAULTS, model: "m" }).modelInfo).toBeUndefined();
     expect(asked).toEqual([]);
-    expect(await modelInfoFor({ ...WEB_DEFAULTS, baseUrl: "https://mine.example/v1", model: "m" })).toMatchObject({ name: "Mine" });
+    expect(await webChatModel({ ...WEB_DEFAULTS, baseUrl: "https://mine.example/v1", model: "m" }).modelInfo).toMatchObject({ name: "Mine" });
     expect(asked).toEqual(["https://mine.example/v1/models"]);
   } finally {
     globalThis.fetch = realFetch;
   }
+});
+
+test("a chat names no model until one is chosen, and then the one it is using", () => {
+  expect(webChatModel(WEB_DEFAULTS).model).toBeUndefined();
+  expect(webChatModel({ ...WEB_DEFAULTS, model: "m" }).model).toBeUndefined();
+  // A listing nobody answers: only the name is of interest here.
+  const chosen = webChatModel({ ...WEB_DEFAULTS, baseUrl: "http://127.0.0.1:1/v1", model: " m " });
+  expect(chosen.model).toBe("m");
+});
+
+test("an open chat moves to the model the settings come to name, and only then", async () => {
+  const workspace = makeMemoryWorkspace();
+  await updateWebSettings(workspace, { baseUrl: "http://127.0.0.1:1/v1", model: "first" });
+  const settings = await AccountSettings.open(workspace);
+  const models: (string | undefined)[] = [];
+  const stop = followModel({ setModel: ({ model }) => void models.push(model) }, settings);
+  await settings.update({ reasoningEffort: "high" });
+  expect(models).toEqual([]);
+
+  // Another device chooses a model; a save here picks it up.
+  await updateWebSettings(workspace, { model: "second" });
+  await settings.update({ reasoningEffort: "low" });
+  expect(models).toEqual(["second"]);
+
+  stop();
+  await settings.update({ model: "third" });
+  expect(models).toEqual(["second"]);
 });

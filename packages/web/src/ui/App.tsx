@@ -1,18 +1,17 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { BrowserOAuthClient, OAuthSession } from "@atproto/oauth-client-browser";
 import { errorMessage } from "@scribe/core/format.ts";
 import { errorFields, log, logContent, since } from "@scribe/core/platform/logger.ts";
 import type { Campaign } from "@scribe/core/store/campaigns.ts";
-import type { Settings } from "@scribe/core/store/settings.ts";
 import { accountHandle, isSessionError, makeOAuthClient, makeSignOuts, resumeSession, type SignOuts } from "../auth.ts";
-import type { ChatController } from "@scribe/core/chat/controller.ts";
-import { CHAT_ENDED, LEAVE_ENDED, staysAfterSignInEnds, type LeaveCheck } from "../chat/leave.ts";
+import { LEAVE_ENDED, OpenPage } from "../chat/leave.ts";
 import { forgetAllKeys, hasKey, OPENROUTER_KEY_REF, useKeys } from "../model/keys.ts";
 import { completeOpenRouterConnect, type OpenRouterConnectResult } from "../model/openrouter.ts";
-import { loadWebSettings, providerProblem, updateWebSettings, type WebSettingsPatch } from "../model/settings.ts";
+import { AccountSettings, providerProblem } from "../model/settings.ts";
 import { DELETED, DELETE_UNKNOWN } from "../data/delete.ts";
 import type { Scene } from "../scene.ts";
 import { forgetAccount, openWorkspace, type OpenedSpace } from "../storage.ts";
+import { agreesTo } from "./chat-shell.tsx";
 import { CampaignView } from "./CampaignView.tsx";
 import { DraftingTable } from "./DraftingTable.tsx";
 import { Campaigns } from "./Campaigns.tsx";
@@ -31,7 +30,7 @@ type State =
   | { kind: "signed-out"; notice?: string; done?: string }
   | { kind: "opening"; session: OAuthSession }
   /** `ended`: the sign-in is over, and the page stays up only for its unsaved text to be copied. */
-  | { kind: "ready"; session: OAuthSession; handle: string | null; space: OpenedSpace; settings: Settings; ended?: boolean }
+  | { kind: "ready"; session: OAuthSession; handle: string | null; space: OpenedSpace; settings: AccountSettings; ended?: boolean }
   | { kind: "failed"; session: OAuthSession; handle: string | null; message: string };
 
 /** The landscape behind signing in: a seed whose moon stays clear of the wordmark. */
@@ -68,52 +67,53 @@ export function App() {
     // Braces: newer browsers return a promise here, which React would take for the effect's cleanup.
     window.scrollTo(0, 0);
   }, [view]);
-  /** The open chat, so leaving it mid-turn asks first. */
-  const chatRef = useRef<ChatController | null>(null);
-  /** Set by the open page: what to ask before leaving it (a turn in flight, unsaved edits, an unsaved conversation). */
-  const leaveRef = useRef<LeaveCheck | null>(null);
+  /** The page that is open: what leaving it would lose, its chat, and the saves still on their way. */
+  const [page] = useState(() => new OpenPage());
   /** An account's session is over: back to signing in, unless the page holds text to copy first. */
   const sessionEnded = useCallback((did: string, signedOut: boolean) => {
     void forgetAccount(did);
     if (current.current?.did !== did) return;
     // The keys were this account's to spend: whoever signs in next starts without them.
     forgetAllKeys();
-    const stays = staysAfterSignInEnds(leaveRef.current, signedOut || leaving.current);
+    const stays = page.sessionEnded(signedOut || leaving.current);
     log("auth.session-ended", { signedOut: signedOut || leaving.current, stays });
     if (stays) {
-      // Now, not once this renders: a turn whose save just failed would go on to send what is queued.
-      chatRef.current?.end(CHAT_ENDED);
       setState((now) => (now.kind === "ready" ? { ...now, ended: true } : now));
       return;
     }
-    chatRef.current?.dispose();
     current.current = null;
     const notice = leaving.current ? undefined : deleting.current ? DELETE_UNKNOWN : signedOut ? undefined : SESSION_LOST;
     setState({ kind: "signed-out", ...(notice !== undefined && { notice }) });
-  }, []);
+  }, [page]);
   // Whether a chat can run depends on which keys this tab holds.
   useKeys();
 
   const open = useCallback(async (session: OAuthSession) => {
     current.current = session;
     setState({ kind: "opening", session });
-    const handle = accountHandle(session);
     const started = performance.now();
-    try {
+    const opening = (async () => {
       const space = await openWorkspace(session);
-      const { settings } = await loadWebSettings(space.workspace);
-      if (current.current !== session) return;
-      setState({ kind: "ready", session, handle: await handle, space, settings });
-      log("space.opened", { ms: since(started) });
-    } catch (error) {
-      log("space.open-failed", { ms: since(started), sessionGone: isSessionError(error), ...errorFields(error) });
-      if (current.current !== session) return;
-      if (isSessionError(error)) {
-        current.current = null;
-        setState({ kind: "signed-out", notice: SESSION_LOST });
-      } else {
-        setState({ kind: "failed", session, handle: await handle, message: `Couldn't open your Scribe space: ${errorMessage(error)}` });
-      }
+      return { space, settings: await AccountSettings.open(space.workspace) };
+    })().then(
+      (opened) => {
+        log("space.opened", { ms: since(started) });
+        return { opened };
+      },
+      (error: unknown) => {
+        log("space.open-failed", { ms: since(started), sessionGone: isSessionError(error), ...errorFields(error) });
+        return { error };
+      },
+    );
+    const [handle, result] = await Promise.all([accountHandle(session), opening]);
+    // Signed out meanwhile. Nothing may be awaited after this: the user can sign out during any wait.
+    if (current.current !== session) return;
+    if ("opened" in result) setState({ kind: "ready", session, handle, ...result.opened });
+    else if (isSessionError(result.error)) {
+      current.current = null;
+      setState({ kind: "signed-out", notice: SESSION_LOST });
+    } else {
+      setState({ kind: "failed", session, handle, message: `Couldn't open your Scribe space: ${errorMessage(result.error)}` });
     }
   }, []);
 
@@ -154,8 +154,7 @@ export function App() {
 
   /** Run `go` once the user agrees to everything the open page says leaving it would lose. */
   const guard = (go: () => void) => {
-    for (const question of leaveRef.current?.questions() ?? []) if (!window.confirm(question)) return;
-    go();
+    if (agreesTo(page.questions())) go();
   };
 
   /** A sidebar destination: nothing to do (or ask) for the page already shown. */
@@ -164,27 +163,26 @@ export function App() {
     guard(() => setView(next));
   };
 
-  // Closing or reloading the tab loses the same things: the browser asks, in its own words.
+  // Closing or reloading the tab loses the same things, and saves on their way: the browser asks, in its own words.
   useEffect(() => {
     const warn = (event: BeforeUnloadEvent) => {
-      const page = leaveRef.current;
-      if (deleting.current || (page && (page.questions().length > 0 || (ended && page.unsaved())))) event.preventDefault();
+      if (deleting.current || page.losesOnClose(ended)) event.preventDefault();
     };
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
-  }, [ended]);
+  }, [ended, page]);
 
   /** Off the page that stayed up after the sign-in ended. */
   const signInAgain = () => {
-    if (leaveRef.current?.unsaved() && !window.confirm(LEAVE_ENDED)) return;
+    if (page.unsaved() && !window.confirm(LEAVE_ENDED)) return;
     current.current = null;
     setState({ kind: "signed-out" });
   };
 
   const leave = async (session: OAuthSession, done?: string) => {
     leaving.current = true;
-    // Stop the chat while the session can still save what its turn did.
-    await chatRef.current?.stop();
+    // While the session can still save: what the open chat's turn did, and what the pages before it left on its way.
+    await page.finish();
     forgetAllKeys();
     // Before the session goes: the other tabs also hear that it ended, and mustn't take it for an expiry.
     signOuts.current?.announce(session.did);
@@ -259,11 +257,9 @@ export function App() {
             view={view}
             setView={setView}
             connect={connect}
-            chatRef={chatRef}
-            leaveRef={leaveRef}
+            page={page}
             guard={guard}
             onDelete={() => deleteEverything(state.session, state.space)}
-            onSettings={(settings) => setState((now) => (now.kind === "ready" && now.space === state.space ? { ...now, settings } : now))}
           />
         )}
       </Shell>
@@ -305,26 +301,22 @@ function Ready({
   view,
   setView,
   connect,
-  chatRef,
-  leaveRef,
+  page,
   guard,
   onDelete,
-  onSettings,
 }: {
   state: Extract<State, { kind: "ready" }>;
   view: View;
   setView: (view: View) => void;
   connect: OpenRouterConnectResult;
-  chatRef: { current: ChatController | null };
-  leaveRef: { current: LeaveCheck | null };
+  page: OpenPage;
   /** Run a way out of the page, asking first when something would be lost. */
   guard: (go: () => void) => void;
   /** Delete the Space and sign out. */
   onDelete: () => Promise<void>;
-  onSettings: (settings: Settings) => void;
 }) {
   const { space, settings } = state;
-  const updateSettings = async (patch: WebSettingsPatch) => onSettings(await updateWebSettings(space.workspace, patch));
+  const modelProblem = providerProblem(useSyncExternalStore(settings.subscribe, settings.get));
 
   if (view.kind === "model") {
     return (
@@ -333,9 +325,8 @@ function Ready({
           <p className="ok">Connected to OpenRouter. The key is kept in this tab only.</p>
         )}
         <ModelSettings
-          workspace={space.workspace}
-          settings={settings}
-          onSaved={onSettings}
+          account={settings}
+          page={page}
           notice={connect.kind === "failed" ? connect.message : undefined}
         />
       </>
@@ -347,10 +338,8 @@ function Ready({
         space={space}
         campaign={view.campaign}
         settings={settings}
-        updateSettings={updateSettings}
-        modelProblem={providerProblem(settings)}
-        chatRef={chatRef}
-        leaveRef={leaveRef}
+        modelProblem={modelProblem}
+        page={page}
         ended={state.ended === true}
         onOpenModel={() => guard(() => setView({ kind: "model" }))}
         onBack={() => setView({ kind: "campaigns" })}
@@ -360,21 +349,19 @@ function Ready({
   if (view.kind === "data") {
     return <YourData space={space} account={state.handle ? `@${state.handle}` : state.session.did} onDelete={onDelete} />;
   }
-  if (view.kind === "sources") return <Sources space={space} leaveRef={leaveRef} />;
+  if (view.kind === "sources") return <Sources space={space} page={page} />;
   if (view.kind === "oneshot") {
     return (
       <DraftingTable
         space={space}
         settings={settings}
-        updateSettings={updateSettings}
-        modelProblem={providerProblem(settings)}
-        chatRef={chatRef}
-        leaveRef={leaveRef}
+        modelProblem={modelProblem}
+        page={page}
         ended={state.ended === true}
         onOpenModel={() => guard(() => setView({ kind: "model" }))}
         onBack={() => setView({ kind: "campaigns" })}
       />
     );
   }
-  return <Campaigns space={space} leaveRef={leaveRef} onOpen={(campaign) => setView({ kind: "campaign", campaign })} />;
+  return <Campaigns space={space} page={page} onOpen={(campaign) => setView({ kind: "campaign", campaign })} />;
 }
