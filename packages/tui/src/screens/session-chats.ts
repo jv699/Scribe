@@ -22,6 +22,8 @@ export interface SessionChats {
   leave(host: SessionChatHost): void | Promise<void>;
   /** Every chat there is, open or left. */
   all(): ChatScreen[];
+  /** The chats Scribe is working in, or waiting for an answer. `inUse`: the keyboard goes to this one. */
+  working(): { inUse: boolean }[];
   /** What a chat nobody has open is doing. */
   leftState(id: string): ChatState;
   /** Called whenever `leftState` may have changed. */
@@ -120,6 +122,11 @@ export function makeSessionChats(renderer: CliRenderer): SessionChats {
     },
 
     all: () => [...entries.values()].flatMap(({ chat }) => chat ?? []),
+
+    working: () =>
+      [...entries.values()]
+        .filter(({ state }) => state !== "idle")
+        .map(({ host }) => ({ inUse: host?.isInputActive() ?? false })),
 
     leftState: (id) => {
       const entry = entries.get(id);

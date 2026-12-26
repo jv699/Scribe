@@ -35,7 +35,12 @@ export interface SetupRendererOptions {
 }
 
 export async function setupRenderer(options: SetupRendererOptions): Promise<RendererHarness> {
-  const setup = await createTestRenderer({ width: options.width, height: options.height });
+  const setup = await createTestRenderer({
+    width: options.width,
+    height: options.height,
+    // As the app starts it: what Ctrl+C does is the app's to decide.
+    exitOnCtrlC: false,
+  });
   const cellAt = (text: string, columns?: number): { fg: RGBA; bg: RGBA } => {
     const lines = setup.captureCharFrame().split("\n");
     const y = lines.findIndex((line) => line.slice(0, columns).includes(text));

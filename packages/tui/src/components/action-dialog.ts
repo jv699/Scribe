@@ -14,6 +14,11 @@ export interface ActionDialog {
   close(): void;
 }
 
+/**
+ * While it is up every key is the dialog's: it hears them before anything else,
+ * and the screen beneath, or a dialog it opened over, never does. Only Ctrl+C
+ * goes on, to the app, which quits.
+ */
 export function makeActionDialog(renderer: CliRenderer, options: ActionDialogOptions): ActionDialog {
   const dialog = makeDialog(renderer, { width: options.width });
   renderer.root.add(dialog.layer);
@@ -36,12 +41,11 @@ export function makeActionDialog(renderer: CliRenderer, options: ActionDialogOpt
   }
 
   const onKeypress = (key: KeyEvent): void => {
-    if (key.name === "escape") {
-      key.preventDefault();
-      close();
-      return;
-    }
-    tabWalk(renderer, buttons, key);
+    if (key.name === "c" && key.ctrl) return;
+    key.stopPropagation();
+    if (key.name === "escape") close();
+    // The focused button is after the listeners that mustn't hear the key, so it gets it from here.
+    else if (!tabWalk(renderer, buttons, key)) buttons.find((button) => button.focused)?.onKeyDown?.(key);
   };
 
   let closed = false;
@@ -54,7 +58,7 @@ export function makeActionDialog(renderer: CliRenderer, options: ActionDialogOpt
     options.onClose?.();
   }
 
-  renderer.keyInput.on("keypress", onKeypress);
+  renderer.keyInput.prependListener("keypress", onKeypress);
   dialog.open();
 
   return { content: dialog.content, addButton, close };

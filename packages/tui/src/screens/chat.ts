@@ -376,7 +376,7 @@ export async function makeChatScreen(renderer: CliRenderer, options: ChatScreenO
   const onKeypress = (key: KeyEvent): void => {
     if (options.isInputActive && !options.isInputActive()) return;
 
-    // Let the confirmation dialog's later listener receive the key.
+    // A dialog keeps its keys to itself; a picked effort is still being saved after it.
     if (modalOpen) {
       disarmShortcut();
       return;

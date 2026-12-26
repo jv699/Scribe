@@ -21,6 +21,7 @@ import type { LoadedSettings } from "../src/platform/settings-file.ts";
 import type { TerminalSettings } from "../src/platform/settings-file.ts";
 import type { ChatProvider } from "@scribe/core/provider/types.ts";
 import { createCampaign, listCampaigns, loadCampaign, type Campaign } from "@scribe/core/store/campaigns.ts";
+import { openChatLog } from "@scribe/core/store/chat-log.ts";
 import { createSession, setSessionStatus } from "@scribe/core/store/sessions.ts";
 import { listCharacters } from "@scribe/core/store/characters.ts";
 import { showConfirmDialog } from "../src/components/confirm-dialog.ts";
@@ -1057,6 +1058,31 @@ describe("clicking a button", () => {
     renderer.root.add(top);
   }
 
+  test("a dialog keeps its keys from whatever else is listening, but for Ctrl+C", async () => {
+    const heard: string[] = [];
+    // One listener from before the dialog and one from after it.
+    renderer.keyInput.on("keypress", (key) => heard.push(key.name));
+    let closed = 0;
+    let confirmed = 0;
+    const ask = (): void =>
+      showConfirmDialog(renderer, { title: "Really?", confirmLabel: "Yes", onConfirm: () => confirmed++, onClose: () => closed++ });
+    ask();
+    renderer.keyInput.on("keypress", (key) => heard.push(key.name));
+    await keys.pressKeys(["TAB"], 10);
+    keys.pressEnter();
+    await wait(10);
+    expect([confirmed, closed, heard]).toEqual([1, 1, []]);
+    ask();
+    keys.pressKey("ESCAPE");
+    await wait(40);
+    expect([confirmed, closed, heard]).toEqual([1, 2, []]);
+    ask();
+    // The app's, which quits from the menu.
+    keys.pressCtrlC();
+    await wait(10);
+    expect(exits).toBe(1);
+  });
+
   test("leaves the keyboard with the question it opened", async () => {
     let clicks = 0;
     let deleted = 0;
@@ -1347,6 +1373,142 @@ describe("the app", () => {
     expect(await frame()).toContain("Ready to plan.");
     keys.pressKey("ESCAPE");
     expect(await frame()).toContain("Press Escape again to go back");
+  });
+
+  test("a prompt not sent is there when its chat opens again, in this chat only", async () => {
+    const campaign = await createCampaign(fs, { name: "Vale", system: "", description: "" });
+    await createSession(fs, campaign, "First");
+    await createSession(fs, campaign, "Second");
+    await app.openCampaign(campaign);
+    await keys.typeText("an ambush at dusk", 1);
+    expect(await click("001 First")).not.toContain("an ambush at dusk");
+    await app.showMenu();
+    await click("Drafting Table");
+    await keys.typeText("a heist", 1);
+    expect(await frame()).toContain("a heist");
+    await app.openCampaign(campaign);
+    const session = await frame();
+    expect(session).toContain("an ambush at dusk");
+    expect(session).not.toContain("a heist");
+    // The cursor is at its end, and the prompt has the keyboard.
+    await keys.typeText(", in the rain", 1);
+    expect(await frame()).toContain("an ambush at dusk, in the rain");
+    await app.showMenu();
+    expect(await click("Drafting Table")).toContain("a heist");
+  });
+
+  describe("quitting while Scribe is at work", () => {
+    const QUESTION = "Quit before Scribe has finished?";
+
+    /** A campaign open on its one session, whose reply never ends. */
+    async function working(): Promise<Campaign> {
+      await restart({}, {
+        chatModel: () => ({
+          provider: {
+            async *streamChat() {
+              yield { type: "text", delta: "The road" };
+              await new Promise(() => {});
+            },
+          },
+          model: "test-model",
+          modelInfo: Promise.resolve(undefined),
+        }),
+      });
+      const campaign = await createCampaign(fs, { name: "Vale", system: "", description: "" });
+      await createSession(fs, campaign, "First");
+      await app.openCampaign(campaign);
+      await keys.typeText("plan", 1);
+      keys.pressEnter();
+      expect(await frame()).toContain("The road");
+      return campaign;
+    }
+
+    async function ctrlC(): Promise<string> {
+      keys.pressCtrlC();
+      await wait(40);
+      return renderer.isDestroyed ? "gone" : frame();
+    }
+
+    test("asks from the campaign list, where Escape only closes the question, and a second Ctrl+C quits", async () => {
+      await working();
+      await app.showMenu("campaigns");
+      expect(await ctrlC()).toContain(QUESTION);
+      expect(exits).toBe(0);
+      keys.pressKey("ESCAPE");
+      const after = await frame();
+      expect(after).not.toContain(QUESTION);
+      // Escape there would have gone back to the root menu, and the list has the keyboard again.
+      expect(after).toContain("Create Campaign");
+      expect(renderer.currentFocusedRenderable).toBeInstanceOf(SelectRenderable);
+      expect(await ctrlC()).toContain("1 session,");
+      expect(await ctrlC()).toBe("gone");
+      expect(exits).toBe(1);
+      // What it had done is saved.
+      const campaign = (await listCampaigns(fs))[0]!;
+      expect((await openChatLog(fs, campaign.dir, 1, "plan").load()).map((message) => message.content)).toEqual(["plan", "The road"]);
+    });
+
+    test("asks from the menu's Quit, and from the sidebar beside the chat", async () => {
+      const campaign = await working();
+      await keys.typeText("/back", 1);
+      keys.pressEnter();
+      await frame();
+      expect(await ctrlC()).toContain(QUESTION);
+      keys.pressKey("ESCAPE");
+      await frame();
+      await app.showMenu();
+      expect(await click("Quit")).toContain(QUESTION);
+      keys.pressKey("ESCAPE");
+      await frame();
+      await app.openCampaign(campaign);
+      // In the chat itself, which shows its reply, the double press is enough.
+      expect(await ctrlC()).not.toContain(QUESTION);
+      expect(await ctrlC()).toBe("gone");
+    });
+
+    test("asks from another chat, after its own double press", async () => {
+      const campaign = await working();
+      await createSession(fs, campaign, "Second");
+      await app.openCampaign(campaign);
+      expect(await frame()).toContain("… 001 First");
+      expect(await ctrlC()).not.toContain(QUESTION);
+      expect(await ctrlC()).toContain(QUESTION);
+      expect(await ctrlC()).toBe("gone");
+    });
+
+    test("comes after a screen's own question, which can be gone back to", async () => {
+      const campaign = await working();
+      await click("Settings");
+      await keys.typeText("X", 1);
+      expect(await ctrlC()).toContain("Quit without saving?");
+      expect(await ctrlC()).toContain(QUESTION);
+      keys.pressKey("ESCAPE");
+      const back = await frame();
+      expect(back).not.toContain(QUESTION);
+      expect(back).toContain("Quit without saving?");
+      // Confirming that one asks the next.
+      await keys.pressKeys(["TAB"], 10);
+      keys.pressEnter();
+      expect(await frame()).toContain(QUESTION);
+      await keys.pressKeys(["TAB"], 10);
+      keys.pressEnter();
+      await wait(40);
+      expect(exits).toBe(1);
+      expect((await loadCampaign(fs, campaign.dir))?.name).toBe("Vale");
+    });
+
+    test("over an open form, leaves what was typed in it", async () => {
+      await working();
+      await app.showMenu("campaigns");
+      await click("Create Campaign");
+      await keys.typeText("Barrow", 1);
+      expect(await ctrlC()).toContain(QUESTION);
+      keys.pressKey("ESCAPE");
+      const form = await frame();
+      expect(form).not.toContain(QUESTION);
+      await keys.typeText("moor", 1);
+      expect(await frame()).toContain("Barrowmoor");
+    });
   });
 
   test("Ctrl+C on the menu quits, once the screen is gone", async () => {
