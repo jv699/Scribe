@@ -199,7 +199,7 @@ The review found X1, X2 and C3 independently.
 ### Decisions
 
 Decided 2026-12-23, each as recommended: D1, D2, D4, D8, D11. Decided 2026-12-25, as
-recommended: D3, D7. The others are open.
+recommended: D3, D6, D7, D9, D10, D12; and D5, in another form than recommended.
 
 - **D1 (S1). Decided.** When a conversation changed elsewhere: refuse every save until it
   is reloaded, with a Reload action (recommended), or keep both copies.
@@ -210,23 +210,26 @@ recommended: D3, D7. The others are open.
   file on disk.
 - **D4 (C3). Decided.** Leaving a terminal chat mid-turn: keep the running chat and return
   to it on reopening (recommended), or stop the turn as the web does.
-- **D5.** Neither app can stop a turn without leaving or quitting. Add a stop
-  command (recommended)?
-- **D6 (M5).** Share the transcript recorder after the fixes (recommended), or
+- **D5. Decided.** Neither app could stop a turn without leaving or quitting. Rather
+  than a stop command (recommended): Escape twice while Scribe is replying
+  interrupts it and stays in the chat, in both apps, with a Stop button as well on
+  the web. In the terminal, leaving with the reply carrying on is now `/back` or
+  the sidebar. Built in PR 11.
+- **D6 (M5). Decided.** Share the transcript recorder after the fixes (recommended), or
   wait until transcripts next change.
 - **D7 (C5). Decided.** In ScribeBench, a cut-off reply gets its own status, rather than
   counting as done with a mark. Built in PR 7.
 - **D8 (W1). Decided.** When the sign-in expires with unsaved text: keep the page up for
   copying (recommended), but clear it at once after a sign-out in another tab,
   since that may be a shared computer.
-- **D9.** A prompt typed but not sent is lost on leaving a web chat, or an idle
+- **D9. Decided.** A prompt typed but not sent is lost on leaving a web chat, or an idle
   terminal one. Keep it for the session in memory (recommended), or leave it.
-- **D10.** Ctrl+C in the terminal while a reply is running behind another view, or
+- **D10. Decided.** Ctrl+C in the terminal while a reply is running behind another view, or
   since PR 4 in a session that isn't open, quits at once. Ask first, as
   ScribeBench does (recommended), or leave it.
 - **D11 (S1). Decided.** When the web picks up other devices' changes: on opening a
   campaign or the Drafting Table (recommended), or only with a Refresh button.
-- **D12 (N1).** Session reporting: correct the README now and design its return
+- **D12 (N1). Decided.** Session reporting: correct the README now and design its return
   separately (recommended), or bring it back as part of this work.
 
 ### Notes

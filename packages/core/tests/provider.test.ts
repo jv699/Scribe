@@ -675,6 +675,33 @@ describe("imperfect replies", () => {
     expect((await reply(JSON.stringify(whole), "application/json")).events).toEqual([{ type: "text", delta: "Act" }, finish]);
   });
 
+  test("messages left without a reply go out with the next one, and stay apart in the conversation", async () => {
+    let sent: ChatMessage[] = [];
+    const server = Bun.serve({
+      port: 0,
+      fetch: async (request) => {
+        sent = ((await request.json()) as { messages: ChatMessage[] }).messages;
+        return Response.json({ choices: [{ message: { content: "ok" } }] });
+      },
+    });
+    const conversation: ChatMessage[] = [
+      { role: "system", content: "rules" },
+      { role: "user", content: "a story" },
+      { role: "user", content: "no, a map" },
+      { role: "assistant", content: "Here." },
+      { role: "user", content: "thanks" },
+    ];
+    const before = structuredClone(conversation);
+    try {
+      const provider = createOpenAIProvider({ baseUrl: `http://localhost:${server.port}`, apiKey: "", model: "m" });
+      for await (const _ of provider.streamChat(conversation)) void _;
+    } finally {
+      server.stop(true);
+    }
+    expect(sent.map((m) => `${m.role}: ${m.content}`)).toEqual(["system: rules", "user: a story\n\nno, a map", "assistant: Here.", "user: thanks"]);
+    expect(conversation).toEqual(before);
+  });
+
   test("empty replies in an old conversation, and how a reply ended, are never sent", async () => {
     let sent: ChatMessage[] = [];
     server = Bun.serve({

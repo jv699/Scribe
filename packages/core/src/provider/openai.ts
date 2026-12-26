@@ -71,6 +71,21 @@ function saysSomething(message: ChatMessage): boolean {
   return message.role !== "assistant" || message.content.trim() !== "" || !!message.tool_calls?.length;
 }
 
+/**
+ * The conversation as it goes out. Messages of the user's in a row, which an
+ * interrupted or failed reply leaves, go as one: some models' chat templates
+ * (Mistral's, Gemma's) refuse a conversation whose roles don't alternate.
+ */
+function wireMessages(messages: ChatMessage[]): ReturnType<typeof toWire>[] {
+  const wire: ReturnType<typeof toWire>[] = [];
+  for (const message of messages.filter(saysSomething).map(toWire)) {
+    const last = wire.at(-1);
+    if (message.role === "user" && last?.role === "user") wire[wire.length - 1] = { ...last, content: `${last.content}\n\n${message.content}` };
+    else wire.push(message);
+  }
+  return wire;
+}
+
 interface RawToolCall {
   id?: string;
   function?: { name?: string; arguments?: string };
@@ -262,7 +277,7 @@ export function createOpenAIProvider(options: OpenAIProviderOptions): ChatProvid
     async *streamChat(messages: ChatMessage[], chatOptions?: ChatOptions): AsyncGenerator<ChatEvent> {
       const body: Record<string, unknown> = {
         model: options.model,
-        messages: messages.filter(saysSomething).map(toWire),
+        messages: wireMessages(messages),
         stream: true,
         // Unsupported compatible providers ignore this field.
         stream_options: { include_usage: true },

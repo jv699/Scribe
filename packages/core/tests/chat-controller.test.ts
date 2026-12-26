@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { makeAskChannel, ASK_USER_TOOL_NAME } from "../src/agent/ask.ts";
 import { CALL_NOT_RUN, CALL_UNFINISHED, type AgentTool } from "../src/agent/loop.ts";
 import type { ChatEvent, ChatMessage, ChatOptions, ChatProvider, ModelInfo } from "../src/provider/types.ts";
-import { ChatController, type ChatControllerOptions } from "../src/chat/controller.ts";
+import { ChatController, INTERRUPTED, type ChatControllerOptions } from "../src/chat/controller.ts";
 import { toolsFor } from "../src/agent/agents.ts";
 import { setActivePlan } from "../src/agent/tools/shared.ts";
 import type { ActiveOneshot } from "../src/agent/tools/types.ts";
@@ -521,6 +521,133 @@ describe("questions", () => {
     await settle(chat);
     expect(chat.question).toBeNull();
     expect(chat.messages.find((m) => m.role === "tool")!.content).toBe("Answer: Grim");
+  });
+});
+
+describe("interrupting a turn", () => {
+  /** A reply that writes `said`, then waits until its request is aborted. */
+  const endless = (said: string): Reply => (options) =>
+    (async function* () {
+      if (said) yield text(said);
+      await new Promise((_, reject) => options?.signal?.addEventListener("abort", () => reject(options.signal?.reason)));
+    })();
+  const notices = (chat: ChatController) => chat.rows().flatMap((row) => (row.kind === "notice" ? [row.text] : []));
+
+  test("keeps and saves the reply so far, says so, and the chat goes on from there", async () => {
+    const provider = scriptedProvider([endless("Once upon a"), [text("Darker, then.")]]);
+    const { log, store } = memoryLog();
+    const chat = await makeChat({ provider, chatLog: store });
+    expect(chat.interruptible).toBe(false);
+    type(chat, "a story");
+    await settle(chat, () => chat.messages.at(-1)?.content === "Once upon a");
+    expect(chat.interruptible).toBe(true);
+    chat.interrupt();
+    expect([chat.interruptible, chat.stopping]).toEqual([false, true]);
+    await settle(chat);
+    expect(chat.stopping).toBe(false);
+    expect(chat.rows().at(-1)).toEqual({ kind: "notice", text: INTERRUPTED, tone: "muted" });
+    expect(notices(chat)).toEqual([INTERRUPTED]);
+    expect(log.saved.map((m) => m.content)).toEqual(["a story", "Once upon a"]);
+
+    type(chat, "darker");
+    await settle(chat);
+    expect(provider.requests[1]!.map((m) => m.content)).toEqual(["a story", "Once upon a", "darker"]);
+    expect(chat.messages.at(-1)!.content).toBe("Darker, then.");
+  });
+
+  test("before the reply has begun, leaves no empty one behind", async () => {
+    const chat = await makeChat({ provider: scriptedProvider([endless("")]) });
+    type(chat, "a story");
+    await settle(chat, () => chat.messages.length === 2);
+    chat.interrupt();
+    await settle(chat);
+    expect(chat.messages.map((m) => m.role)).toEqual(["user"]);
+    expect(notices(chat)).toEqual([INTERRUPTED]);
+  });
+
+  test("a running tool finishes, nothing after it runs, and what is sent meanwhile goes out next", async () => {
+    const ran: string[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const provider = scriptedProvider([
+      [callTool("a", "read_session_notes", "{}", 0), callTool("b", "update_session_notes", "{}", 1)],
+      [text("Right.")],
+    ]);
+    const chat = await makeChat({
+      provider,
+      tools: [
+        tool("read_session_notes", async () => (ran.push("read"), await gate, "notes")),
+        tool("update_session_notes", () => (ran.push("update"), "saved")),
+      ],
+    });
+    type(chat, "plan");
+    await settle(chat, () => ran.length === 1);
+    chat.interrupt();
+    type(chat, "do this instead");
+    expect(chat.stopping).toBe(true);
+    release();
+    await settle(chat);
+    expect(ran).toEqual(["read"]);
+    expect(chat.messages.map((m) => m.content)).toEqual(["plan", "", "notes", CALL_NOT_RUN, "do this instead", "Right."]);
+    expect(chat.draft).toBe("");
+  });
+
+  test("what was queued comes back to the prompt at once, ahead of the draft", async () => {
+    const provider = scriptedProvider([endless("Once")]);
+    const chat = await makeChat({ provider });
+    type(chat, "a story");
+    await settle(chat, () => chat.messages.at(-1)?.content === "Once");
+    type(chat, "with a dragon");
+    chat.setDraft("and a");
+    chat.interrupt();
+    expect([chat.queued, chat.draft]).toEqual([[], "with a dragon\n\nand a"]);
+    await settle(chat);
+    expect(provider.requests).toHaveLength(1);
+  });
+
+  test("while the turn is prepared, sends nothing and leaves the message in the prompt", async () => {
+    let ready!: () => void;
+    const prepared = new Promise<void>((resolve) => (ready = resolve));
+    const provider = scriptedProvider([[text("ok")]]);
+    const chat = await makeChat({ provider, loadTurnContext: () => prepared.then(() => ({})) });
+    type(chat, "a story");
+    chat.interrupt();
+    ready();
+    await settle(chat);
+    expect([provider.requests.length, chat.messages.length, chat.draft]).toEqual([0, 0, "a story"]);
+    expect(notices(chat)).toEqual([INTERRUPTED]);
+    chat.send();
+    await settle(chat, () => chat.messages.at(-1)?.content === "ok");
+  });
+
+  test("dismisses an open question, and asks the model nothing more", async () => {
+    const ask = makeAskChannel();
+    const askTool: AgentTool = {
+      ...tool(ASK_USER_TOOL_NAME),
+      userDriven: true,
+      execute: async () => ((await ask.ask({ question: "Tone?", options: [{ label: "Grim" }, { label: "Light" }] })) ? "answered" : "declined"),
+    };
+    const provider = scriptedProvider([[callTool("q", ASK_USER_TOOL_NAME)]]);
+    const chat = await makeChat({ provider, ask, tools: [askTool] });
+    type(chat, "plan");
+    await settle(chat, () => chat.question !== null);
+    chat.interrupt();
+    await settle(chat);
+    expect([chat.question, provider.requests.length, chat.messages.at(-1)!.content]).toEqual([null, 1, "declined"]);
+  });
+
+  test("a turn that is over and only being saved can't be interrupted, and what is queued still goes", async () => {
+    let land!: () => void;
+    const gate = new Promise<void>((resolve) => (land = resolve));
+    const provider = scriptedProvider([[text("Done.")], [text("Next.")]]);
+    const chat = await makeChat({ provider, chatLog: { load: async () => [], save: () => gate } });
+    type(chat, "first");
+    await settle(chat, () => chat.isBusy && !chat.interruptible && chat.messages.at(-1)?.content === "Done.");
+    type(chat, "second");
+    chat.interrupt();
+    land();
+    await settle(chat, () => chat.messages.at(-1)?.content === "Next.");
+    expect(notices(chat)).toEqual([]);
   });
 });
 

@@ -189,10 +189,7 @@ describe("a session chat left while Scribe is working", () => {
       yield question;
     };
     await say("plan");
-    keys.pressKey("ESCAPE");
-    await wait(30);
-    keys.pressKey("ESCAPE");
-    await wait(30);
+    await say("/back");
     release();
     const lines = (await frame()).split("\n");
     expect(renderer.currentFocusedRenderable).toBeInstanceOf(SelectRenderable);
