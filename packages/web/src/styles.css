@@ -76,20 +76,19 @@ footer a { color: var(--text-dim); }
 
 /*
  * Coming up out of the dark. On a fresh load (.arriving, ui/Shell.tsx) night lifts, the fire catches (campfire.ts), and
- * the words follow. Only looks wait: everything can be clicked from the start. Nothing here may move the clearing or
- * the scene, which are measured to lay the fire.
+ * the words follow in two beats: the title, then the card. They fade in where they stand, without sliding. Only looks
+ * wait: everything can be clicked from the start. Nothing here may move the clearing or the scene, which are measured
+ * to lay the fire.
  */
 @media (prefers-reduced-motion: no-preference) {
   .gate.loading > header { animation: appear 0.3s 0.3s backwards; }
   .gate:not(.loading) > :is(.backdrop-scene, main, footer) { animation: appear 0.4s backwards; }
   .arriving > :is(.topbar, .sidebar) { animation: appear 0.3s backwards; }
   .arriving .home > .backdrop-scene { animation: appear 0.7s ease-out backwards; }
-  .arriving .home > h1 { animation: rise 0.4s 0.25s ease-out backwards; }
-  .arriving .home > .panel { animation: rise 0.4s 0.4s ease-out backwards; }
-  .arriving .home > .clearing { animation: appear 0.4s 0.4s backwards; }
+  .arriving .home > h1 { animation: appear 0.4s 0.2s backwards; }
+  .arriving .home > :is(.panel, .clearing) { animation: appear 0.4s 0.55s backwards; }
 }
 @keyframes appear { from { opacity: 0; } }
-@keyframes rise { from { opacity: 0; translate: 0 0.5rem; } }
 
 label, legend { display: block; color: var(--text); margin: 0 0 0.35rem; }
 input, textarea {
