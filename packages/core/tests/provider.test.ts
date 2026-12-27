@@ -365,7 +365,8 @@ describe("provider client", () => {
     const message = (baseUrl: string) =>
       collect(createOpenAIProvider({ baseUrl, apiKey: "", model: "m" })).then(() => "", (error: Error) => error.message);
     expect(await message("http://me:hunter2@127.0.0.1:1/v1?key=hunter2")).toStartWith("Couldn't reach http://127.0.0.1:1/v1. ");
-    for (const pasted of ["sk-hunter2", "me:hunter2@127.0.0.1:1/v1"]) {
+    // The name before the colon is looked up as a host: localhost, since some computers take seconds to give up on an unknown one.
+    for (const pasted of ["sk-hunter2", "localhost:hunter2@127.0.0.1:1/v1"]) {
       expect(await message(pasted)).toStartWith("Couldn't reach the provider (");
       expect(await message(pasted)).not.toContain("hunter2");
     }
