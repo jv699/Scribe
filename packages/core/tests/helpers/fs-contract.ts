@@ -135,6 +135,35 @@ export function describeScribeFsContract(backend: string, make: () => Promise<Co
       expect(await fs.readText("elsewhere.md")).toBeNull();
     });
 
+    test("moveDir carries a folder with everything in it, empty folders too", async () => {
+      await fs.writeText("CoS/campaign.md", "campaign");
+      await fs.writeText("CoS/.scribe/trash/001-a.md", "older");
+      await fs.makeDir("CoS/sessions");
+      await fs.writeText("CoS 2/campaign.md", "another");
+
+      await fs.moveDir("CoS", ".scribe/trash/CoS");
+      expect((await fs.list("")).map((entry) => entry.name).sort()).toEqual([".scribe", "CoS 2"]);
+      expect((await fs.list(".scribe/trash/CoS")).map((entry) => entry.name).sort()).toEqual([".scribe", "campaign.md", "sessions"]);
+      expect((await fs.readText(".scribe/trash/CoS/campaign.md"))?.text).toBe("campaign");
+      expect((await fs.readText(".scribe/trash/CoS/.scribe/trash/001-a.md"))?.text).toBe("older");
+      // The name is free again.
+      await fs.writeText("CoS/campaign.md", "new", { expected: null });
+    });
+
+    test("moveDir refuses a name that is taken, a file, and a folder that isn't there, changing nothing", async () => {
+      await fs.writeText("a/doc.md", "a");
+      await fs.writeText("b/doc.md", "b");
+      await fs.makeDir("empty");
+      await fs.writeText("file.md", "f");
+      for (const taken of ["b", "empty", "file.md"]) await expect(fs.moveDir("a", taken)).rejects.toBeInstanceOf(ConflictError);
+      await expect(fs.moveDir("missing", "c")).rejects.toBeInstanceOf(ConflictError);
+      await expect(fs.moveDir("file.md", "c")).rejects.toBeInstanceOf(UnsafePathError);
+      await expect(fs.moveDir("", "c")).rejects.toBeInstanceOf(UnsafePathError);
+      expect((await fs.readText("a/doc.md"))?.text).toBe("a");
+      expect((await fs.readText("b/doc.md"))?.text).toBe("b");
+      expect(await fs.list("c")).toEqual([]);
+    });
+
     test("remove deletes a file, and removing nothing is fine", async () => {
       await fs.writeText("log.jsonl", "x");
       await fs.remove("log.jsonl");
@@ -163,6 +192,9 @@ export function describeScribeFsContract(backend: string, make: () => Promise<Co
       }
       await fs.writeText("in.md", "x");
       await expect(fs.move("in.md", "../out.md")).rejects.toBeInstanceOf(UnsafePathError);
+      await fs.makeDir("in");
+      await expect(fs.moveDir("in", "../out")).rejects.toBeInstanceOf(UnsafePathError);
+      await expect(fs.moveDir("../out", "moved")).rejects.toBeInstanceOf(UnsafePathError);
       expect((await fs.readText("in.md"))?.text).toBe("x");
     });
 

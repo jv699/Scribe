@@ -29,7 +29,7 @@ describe("web colors come from the web palette", () => {
       ["textMuted", [background, surface, surfaceRaised, well]],
       ["gold", [background, surface]],
       ["flameCore", [background, surface, surfaceRaised, surfaceActive]],
-      ["danger", [background, surface]],
+      ["danger", [background, surface, surfaceRaised, surfaceActive]],
       ["success", [background, surface]],
       ["textOnAccent", [theme.accent]],
       ["parchmentInk", [parchment]],

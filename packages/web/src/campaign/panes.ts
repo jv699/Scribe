@@ -43,13 +43,26 @@ export function leaveQuestions(options: { unsaved: string | null; stopsChat: boo
   return questions;
 }
 
+/** What becomes of what is deleted. */
+const toTrash = (what: string): string =>
+  `${what} move to a trash folder in your account. The only way to get them back is to download everything from Your data.`;
+
 /** What to ask before deleting a session, whose chat a delete stops first. */
 export function deleteSessionQuestion(session: Pick<Session, "number" | "title">, chatBusy: boolean): string {
   return [
     `Delete session ${session.number}, "${session.title}"?`,
     ...(chatBusy ? ["Scribe is still working in it, and will be stopped."] : []),
-    "Its notes and conversation move to a trash folder in your account. The only way to get them back is to download everything from Your data.",
+    toTrash("Its notes and conversation"),
     `Anything already added to ${PANE_LABELS.story} stays there.`,
+  ].join(" ");
+}
+
+/** What to ask before deleting a whole campaign, whose open chat a delete stops first. */
+export function deleteCampaignQuestion(campaign: Pick<Campaign, "name">, chatBusy: boolean): string {
+  return [
+    `Delete the campaign "${campaign.name}"?`,
+    ...(chatBusy ? ["Scribe is still working in it, and will be stopped."] : []),
+    toTrash("All its sessions, conversations, characters and settings"),
   ].join(" ");
 }
 

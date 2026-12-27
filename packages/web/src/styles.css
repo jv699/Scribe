@@ -88,6 +88,7 @@ button:active:enabled { box-shadow: var(--frame-ink), inset 0 3px var(--flame-em
 button:focus-visible { outline: 2px solid var(--flame-core); outline-offset: 3px; }
 button.ghost, ::file-selector-button { color: var(--text-dim); background: var(--surface-raised); box-shadow: var(--frame); font-weight: 400; }
 button.ghost:hover:enabled, button.ghost:active:enabled { color: var(--text); background: var(--surface-active); box-shadow: var(--frame); }
+button.ghost.danger, button.ghost.danger:is(:hover, :active):enabled { color: var(--danger); }
 ::file-selector-button { font: inherit; border: 0; margin: 2px 1rem 2px 2px; padding: 0.35rem 0.9rem; cursor: pointer; }
 button:disabled { opacity: 0.55; cursor: default; }
 /* Buttons that are a row, a card or an icon: no frame of their own. */
@@ -384,6 +385,8 @@ details.advanced form { margin-top: 0.5rem; }
 .campaign-pane > h2 { color: var(--text); margin-top: 0; overflow-wrap: anywhere; }
 .campaign-pane form { margin-bottom: 1rem; }
 .campaign-pane .buttons { margin-bottom: 1rem; }
+.delete-campaign { margin-top: 2rem; padding-top: 1.25rem; border-top: 2px dotted var(--line); }
+.delete-campaign > h3 { margin: 0 0 0.5rem; color: var(--gold); font-size: 1.15rem; font-weight: 600; }
 .pane-failure .error { margin-bottom: 0.5rem; }
 ul.characters { list-style: none; padding: 0; margin: 0 0 1.25rem; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 16rem), 1fr)); gap: 1rem; }
 ul.characters li { display: flex; flex-direction: column; }

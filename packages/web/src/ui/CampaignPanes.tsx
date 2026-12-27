@@ -36,6 +36,7 @@ import {
   CAMPAIGN_GONE,
   PANE_IDLE,
   PANE_LABELS,
+  deleteCampaignQuestion,
   discardQuestion,
   reloadCampaign,
   reloadFailure,
@@ -61,6 +62,13 @@ export interface CampaignPaneProps {
   page: OpenPage;
   /** The campaign object changed (renamed, reloaded): re-render what shows it. */
   onCampaignChange: () => void;
+}
+
+export interface CampaignSettingsProps extends CampaignPaneProps {
+  /** Delete the campaign and leave it. Throws, still in the campaign, when that failed. */
+  onDelete: () => Promise<void>;
+  /** Nothing can be deleted any more: the sign-in has ended. */
+  ended: boolean;
 }
 
 /**
@@ -439,12 +447,12 @@ function StoryView(props: CampaignPaneProps) {
 
 // Campaign settings
 
-export function CampaignSettingsPane(props: CampaignPaneProps) {
+export function CampaignSettingsPane(props: CampaignSettingsProps) {
   return <FreshCampaign {...props}>{() => <SettingsView {...props} />}</FreshCampaign>;
 }
 
-function SettingsView(props: CampaignPaneProps) {
-  const { space, campaign, onCampaignChange } = props;
+function SettingsView(props: CampaignSettingsProps) {
+  const { space, campaign, page, onCampaignChange, onDelete, ended } = props;
   const fs = space.workspace.campaigns;
   /** The details as last read or saved: what a save expects to find. */
   const [baseline, setBaseline] = useState<Required<CampaignDetails>>(() => campaignDetails(campaign));
@@ -452,7 +460,10 @@ function SettingsView(props: CampaignPaneProps) {
 
   const dirty = detailsDirty(draft, baseline);
   const editor = useEditor("settings", props, dirty);
-  const { busy, failure, notice } = editor;
+  const { failure, notice } = editor;
+  /** How deleting the campaign stands: said beside its own button, below the form. */
+  const [deletion, setDeletion] = useState<PaneStatus>(PANE_IDLE);
+  const busy = editor.busy || deletion.busy;
 
   const setField = (key: keyof CampaignDetails) => (event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
     const value = event.target.value;
@@ -499,6 +510,19 @@ function SettingsView(props: CampaignPaneProps) {
       showCampaign();
       return "Reloaded: these are the settings as they are now.";
     });
+
+  const remove = () => {
+    if (busy || !window.confirm(deleteCampaignQuestion(campaign, page.chat?.isBusy ?? false))) return;
+    // Not through `editor.save`: deleting waits for every save on its way, and would wait for itself.
+    void runEdit(
+      setDeletion,
+      async () => {
+        await onDelete();
+        return "Deleted.";
+      },
+      (e) => ({ conflict: false, message: `Couldn't delete the campaign: ${errorMessage(e)}` }),
+    );
+  };
 
   return (
     <section className="campaign-pane">
@@ -558,13 +582,27 @@ function SettingsView(props: CampaignPaneProps) {
         {failure && <FailureNote failure={failure} busy={busy} onReload={() => void reload()} />}
         <div className="buttons">
           <button type="submit" disabled={busy || !dirty}>
-            {busy ? "Saving…" : "Save"}
+            {editor.busy ? "Saving…" : "Save"}
           </button>
           <button type="button" className="ghost" disabled={busy || !dirty} onClick={revert}>
             Discard changes
           </button>
         </div>
       </form>
+      <div className="delete-campaign">
+        <h3>Delete campaign</h3>
+        <p className="hint">Takes the campaign off your list, with its sessions, conversations and characters.</p>
+        {deletion.failure && (
+          <p className="error" role="alert">
+            {deletion.failure.message}
+          </p>
+        )}
+        <div className="buttons">
+          <button type="button" className="ghost danger" disabled={busy || ended} onClick={remove}>
+            {deletion.busy ? "Deleting…" : "Delete campaign…"}
+          </button>
+        </div>
+      </div>
     </section>
   );
 }

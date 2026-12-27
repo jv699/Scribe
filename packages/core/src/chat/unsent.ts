@@ -18,4 +18,9 @@ export class UnsentText {
       },
     };
   }
+
+  /** Drop the text of every conversation `gone` picks, by name: what they were about is deleted. */
+  forget(gone: (conversation: string) => boolean): void {
+    for (const conversation of [...this.texts.keys()]) if (gone(conversation)) this.texts.delete(conversation);
+  }
 }

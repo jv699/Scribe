@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { ConflictError, type Workspace } from "@scribe/core/platform/fs.ts";
 import { describeScribeFsContract } from "@scribe/core/testing/fs-contract.ts";
 import { describeStoreContract } from "@scribe/core/testing/store-contract.ts";
-import { createCampaign, loadCampaign } from "@scribe/core/store/campaigns.ts";
+import { createCampaign, listCampaigns, loadCampaign, trashCampaign } from "@scribe/core/store/campaigns.ts";
 import { openChatLog } from "@scribe/core/store/chat-log.ts";
 import { createSession, listSessions, readSessionNotes, trashSession, writeSessionNotes } from "@scribe/core/store/sessions.ts";
 import { openSpaceWorkspace, recordKeyFor } from "../src/platform/atproto-fs.ts";
@@ -333,6 +333,94 @@ describe("atproto backend", () => {
     await expect(fs.move("CoS/sessions/001-a.md", "CoS/.scribe/trash/001-a.md")).rejects.toBeInstanceOf(ConflictError);
     expect(await fs.readText("CoS/sessions/001-a.md")).toBeNull();
     expect(space.snapshot()).toEqual([]);
+  });
+
+  test("moving a folder is one listing and one batch, and takes along what another device wrote in it", async () => {
+    const space = makeFakeSpace();
+    const { workspace } = await openSpaceWorkspace(space);
+    const fs = workspace.campaigns;
+    const large = "x".repeat(INLINE_TEXT_LIMIT + 1);
+    await fs.writeText("CoS/campaign.md", "campaign");
+    await fs.writeText("CoS/.scribe/plan.jsonl", large);
+    await space.otherDevice.writeText("campaigns/CoS/sessions/001-a.md", "from my phone");
+
+    space.resetCalls();
+    await fs.moveDir("CoS", ".scribe/trash/CoS");
+    expect(space.calls).toMatchObject({ listAll: 1, applyWrites: 1 });
+    expect(space.totalCalls()).toBe(2);
+    const paths = [".scribe/plan.jsonl", "campaign.md", "sessions/001-a.md"].map((path) => `campaigns/.scribe/trash/CoS/${path}`);
+    expect(space.snapshot().map(({ path }) => path).sort()).toEqual(paths);
+    const reloaded = (await openSpaceWorkspace(space)).workspace.campaigns;
+    expect((await reloaded.readText(".scribe/trash/CoS/.scribe/plan.jsonl"))?.text).toBe(large);
+  });
+
+  test("a folder too big for one batch goes in several, each within what the Space takes", async () => {
+    const space = makeFakeSpace();
+    const { workspace } = await openSpaceWorkspace(space);
+    const fs = workspace.campaigns;
+    const campaign = await createCampaign(fs, { name: "CoS", system: "", description: "" });
+    for (let i = 0; i < 120; i++) await fs.writeText(`CoS/sessions/${i}.md`, "short");
+    // Every quote is two bytes in a request.
+    for (let i = 0; i < 5; i++) await fs.writeText(`CoS/.scribe/${i}.jsonl`, '"'.repeat(200 * 1024));
+
+    const batches: Array<{ writes: number; bytes: number; paths: string[] }> = [];
+    const { applyWrites } = space;
+    space.applyWrites = (writes) => {
+      batches.push({
+        writes: writes.length,
+        bytes: new TextEncoder().encode(JSON.stringify(writes)).length,
+        paths: writes.flatMap((write) => (write.op === "delete" ? [] : [write.value.path])),
+      });
+      return applyWrites(writes);
+    };
+    await trashCampaign(fs, campaign);
+    expect(batches.length).toBeGreaterThan(2);
+    for (const { writes, bytes } of batches) {
+      expect(writes).toBeLessThanOrEqual(200);
+      expect(bytes).toBeLessThan(900 * 1024);
+    }
+    // What makes it a campaign goes first.
+    expect(batches[0]!.paths).toContain("campaigns/.scribe/trash/CoS/campaign.md");
+    expect(space.snapshot().every(({ path }) => path.startsWith("campaigns/.scribe/trash/CoS"))).toBe(true);
+  });
+
+  test("a campaign whose deletion fails at the start is as it was; one that fails later is deleted", async () => {
+    const space = makeFakeSpace();
+    const { workspace } = await openSpaceWorkspace(space);
+    const fs = workspace.campaigns;
+    const campaign = await createCampaign(fs, { name: "CoS", system: "", description: "" });
+    for (let i = 0; i < 120; i++) await fs.writeText(`CoS/sessions/${i}.md`, "short");
+    const before = space.snapshot();
+
+    space.failNext("applyWrites", new Error("network down"));
+    await expect(trashCampaign(fs, campaign)).rejects.toThrow("network down");
+    expect(space.snapshot()).toEqual(before);
+    expect((await listCampaigns(fs)).map((left) => left.name)).toEqual(["CoS"]);
+
+    const { applyWrites } = space;
+    space.applyWrites = async (writes) => {
+      const cids = await applyWrites(writes);
+      space.failNext("applyWrites", new Error("network down"));
+      return cids;
+    };
+    await trashCampaign(fs, campaign);
+    expect(await listCampaigns(fs)).toEqual([]);
+    // Nothing is lost: what couldn't follow is still there to download.
+    expect(space.snapshot()).toHaveLength(before.length);
+  });
+
+  test("a deletion whose reply was lost still counts", async () => {
+    const space = makeFakeSpace();
+    const fs = (await openSpaceWorkspace(space)).workspace.campaigns;
+    const campaign = await createCampaign(fs, { name: "CoS", system: "", description: "" });
+    const { applyWrites } = space;
+    space.applyWrites = async (writes) => {
+      await applyWrites(writes);
+      throw new Error("connection reset");
+    };
+    await trashCampaign(fs, campaign);
+    expect(await listCampaigns(fs)).toEqual([]);
+    expect((await fs.readText(".scribe/trash/CoS/campaign.md"))?.text).toContain("CoS");
   });
 
   test("refresh picks up what other devices changed", async () => {
