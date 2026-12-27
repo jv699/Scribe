@@ -61,6 +61,16 @@ function fileSegments(path: string, opts: PathOptions): { parents: string[]; nam
   return { parents: segments, name };
 }
 
+/** What is at `path`, a link itself rather than what it points at, or null when nothing is. */
+async function lstatOrNull(path: string): Promise<Stats | null> {
+  try {
+    return await lstat(path);
+  } catch (error) {
+    if (errorCode(error) === "ENOENT") return null;
+    throw error;
+  }
+}
+
 /** Open a regular file without following a symlink at its name (unless `follow`). */
 async function openRegular(path: string, name: string, flags: number, mode?: number, follow = false): Promise<FileHandle> {
   let file: FileHandle;
@@ -325,6 +335,23 @@ export function makeNodeFs(root: string, options: NodeFsOptions = {}): NodeFs {
         if (!(await lstat(sourcePath)).isFile()) throw new UnsafePathError(`${source.name} is not a regular file`);
         const toDir = (await directory(destination.parents, true))!;
         await rename(sourcePath, join(toDir, destination.name));
+      });
+    },
+
+    moveDir(from, to) {
+      return serial(async () => {
+        const source = fileSegments(from, pathOptions);
+        const destination = fileSegments(to, pathOptions);
+        const fromDir = await directory(source.parents, false);
+        const sourcePath = join(fromDir ?? join(root, ...source.parents), source.name);
+        const stats = await lstatOrNull(sourcePath);
+        if (!stats) throw new ConflictError(`${source.name} is no longer there`);
+        if (!stats.isDirectory()) throw new UnsafePathError(`${source.name} is not a safe directory.`);
+        const toPath = join((await directory(destination.parents, true))!, destination.name);
+        // rename would replace an empty folder.
+        if (await lstatOrNull(toPath)) throw new ConflictError(`${destination.name} already exists`);
+        const move = () => rename(sourcePath, toPath);
+        await (process.platform === "win32" ? retryWhileHeld(move) : move());
       });
     },
 

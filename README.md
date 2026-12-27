@@ -174,7 +174,8 @@ A saved plan's page at the Drafting Table has a button that downloads it as a
 printable PDF, drawn map included, and one that deletes it. A deleted plan moves
 to `.scribe/trash` in your one-shots, which **Your data** includes. A session's
 chat has the same button: its notes and conversation move to the campaign's
-`.scribe/trash`.
+`.scribe/trash`. **Campaign settings** can delete the whole campaign, which moves
+to `.scribe/trash` beside your campaigns.
 
 Not in the web app: ScribeBench and real-world names from Behind the Name.
 

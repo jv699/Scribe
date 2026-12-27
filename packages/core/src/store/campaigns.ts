@@ -1,5 +1,6 @@
 import { baseName, ConflictError, dirName, joinPath, type ScribeFs } from "../platform/fs.ts";
 import { errorFields, log } from "../platform/logger.ts";
+import { freeName } from "./files.ts";
 import { parseFrontmatter, serializeFrontmatter, updateFrontmatterFile } from "./frontmatter.ts";
 import { sanitizeFolderName, today, uniqueName } from "./naming.ts";
 
@@ -27,6 +28,8 @@ export interface NewCampaign {
 }
 
 const CAMPAIGN_FILE = "campaign.md";
+/** Beside the campaigns, where a listing doesn't look. */
+const TRASH_DIR = ".scribe/trash";
 const DESCRIPTION_HEADING = "## Description";
 const BACKGROUND_HEADING = "## Background";
 const STORY_HEADING = "## The Story So Far";
@@ -186,6 +189,23 @@ export async function listCampaigns(fs: ScribeFs): Promise<Campaign[]> {
     if (campaign) campaigns.push(campaign);
   }
   return campaigns.sort((a, b) => a.created.localeCompare(b.created));
+}
+
+/**
+ * Soft-delete a campaign with everything in it, into the trash beside the
+ * campaigns, numbered when the trash already has one of that name. It is
+ * deleted once its `campaign.md` has moved: what a backend that moves a folder
+ * in parts couldn't take along after that stays behind, listed nowhere.
+ */
+export async function trashCampaign(fs: ScribeFs, campaign: Pick<Campaign, "dir">): Promise<void> {
+  const to = joinPath(TRASH_DIR, await freeName(fs, TRASH_DIR, campaign.dir));
+  try {
+    await fs.moveDir(campaign.dir, to);
+  } catch (error) {
+    const moved = await fs.readText(joinPath(to, CAMPAIGN_FILE)).catch(() => null);
+    if (!moved || (await loadCampaign(fs, campaign.dir))) throw error;
+    log("campaign.trash-incomplete", errorFields(error));
+  }
 }
 
 /** How often to look again when `campaign.md` keeps changing under a claim. */

@@ -126,6 +126,27 @@ export function makeMemoryFs(name = "memory"): MemoryFs {
       files.delete(from);
       files.set(to, { ...file, version: stamp() });
     },
+    async moveDir(from, to) {
+      for (const path of [from, to]) {
+        const segments = pathSegments(path);
+        if (segments.length === 0) throw new UnsafePathError("the folder itself can't be moved");
+        checkParents(segments);
+      }
+      if (files.has(from)) throw new UnsafePathError(`${from} is not a folder`);
+      if (!isDir(from)) throw new ConflictError(`${from} is no longer there`);
+      if (files.has(to) || isDir(to)) throw new ConflictError(`${to} already exists`);
+      const inside = `${from}/`;
+      for (const [path, file] of [...files]) {
+        if (!path.startsWith(inside)) continue;
+        files.delete(path);
+        files.set(to + path.slice(from.length), { ...file, version: stamp() });
+      }
+      for (const dir of [...dirs]) {
+        if (dir !== from && !dir.startsWith(inside)) continue;
+        dirs.delete(dir);
+        dirs.add(to + dir.slice(from.length));
+      }
+    },
     async remove(path) {
       if (fileAt(path)) files.delete(path);
     },

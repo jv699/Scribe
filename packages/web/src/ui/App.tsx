@@ -62,9 +62,18 @@ export function App() {
   /** Set while this tab signs out, so its own sign-out doesn't read as an expired session. */
   const leaving = useRef(false);
   const signOuts = useRef<SignOuts | null>(null);
-  /** Set while everything is being deleted: the page stays put, so how it went is always seen. */
+  /** Set while everything is being deleted. */
   const deleting = useRef(false);
-  const [busyDeleting, setBusyDeleting] = useState(false);
+  /** The page stays put while something on it is being deleted, so how it went is always seen. */
+  const [holding, setHolding] = useState(false);
+  const hold = async (work: () => Promise<void>) => {
+    setHolding(true);
+    try {
+      await work();
+    } finally {
+      setHolding(false);
+    }
+  };
   const [view, setViewState] = useState<View>({ kind: "home" });
   /** How the OpenRouter connect this page came back from went, until it has been shown. */
   const [connect, setConnect] = useState<OpenRouterConnectResult>({ kind: "none" });
@@ -215,17 +224,16 @@ export function App() {
   };
 
   /** Delete the Space, then sign out: there is nothing left to be signed in to. Throws, still signed in, when deleting failed. */
-  const deleteEverything = async (session: OAuthSession, space: OpenedSpace) => {
-    deleting.current = true;
-    setBusyDeleting(true);
-    try {
-      await space.deleteAll();
-      await leave(session, DELETED);
-    } finally {
-      deleting.current = false;
-      setBusyDeleting(false);
-    }
-  };
+  const deleteEverything = (session: OAuthSession, space: OpenedSpace) =>
+    hold(async () => {
+      deleting.current = true;
+      try {
+        await space.deleteAll();
+        await leave(session, DELETED);
+      } finally {
+        deleting.current = false;
+      }
+    });
 
   const session = state.kind === "opening" || state.kind === "ready" || state.kind === "failed" ? state.session : undefined;
   const handle = state.kind === "ready" || state.kind === "failed" ? state.handle : null;
@@ -235,7 +243,7 @@ export function App() {
       <Shell
         account={handle ? `@${handle}` : session.did}
         place={state.kind === "ready" ? view.kind : null}
-        disabled={busyDeleting || ended}
+        disabled={holding || ended}
         onGo={(to) => goTo({ kind: to })}
         onSignOut={() => guard(() => void leave(session))}
       >
@@ -271,6 +279,7 @@ export function App() {
             connect={connect}
             page={page}
             guard={guard}
+            hold={hold}
             onDelete={() => deleteEverything(state.session, state.space)}
           />
         )}
@@ -315,6 +324,7 @@ function Ready({
   connect,
   page,
   guard,
+  hold,
   onDelete,
 }: {
   state: Extract<State, { kind: "ready" }>;
@@ -324,6 +334,8 @@ function Ready({
   page: OpenPage;
   /** Run a way out of the page, asking first when something would be lost. */
   guard: (go: () => void) => void;
+  /** Keep the user on the page while `work` runs. */
+  hold: (work: () => Promise<void>) => Promise<void>;
   /** Delete the Space and sign out. */
   onDelete: () => Promise<void>;
 }) {
@@ -357,6 +369,7 @@ function Ready({
       <CampaignView
         space={space}
         campaign={view.campaign}
+        onHold={hold}
         settings={settings}
         modelProblem={modelProblem}
         page={page}

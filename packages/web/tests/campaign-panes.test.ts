@@ -13,6 +13,7 @@ import { campaignDetails } from "@scribe/core/campaign-edits.ts";
 import { createCharacter, updateCharacter } from "@scribe/core/store/characters.ts";
 import {
   CAMPAIGN_GONE,
+  deleteCampaignQuestion,
   deleteSessionQuestion,
   discardQuestion,
   leaveQuestions,
@@ -50,6 +51,16 @@ describe("deleting a session", () => {
     expect(idle).toStartWith('Delete session 3, "The Bell Tower"? Its notes and conversation move to a trash folder');
     expect(idle).toContain("Story So Far stays");
     expect(deleteSessionQuestion({ number: 3, title: "The Bell Tower" }, true)).toContain("Scribe is still working in it");
+  });
+});
+
+describe("deleting a campaign", () => {
+  test("names the campaign, says where it goes, and mentions a turn only when one is running", () => {
+    const idle = deleteCampaignQuestion({ name: "Curse of Strahd" }, false);
+    expect(idle).toStartWith('Delete the campaign "Curse of Strahd"? All its sessions');
+    expect(idle).toContain("move to a trash folder in your account");
+    expect(idle).not.toContain("still working");
+    expect(deleteCampaignQuestion({ name: "Curse of Strahd" }, true)).toContain("Scribe is still working in it");
   });
 });
 

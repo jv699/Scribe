@@ -21,7 +21,7 @@ import {
 import { sessionChatLog, sessionSetup } from "@scribe/core/chat-setup.ts";
 import { campaignCompletions } from "@scribe/core/completions.ts";
 import { errorMessage } from "@scribe/core/format.ts";
-import { rereadCampaign, type Campaign } from "@scribe/core/store/campaigns.ts";
+import { rereadCampaign, trashCampaign, type Campaign } from "@scribe/core/store/campaigns.ts";
 import { createSession, listSessions, trashSession, type Session } from "@scribe/core/store/sessions.ts";
 import {
   CAMPAIGN_GONE,
@@ -50,11 +50,14 @@ const PANES: PaneName[] = ["characters", "story", "settings"];
 export interface CampaignViewProps extends ChatPageProps {
   space: OpenedSpace;
   campaign: Campaign;
+  /** Keep the user on this page while `work` runs, so how it went is always seen. */
+  onHold: (work: () => Promise<void>) => Promise<void>;
 }
 
 export function CampaignView({
   space,
   campaign,
+  onHold,
   settings,
   modelProblem,
   page,
@@ -71,6 +74,17 @@ export function CampaignView({
   /** The session being deleted, by number: its chat is closed until that settles. */
   const [deleting, setDeleting] = useState<number | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  /** The whole campaign is being deleted: its chat is closed, and nothing else in it can be opened or made. */
+  const [deletingCampaign, setDeletingCampaign] = useState(false);
+  /** The same, for what began before it and goes on during it. */
+  const deletingCampaignRef = useRef(false);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const [pane, setPane] = useState<Pane>("chat");
   /** The open session's chat once it has loaded, for the sidebar's activity mark. */
   const [chat, setChat] = useState<ChatController | null>(null);
@@ -174,6 +188,8 @@ export function CampaignView({
 
   const create = async (title: string) => {
     const created = await page.land(createSession(fs, campaign, title));
+    // The delete waited for this, and takes the session along: its page stays up.
+    if (deletingCampaignRef.current) return;
     await load();
     showSession(created);
   };
@@ -199,6 +215,33 @@ export function CampaignView({
     }
     setDeleting(null);
   };
+
+  /**
+   * Delete the whole campaign, then go back to the list. As with a session,
+   * its chat stops first; every other save on its way lands first too, so that
+   * it goes along (one that never answers isn't waited for: the store refuses a
+   * save into a campaign that has gone). If the delete fails, the chat opens
+   * again from what it saved.
+   */
+  const removeCampaign = () =>
+    onHold(async () => {
+      deletingCampaignRef.current = true;
+      setDeletingCampaign(true);
+      try {
+        await page.finish();
+        await page.land(trashCampaign(fs, campaign));
+      } catch (e) {
+        deletingCampaignRef.current = false;
+        setDeletingCampaign(false);
+        // A session made just before the delete isn't on the list yet.
+        void load();
+        throw e;
+      }
+      // The next campaign of this name gets the same folder, and mustn't find what was typed in this one.
+      unsent.forget((conversation) => conversation.slice(0, conversation.lastIndexOf("#")) === campaign.dir);
+      // Unless the sign-in ended meanwhile, and took the page.
+      if (mounted.current) onBack();
+    });
 
   const showPane = (next: PaneName) => {
     closeDrawer();
@@ -231,6 +274,7 @@ export function CampaignView({
                     type="button"
                     className={isOpen && !shown ? "row inside" : "row"}
                     aria-current={shown ? "true" : undefined}
+                    disabled={deletingCampaign}
                     onClick={() => showSession(session)}
                   >
                     <span className="row-number">{session.number}.</span>
@@ -242,7 +286,7 @@ export function CampaignView({
             })}
           </ul>
         )}
-        <NewSession onCreate={create} buttonClass="ghost" />
+        <NewSession onCreate={create} buttonClass="ghost" disabled={deletingCampaign} />
         <nav className="campaign-nav" aria-label="Campaign">
           <ul className="rows">
             {PANES.map((name) => (
@@ -251,6 +295,7 @@ export function CampaignView({
                   type="button"
                   className="row"
                   aria-current={pane === name ? "true" : undefined}
+                  disabled={deletingCampaign}
                   onClick={() => showPane(name)}
                 >
                   <Sprite name={name} className="row-icon" />
@@ -280,9 +325,9 @@ export function CampaignView({
             </>
           )}
           {open && deleting === open.number && <p className="muted">Deleting…</p>}
-          {open && deleting !== open.number && (
+          {open && deleting !== open.number && !deletingCampaign && (
             <SessionChat
-              key={`${campaign.dir}#${open.number}`}
+              key={conversationOf(campaign, open.number)}
               space={space}
               campaign={campaign}
               session={open}
@@ -302,11 +347,14 @@ export function CampaignView({
         </div>
         {pane === "characters" && <CharactersPane {...paneProps} />}
         {pane === "story" && <StoryPane {...paneProps} />}
-        {pane === "settings" && <CampaignSettingsPane {...paneProps} />}
+        {pane === "settings" && <CampaignSettingsPane {...paneProps} onDelete={removeCampaign} ended={ended} />}
       </div>
     </>
   );
 }
+
+/** What a session's conversation goes by in this tab. */
+const conversationOf = (campaign: Campaign, session: number): string => `${campaign.dir}#${session}`;
 
 function SessionChat({
   space,
@@ -325,7 +373,7 @@ function SessionChat({
   deleteDisabled: boolean;
 }) {
   const { workspace } = space;
-  const savedAs = `${campaign.dir}#${session.number}`;
+  const savedAs = conversationOf(campaign, session.number);
   return (
     <ScribeChat
       {...page}
@@ -347,11 +395,20 @@ function SessionChat({
 }
 
 /** The New session button, which becomes its form. In the sidebar, and in the page of a campaign with no sessions. */
-function NewSession({ onCreate, buttonClass }: { onCreate: (title: string) => Promise<void>; buttonClass?: string }) {
+function NewSession({
+  onCreate,
+  buttonClass,
+  disabled = false,
+}: {
+  onCreate: (title: string) => Promise<void>;
+  buttonClass?: string;
+  disabled?: boolean;
+}) {
   const [creating, setCreating] = useState(false);
-  if (!creating) {
+  // An open form goes with the campaign: nothing can be made in it any more.
+  if (!creating || disabled) {
     return (
-      <button type="button" className={buttonClass} onClick={() => setCreating(true)}>
+      <button type="button" className={buttonClass} disabled={disabled} onClick={() => setCreating(true)}>
         New session
       </button>
     );
