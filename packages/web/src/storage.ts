@@ -14,6 +14,10 @@ export interface OpenedSpace {
   workspace: Workspace;
   /** Re-read the Space, to pick up changes made on another device. */
   refresh(): Promise<void>;
+  /** What is in the trash, as last listed. */
+  trash(): { files: number; bytes: number };
+  /** Delete what `trash` counts, for good. */
+  emptyTrash(): Promise<void>;
   /** Delete the Space and everything in it, for good. Sign out afterward: the workspace is useless. */
   deleteAll(): Promise<void>;
 }

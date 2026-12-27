@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { Campfire, layOutCamp, skyAt } from "../src/campfire.ts";
+import { Campfire, FRAME_MS, layOutCamp, skyAt } from "../src/campfire.ts";
 import { randomFrom } from "../src/scene.ts";
 import { SKIES, TENT, theme } from "../src/theme.ts";
 
@@ -44,6 +44,32 @@ describe("the fire", () => {
     const twin = new Campfire(DESKTOP, "ember", randomFrom(1));
     twin.step();
     expect(twin.draw()).toEqual(fire.draw());
+  });
+
+  test("can catch from embers: within about a second it is most of its usual height", () => {
+    const { x, y } = DESKTOP.fire;
+    /** How far above its foot the fire's own orange reaches. */
+    const height = (fire: Campfire) => {
+      const pixels = fire.draw();
+      const orange = Buffer.from(theme.accent.slice(1), "hex");
+      for (let up = 30; up > 0; up--)
+        for (let at = x - 8; at <= x + 8; at++) {
+          const start = ((y - up) * DESKTOP.width + at) * 4;
+          if (orange.every((part, i) => pixels[start + i] === part)) return up;
+        }
+      return 0;
+    };
+    /** Flames leap about: their height over two dozen frames. */
+    const usual = (fire: Campfire) => {
+      let sum = 0;
+      for (let i = 0; i < 24; i++, fire.step()) sum += height(fire);
+      return sum / 24;
+    };
+    const catching = new Campfire(DESKTOP, "tide", randomFrom(3), true);
+    const full = usual(new Campfire(DESKTOP, "tide", randomFrom(4)));
+    expect(height(catching)).toBeLessThan(full / 2);
+    for (let i = 0; i < 1000 / FRAME_MS; i++) catching.step();
+    expect(usual(catching)).toBeGreaterThan(full * 0.6);
   });
 
   test("keeps to the palette and inside its picture, however small that is", () => {

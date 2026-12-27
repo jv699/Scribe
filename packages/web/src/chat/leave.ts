@@ -18,8 +18,8 @@ export interface LeaveCheck {
   unsaved(): boolean;
 }
 
-/** How long signing out waits for saves: one that never answers mustn't keep a shared computer signed in. */
-const SIGN_OUT_SAVE_MS = 10_000;
+/** How long `finish` waits for saves: one that never answers mustn't keep a shared computer signed in, or a deletion from starting. */
+const FINISH_SAVE_MS = 10_000;
 
 /** The page that is open, and the saves of the ones before it that haven't landed yet. */
 export class OpenPage implements LeaveCheck {
@@ -67,8 +67,8 @@ export class OpenPage implements LeaveCheck {
     return this.landing.size > 0 || this.questions().length > 0 || (ended && this.unsaved());
   }
 
-  /** Before signing out, while the session can still save: stop the chat, and wait for every save. */
-  async finish(limitMs = SIGN_OUT_SAVE_MS): Promise<void> {
+  /** Before signing out, deleting the campaign, or emptying the trash, while there is still somewhere to save: stop the chat, and wait for every save. */
+  async finish(limitMs = FINISH_SAVE_MS): Promise<void> {
     const saved = (async () => {
       await this.chat?.stop();
       await this.landed();

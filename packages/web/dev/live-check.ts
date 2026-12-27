@@ -183,6 +183,19 @@ async function storeChecks(records: SpaceRecords): Promise<void> {
     const gone = await reopened.workspace.bench.readText(`${dir}/big.md`);
     return { ok: there?.text === big && gone === null, detail: { matched: there?.text === big, gone: gone === null } };
   });
+  await check("moveDir carries a folder whose files take more than one batch", async () => {
+    // Every quote is two bytes in a request, so these fill batches as far as they go.
+    const quotes = '"'.repeat(200 * 1024);
+    for (const n of [1, 2, 3]) await fs.writeText(`${dir}/folder/deep/${n}.md`, quotes);
+    await fs.writeText(`${dir}/folder/top.md`, "top");
+    await fs.moveDir(`${dir}/folder`, `${dir}/trash/folder`);
+    const reopened = (await openSpaceWorkspace(records, { blobCache: memoryBlobCache() })).workspace.bench;
+    const deep = await Promise.all([1, 2, 3].map((n) => reopened.readText(`${dir}/trash/folder/deep/${n}.md`)));
+    const top = await reopened.readText(`${dir}/trash/folder/top.md`);
+    const left = await reopened.list(`${dir}/folder`);
+    const whole = top?.text === "top" && deep.every((read) => read?.text === quotes);
+    return { ok: whole && left.length === 0, detail: { whole, left: left.length } };
+  });
   await check("a reload reports the same versions and modified stamps", async () => {
     const before = await fs.list(`${dir}/moved`);
     const reopened = await openSpaceWorkspace(records, { blobCache: memoryBlobCache() });

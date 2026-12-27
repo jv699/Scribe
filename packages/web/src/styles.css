@@ -62,6 +62,34 @@ footer a { color: var(--text-dim); }
 .gate > footer { padding: 1.5rem 1rem 1rem; }
 .gate > footer a { text-shadow: var(--outline); }
 .gate form button { width: calc(100% - 4px); }
+/* Starting up: the wordmark in the middle, which nothing else moves. */
+.gate.loading > p { margin: 0 1rem auto; }
+.gate.loading > footer { position: absolute; bottom: 0; }
+/*
+ * What is worth saying only when a wait turns out long: later than the pages give up waiting (font.ts, ui/Home.tsx), or it
+ * would flash just before them. Hidden, not only clear: until then nothing in it takes focus.
+ */
+.late { animation: late 0s 1.5s backwards; }
+@keyframes late { from { visibility: hidden; } }
+/* A quick start goes from the dark straight to the page. */
+.gate.loading > header { animation: late 0s 0.3s backwards; }
+
+/*
+ * Coming up out of the dark. On a fresh load (.arriving, ui/Shell.tsx) night lifts, the fire catches (campfire.ts), and
+ * the words follow. Only looks wait: everything can be clicked from the start. Nothing here may move the clearing or
+ * the scene, which are measured to lay the fire.
+ */
+@media (prefers-reduced-motion: no-preference) {
+  .gate.loading > header { animation: appear 0.3s 0.3s backwards; }
+  .gate:not(.loading) > :is(.backdrop-scene, main, footer) { animation: appear 0.4s backwards; }
+  .arriving > :is(.topbar, .sidebar) { animation: appear 0.3s backwards; }
+  .arriving .home > .backdrop-scene { animation: appear 0.7s ease-out backwards; }
+  .arriving .home > h1 { animation: rise 0.4s 0.25s ease-out backwards; }
+  .arriving .home > .panel { animation: rise 0.4s 0.4s ease-out backwards; }
+  .arriving .home > .clearing { animation: appear 0.4s 0.4s backwards; }
+}
+@keyframes appear { from { opacity: 0; } }
+@keyframes rise { from { opacity: 0; translate: 0 0.5rem; } }
 
 label, legend { display: block; color: var(--text); margin: 0 0 0.35rem; }
 input, textarea {
@@ -88,6 +116,7 @@ button:active:enabled { box-shadow: var(--frame-ink), inset 0 3px var(--flame-em
 button:focus-visible { outline: 2px solid var(--flame-core); outline-offset: 3px; }
 button.ghost, ::file-selector-button { color: var(--text-dim); background: var(--surface-raised); box-shadow: var(--frame); font-weight: 400; }
 button.ghost:hover:enabled, button.ghost:active:enabled { color: var(--text); background: var(--surface-active); box-shadow: var(--frame); }
+button.ghost.danger, button.ghost.danger:is(:hover, :active):enabled { color: var(--danger); }
 ::file-selector-button { font: inherit; border: 0; margin: 2px 1rem 2px 2px; padding: 0.35rem 0.9rem; cursor: pointer; }
 button:disabled { opacity: 0.55; cursor: default; }
 /* Buttons that are a row, a card or an icon: no frame of their own. */
@@ -384,6 +413,8 @@ details.advanced form { margin-top: 0.5rem; }
 .campaign-pane > h2 { color: var(--text); margin-top: 0; overflow-wrap: anywhere; }
 .campaign-pane form { margin-bottom: 1rem; }
 .campaign-pane .buttons { margin-bottom: 1rem; }
+.delete-campaign { margin-top: 2rem; padding-top: 1.25rem; border-top: 2px dotted var(--line); }
+.delete-campaign > h3 { margin: 0 0 0.5rem; color: var(--gold); font-size: 1.15rem; font-weight: 600; }
 .pane-failure .error { margin-bottom: 0.5rem; }
 ul.characters { list-style: none; padding: 0; margin: 0 0 1.25rem; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 16rem), 1fr)); gap: 1rem; }
 ul.characters li { display: flex; flex-direction: column; }

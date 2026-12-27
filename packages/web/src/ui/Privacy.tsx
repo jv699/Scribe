@@ -69,7 +69,11 @@ export function Privacy() {
           copy now and then, from Your data.
         </p>
 
-        <h2>Deleting everything</h2>
+        <h2>Deleting</h2>
+        <p>
+          A campaign, session, character or one-shot you delete goes to a trash folder in the same space, and stays
+          there until you choose Empty trash in Your data.
+        </p>
         <p>
           Sign in, open Your data, and choose Delete everything. That deletes the whole space from your account. Your
           account's host may keep backups for a while under its own policy, and your model provider keeps what it was

@@ -31,6 +31,7 @@ import {
 } from "@scribe/core/platform/fs.ts";
 import { log } from "@scribe/core/platform/logger.ts";
 import { makeSerial } from "@scribe/core/serial.ts";
+import { isTrashed } from "@scribe/core/store/files.ts";
 import { memoryBlobCache, type BlobCache } from "./blob-cache.ts";
 import { INLINE_TEXT_LIMIT } from "./nsid.ts";
 import { RecordExistsError, RecordMissingError, type FileRecord, type RecordWrite, type SpaceRecords, type StoredRecord } from "./records.ts";
@@ -53,9 +54,22 @@ export interface SpaceWorkspace {
   workspace: Workspace;
   /** List the Space again and replace the index, to see what other devices changed. */
   refresh(): Promise<void>;
+  /** What the trash folders of every store hold, as last listed. */
+  trash(): { files: number; bytes: number };
+  /** Delete what `trash` counts at the call, for good. What is put there after that stays. */
+  emptyTrash(): Promise<void>;
   /** Delete the Space with every file in it, and this device's cached copies. The workspace is useless afterward. */
   deleteAll(): Promise<void>;
 }
+
+/** The most writes the Space takes in one batch. */
+const MAX_BATCH_WRITES = 200;
+/** The most text put in one batch, as JSON: a request over about 1 MB is refused. */
+const MAX_BATCH_BYTES = 700 * 1024;
+/** How often to go on emptying the trash when files in it keep going by themselves. */
+const EMPTY_TRIES = 3;
+/** Room for the rest of a record in a batch: its path, dates, and blob reference. */
+const RECORD_OVERHEAD = 1024;
 
 const encoder = new TextEncoder();
 // ignoreBOM keeps a leading byte-order mark in the text, so blob text round-trips exactly.
@@ -157,6 +171,18 @@ export async function openSpaceWorkspace(records: SpaceRecords, options: SpaceWo
     if (previous?.record.blob && previous.cid !== cid) await cache.delete(previous.cid);
     if (bytes) await cache.put(cid, bytes);
     return cid;
+  }
+
+  /** Record a completed move in the index and the cache, whose bytes are kept by version. */
+  async function settleMove(from: string, source: Indexed, to: string, rkey: string, cid: string | undefined, record: FileRecord): Promise<void> {
+    if (cid === undefined) throw new Error(`The Space didn't say what it stored at ${to}`);
+    index.delete(from);
+    await settle(to, rkey, cid, record);
+    if (source.record.blob) {
+      const bytes = await cache.get(source.cid);
+      if (bytes) await cache.put(cid, bytes);
+      await cache.delete(source.cid);
+    }
   }
 
   /** The record for new content at `path`, uploading a blob when it doesn't go inline. */
@@ -359,16 +385,73 @@ export async function openSpaceWorkspace(records: SpaceRecords, options: SpaceWo
             }
             throw error;
           }
-          const cid = cids.get(rkey);
-          if (cid === undefined) throw new Error(`The Space didn't say what it stored at ${to}`);
-          index.delete(fromName);
-          await settle(toName, rkey, cid, record);
-          if (source.record.blob) {
-            const bytes = await cache.get(source.cid);
-            if (bytes) await cache.put(cid, bytes);
-            await cache.delete(source.cid);
-          }
+          await settleMove(fromName, source, toName, rkey, cids.get(rkey), record);
           if (listed.record.blob && listed.cid !== source.cid) await cache.delete(listed.cid);
+        });
+      },
+
+      moveDir(from, to) {
+        return serial(async () => {
+          for (const path of [from, to]) {
+            const segments = pathSegments(path);
+            if (segments.length === 0) throw new UnsafePathError("the folder itself can't be moved");
+            checkParents(segments);
+          }
+          const fromName = full(from);
+          const toName = full(to);
+          // As a move looks at its file: what other devices wrote in the folder
+          // since goes along. One listing, rather than a request for each file.
+          index = await loadIndex(records);
+          const folder = index.get(fromName);
+          if (folder && !folder.record.dir) throw new UnsafePathError(`${from} is not a folder`);
+          if (!isDir(fromName)) throw new ConflictError(`${from} is no longer there`);
+          if (index.has(toName) || isDir(toName)) throw new ConflictError(`${to} already exists`);
+
+          const inside = `${fromName}/`;
+          const depth = (path: string): number => path.split("/").length;
+          const moves = await Promise.all(
+            [...index]
+              .filter(([path]) => path === fromName || path.startsWith(inside))
+              .sort(([a], [b]) => depth(a) - depth(b))
+              .map(async ([path, source]) => {
+                const target = toName + path.slice(fromName.length);
+                return { path, source, target, rkey: await recordKeyFor(target), record: { ...source.record, path: target } };
+              }),
+          );
+          const batches: Array<typeof moves> = [];
+          let bytes = 0;
+          for (const move of moves) {
+            const size = encoder.encode(JSON.stringify(move.record.text ?? "")).length + RECORD_OVERHEAD;
+            const batch = batches.at(-1);
+            // Each file is two writes: its copy, and the original's end.
+            if (batch && (batch.length + 1) * 2 <= MAX_BATCH_WRITES && bytes + size <= MAX_BATCH_BYTES) {
+              batch.push(move);
+              bytes += size;
+            } else {
+              batches.push([move]);
+              bytes = size;
+            }
+          }
+          for (const batch of batches) {
+            let cids: Map<string, string>;
+            try {
+              cids = await records.applyWrites(
+                batch.flatMap(({ source, rkey, record }): RecordWrite[] => [
+                  { op: "create", rkey, value: record },
+                  { op: "delete", rkey: source.rkey },
+                ]),
+              );
+            } catch (error) {
+              // Another device got in between, or only the reply was lost: learn what is there now, if that can be asked.
+              index = await loadIndex(records).catch(() => index);
+              if (error instanceof RecordExistsError) throw new ConflictError(`${to} already exists`);
+              if (error instanceof RecordMissingError) throw new ConflictError(`${from} changed while it was being moved`);
+              throw error;
+            }
+            for (const { path, source, target, rkey, record } of batch) {
+              await settleMove(path, source, target, rkey, cids.get(rkey), record);
+            }
+          }
         });
       },
 
@@ -388,6 +471,9 @@ export async function openSpaceWorkspace(records: SpaceRecords, options: SpaceWo
     };
   }
 
+  /** Everything in a trash, folder markers included, by full path. */
+  const trashed = (): Array<[string, Indexed]> => [...index].filter(([path]) => isTrashed(path.slice(path.indexOf("/") + 1)));
+
   const readOverride = options.readPromptOverride;
   const workspace: Workspace = {
     campaigns: makeStore("campaigns"),
@@ -404,6 +490,38 @@ export async function openSpaceWorkspace(records: SpaceRecords, options: SpaceWo
       serial(async () => {
         index = await loadIndex(records);
       }),
+    trash() {
+      const files = trashed().filter(([, { record }]) => !record.dir);
+      return { files: files.length, bytes: files.reduce((sum, [, { record }]) => sum + record.size, 0) };
+    },
+    emptyTrash() {
+      // Now, not in its turn: only what the user was told about, since it can't be brought back.
+      const paths = trashed().map(([path]) => path);
+      return serial(async () => {
+        for (let tries = 1; ; tries++) {
+          try {
+            const left = paths.flatMap((path) => {
+              const entry = index.get(path);
+              return entry ? [{ path, entry }] : [];
+            });
+            for (let at = 0; at < left.length; at += MAX_BATCH_WRITES) {
+              const batch = left.slice(at, at + MAX_BATCH_WRITES);
+              await records.applyWrites(batch.map(({ entry }) => ({ op: "delete", rkey: entry.rkey })));
+              for (const { path, entry } of batch) {
+                index.delete(path);
+                if (entry.record.blob) await cache.delete(entry.cid);
+              }
+            }
+            return;
+          } catch (error) {
+            // One gone already refuses its whole batch, and a batch may have landed with only its reply lost: look again.
+            index = await loadIndex(records).catch(() => index);
+            if (!(error instanceof RecordMissingError)) throw error;
+            if (tries === EMPTY_TRIES) throw new ConflictError("the trash is being changed on another device");
+          }
+        }
+      });
+    },
     deleteAll: () =>
       // After any write already on its way, so none lands behind the deletion.
       serial(async () => {

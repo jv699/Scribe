@@ -16,6 +16,7 @@ import {
   loadCampaign,
   replaceStorySoFar,
   rereadCampaign,
+  trashCampaign,
   updateCampaignDetails,
 } from "../../src/store/campaigns.ts";
 import { loadInstructions, loadOneshotInstructions, loadPromptOverride } from "../../src/store/instructions.ts";
@@ -409,6 +410,44 @@ export function describeStoreContract(backend: string, make: () => Promise<Store
         const campaign = await createCampaign(fs, { name: "..", system: "5e", description: "" });
         expect(campaign.dir).toBe("Campaign");
         expect(await namesIn(fs, "")).toEqual(["Campaign"]);
+      });
+
+      test("trashCampaign takes everything in the campaign out of the list, and leaves the others", async () => {
+        const campaign = await createCampaign(fs, { name: "CoS", system: "5e", description: "" });
+        await createCampaign(fs, { name: "ToA", system: "5e", description: "" });
+        const session = await createSession(fs, campaign, "One");
+        await openChatLog(fs, campaign.dir, 1, "plan").save([{ role: "user", content: "first plan" }]);
+        await createCharacter(fs, campaign, { name: "Mara", className: "", description: "" });
+
+        await trashCampaign(fs, campaign);
+        expect((await listCampaigns(fs)).map((left) => left.name)).toEqual(["ToA"]);
+        expect(await rereadCampaign(fs, campaign)).toBe(false);
+        expect(await namesIn(fs, "")).toEqual([".scribe", "ToA"]);
+        const trashed = ".scribe/trash/CoS";
+        expect(await namesIn(fs, trashed)).toEqual([".scribe", "campaign.md", "characters", "sessions"]);
+        expect(await textOf(fs, `.scribe/trash/${session.path}`)).toContain("One");
+        expect(await textOf(fs, `${trashed}/.scribe/plan-session-001.jsonl`)).toContain("first plan");
+
+        // Nothing still open can bring it back.
+        await expect(createSession(fs, campaign, "Late")).rejects.toThrow();
+        expect(await namesIn(fs, "")).toEqual([".scribe", "ToA"]);
+      });
+
+      test("a deleted campaign's name is free, and the trash keeps each one", async () => {
+        for (const description of ["first", "second"]) {
+          const campaign = await createCampaign(fs, { name: "CoS", system: "", description });
+          expect(campaign.dir).toBe("CoS");
+          await trashCampaign(fs, campaign);
+        }
+        expect(await textOf(fs, ".scribe/trash/CoS/campaign.md")).toContain("first");
+        expect(await textOf(fs, ".scribe/trash/CoS-2/campaign.md")).toContain("second");
+      });
+
+      test("trashing a campaign that has gone is refused", async () => {
+        const campaign = await createCampaign(fs, { name: "CoS", system: "", description: "" });
+        await trashCampaign(fs, campaign);
+        await expect(trashCampaign(fs, campaign)).rejects.toBeInstanceOf(ConflictError);
+        expect(await namesIn(fs, ".scribe/trash")).toEqual(["CoS"]);
       });
     });
 

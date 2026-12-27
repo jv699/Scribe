@@ -1,7 +1,7 @@
 import { baseName, dirName, joinPath, type ScribeFs } from "../platform/fs.ts";
 import { log } from "../platform/logger.ts";
 import { chatLogPath, type ChatLogMode } from "./chat-log.ts";
-import { markdownNames, moveToTrash, readMarkdownFiles } from "./files.ts";
+import { markdownNames, moveToTrash, readMarkdownFiles, TRASH_DIR } from "./files.ts";
 import { parseFrontmatter, replaceBody, serializeFrontmatter, updateFrontmatterFile } from "./frontmatter.ts";
 import { createUniqueMarkdown, slugify, today } from "./naming.ts";
 import { assertCampaignFolder, claimSessionNumber, type Campaign } from "./campaigns.ts";
@@ -18,7 +18,6 @@ export interface Session {
 }
 
 const SESSIONS_DIR = "sessions";
-const TRASH_DIR = ".scribe/trash";
 const LOG_MODES: readonly ChatLogMode[] = ["plan", "report"];
 const VALID_STATUSES: readonly SessionStatus[] = ["planning", "ready", "played"];
 

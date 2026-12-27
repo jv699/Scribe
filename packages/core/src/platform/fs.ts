@@ -60,6 +60,13 @@ export interface ScribeFs {
   makeDir(dir: string): Promise<void>;
   /** Move a file, replacing any file at `to` and creating its parent directories. */
   move(from: string, to: string): Promise<void>;
+  /**
+   * Move a folder with everything in it to a name nothing has yet
+   * (`ConflictError` when something does, or when `from` isn't there). A
+   * backend that can't do it in one step moves the files directly in the folder
+   * first, so a failure part-way leaves only what is deeper in it behind.
+   */
+  moveDir(from: string, to: string): Promise<void>;
   /** Remove a file; nothing there is not an error. */
   remove(path: string): Promise<void>;
   /** Where `path` is, for people: the terminal app shows the real path (`~/…`), a web app a name. */

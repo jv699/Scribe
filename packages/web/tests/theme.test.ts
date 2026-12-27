@@ -13,6 +13,11 @@ describe("web colors come from the web palette", () => {
     expect(css.match(/#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(/gi)).toBeNull();
   });
 
+  test("a page waiting for its script is already the palette's background", async () => {
+    const ground = await Bun.file(`${import.meta.dir}/../src/ground.css`).text();
+    expect(ground.match(/--[a-z-]+: #[0-9a-f]+/gi)).toEqual([`--background: ${theme.background}`]);
+  });
+
   test("every custom property the stylesheet uses is a palette color or its own", () => {
     const own = [...css.matchAll(/^\s*(--[a-z-]+):/gm)].map((m) => m[1]!);
     const defined = new Set([...Object.keys(theme).map(cssVariable), ...own]);
@@ -29,7 +34,7 @@ describe("web colors come from the web palette", () => {
       ["textMuted", [background, surface, surfaceRaised, well]],
       ["gold", [background, surface]],
       ["flameCore", [background, surface, surfaceRaised, surfaceActive]],
-      ["danger", [background, surface]],
+      ["danger", [background, surface, surfaceRaised, surfaceActive]],
       ["success", [background, surface]],
       ["textOnAccent", [theme.accent]],
       ["parchmentInk", [parchment]],

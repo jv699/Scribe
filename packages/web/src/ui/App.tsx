@@ -53,7 +53,7 @@ const SESSION_LOST = "Your sign-in expired or was revoked. Sign in again to cont
 /** Where a signed-in user is. */
 type View = { kind: "home" } | { kind: "campaigns"; creating?: boolean } | { kind: "campaign"; campaign: Campaign } | { kind: "oneshot" } | { kind: "sources" } | { kind: "model" } | { kind: "data" };
 
-export function App() {
+export function App({ fonts }: { /** Settles when a page can be shown in its own lettering (`font.ts`). */ fonts: Promise<void> }) {
   const [state, setState] = useState<State>({ kind: "starting" });
   const [client, setClient] = useState<BrowserOAuthClient | null>(null);
   const started = useRef(false);
@@ -62,16 +62,28 @@ export function App() {
   /** Set while this tab signs out, so its own sign-out doesn't read as an expired session. */
   const leaving = useRef(false);
   const signOuts = useRef<SignOuts | null>(null);
-  /** Set while everything is being deleted: the page stays put, so how it went is always seen. */
+  /** Set while everything is being deleted. */
   const deleting = useRef(false);
-  const [busyDeleting, setBusyDeleting] = useState(false);
+  /** The page stays put while something on it is being deleted, so how it went is always seen. */
+  const [holding, setHolding] = useState(false);
+  const hold = async (work: () => Promise<void>) => {
+    setHolding(true);
+    try {
+      await work();
+    } finally {
+      setHolding(false);
+    }
+  };
   const [view, setViewState] = useState<View>({ kind: "home" });
   /** How the OpenRouter connect this page came back from went, until it has been shown. */
   const [connect, setConnect] = useState<OpenRouterConnectResult>({ kind: "none" });
+  /** Until the first move: only a page that comes with the app itself is brought up slowly. */
+  const [arriving, setArriving] = useState(true);
   /** Go somewhere; leaving the Model screen retires the connect result it showed. */
   const setView = useCallback((next: View) => {
     if (next.kind !== "model") setConnect({ kind: "none" });
     log("app.view", { view: next.kind });
+    setArriving(false);
     setViewState(next);
   }, []);
   // The sidebar is in reach however far down a page is scrolled: the next one still starts at its top.
@@ -117,7 +129,7 @@ export function App() {
         return { error };
       },
     );
-    const [handle, result] = await Promise.all([accountHandle(session), opening]);
+    const [handle, result] = await Promise.all([accountHandle(session), opening, fonts]);
     // Signed out meanwhile. Nothing may be awaited after this: the user can sign out during any wait.
     if (current.current !== session) return;
     if ("opened" in result) setState({ kind: "ready", session, handle, unsent: new UnsentText(), ...result.opened });
@@ -127,7 +139,7 @@ export function App() {
     } else {
       setState({ kind: "failed", session, handle, message: `Couldn't open your Scribe space: ${errorMessage(result.error)}` });
     }
-  }, []);
+  }, [fonts]);
 
   useEffect(() => {
     if (started.current) return;
@@ -154,13 +166,16 @@ export function App() {
         const session = await resumeSession(oauth);
         log("auth.resumed", { signedIn: session !== null });
         if (session) await open(session);
-        else setState({ kind: "signed-out" });
+        else {
+          await fonts;
+          setState({ kind: "signed-out" });
+        }
       } catch (error) {
         log("auth.resume-failed", errorFields(error));
         setState({ kind: "signed-out", notice: `Sign-in didn't finish: ${errorMessage(error)}` });
       }
     })();
-  }, [open, sessionEnded]);
+  }, [fonts, open, sessionEnded]);
 
   const ended = state.kind === "ready" && state.ended === true;
 
@@ -215,31 +230,34 @@ export function App() {
   };
 
   /** Delete the Space, then sign out: there is nothing left to be signed in to. Throws, still signed in, when deleting failed. */
-  const deleteEverything = async (session: OAuthSession, space: OpenedSpace) => {
-    deleting.current = true;
-    setBusyDeleting(true);
-    try {
-      await space.deleteAll();
-      await leave(session, DELETED);
-    } finally {
-      deleting.current = false;
-      setBusyDeleting(false);
-    }
-  };
+  const deleteEverything = (session: OAuthSession, space: OpenedSpace) =>
+    hold(async () => {
+      deleting.current = true;
+      try {
+        await space.deleteAll();
+        await leave(session, DELETED);
+      } finally {
+        deleting.current = false;
+      }
+    });
 
-  const session = state.kind === "opening" || state.kind === "ready" || state.kind === "failed" ? state.session : undefined;
-  const handle = state.kind === "ready" || state.kind === "failed" ? state.handle : null;
+  // One screen for both, so that starting up is one picture and then the page.
+  if (state.kind === "starting" || state.kind === "opening") {
+    const session = state.kind === "opening" ? state.session : null;
+    return <Loading what={session ? "Opening your Scribe space…" : "Loading…"} onSignOut={session && (() => void leave(session))} />;
+  }
 
-  if (session) {
+  if (state.kind === "ready" || state.kind === "failed") {
+    const { session, handle } = state;
     return (
       <Shell
         account={handle ? `@${handle}` : session.did}
         place={state.kind === "ready" ? view.kind : null}
-        disabled={busyDeleting || ended}
+        arriving={arriving}
+        disabled={holding || ended}
         onGo={(to) => goTo({ kind: to })}
         onSignOut={() => guard(() => void leave(session))}
       >
-        {state.kind === "opening" && <p className="muted">Opening your Scribe space…</p>}
         {state.kind === "failed" && (
           <div className="panel">
             <p className="error">{state.message}</p>
@@ -267,10 +285,12 @@ export function App() {
           <Ready
             state={state}
             view={view}
+            arriving={arriving}
             setView={setView}
             connect={connect}
             page={page}
             guard={guard}
+            hold={hold}
             onDelete={() => deleteEverything(state.session, state.space)}
           />
         )}
@@ -280,13 +300,11 @@ export function App() {
 
   return (
     <div className="gate">
-      {/* Not while starting: someone already signed in would see it flash past. */}
-      {state.kind !== "starting" && <SceneView scene={GATE} width={240} height={150} className="backdrop-scene" />}
+      <SceneView scene={GATE} width={240} height={150} className="backdrop-scene" />
       <header>
         <Sprite name="wordmark" scale={3} label="Scribe" className="large" />
       </header>
       <main>
-        {state.kind === "starting" && <p className="muted">Loading…</p>}
         {state.kind === "unavailable" && (
           <div>
             <p className="error">{state.message}</p>
@@ -308,22 +326,48 @@ export function App() {
   );
 }
 
+/** Starting up. It is usually over in a moment, so the stylesheet holds back the wordmark, and its words longer: they would flash past. */
+function Loading({ what, onSignOut }: { what: string; /** Null before there is an account to sign out of. */ onSignOut: (() => void) | null }) {
+  return (
+    <div className="gate loading">
+      <header>
+        <Sprite name="wordmark" scale={3} label="Scribe" className="large" />
+      </header>
+      <p className="muted late" role="status">
+        {what}
+      </p>
+      {onSignOut && (
+        <footer className="late">
+          <button type="button" className="ghost" onClick={onSignOut}>
+            Sign out
+          </button>
+        </footer>
+      )}
+    </div>
+  );
+}
+
 function Ready({
   state,
   view,
+  arriving,
   setView,
   connect,
   page,
   guard,
+  hold,
   onDelete,
 }: {
   state: Extract<State, { kind: "ready" }>;
   view: View;
+  arriving: boolean;
   setView: (view: View) => void;
   connect: OpenRouterConnectResult;
   page: OpenPage;
   /** Run a way out of the page, asking first when something would be lost. */
   guard: (go: () => void) => void;
+  /** Keep the user on the page while `work` runs. */
+  hold: (work: () => Promise<void>) => Promise<void>;
   /** Delete the Space and sign out. */
   onDelete: () => Promise<void>;
 }) {
@@ -336,7 +380,7 @@ function Ready({
   };
 
   if (view.kind === "home") {
-    return <Home space={space} onOpen={openCampaign} onCreate={() => setView({ kind: "campaigns", creating: true })} />;
+    return <Home space={space} arriving={arriving} onOpen={openCampaign} onCreate={() => setView({ kind: "campaigns", creating: true })} />;
   }
   if (view.kind === "model") {
     return (
@@ -357,6 +401,7 @@ function Ready({
       <CampaignView
         space={space}
         campaign={view.campaign}
+        onHold={hold}
         settings={settings}
         modelProblem={modelProblem}
         page={page}
@@ -368,7 +413,15 @@ function Ready({
     );
   }
   if (view.kind === "data") {
-    return <YourData space={space} account={state.handle ? `@${state.handle}` : state.session.did} onDelete={onDelete} />;
+    return (
+      <YourData
+        space={space}
+        account={state.handle ? `@${state.handle}` : state.session.did}
+        page={page}
+        onHold={hold}
+        onDelete={onDelete}
+      />
+    );
   }
   if (view.kind === "sources") return <Sources space={space} page={page} />;
   if (view.kind === "oneshot") {

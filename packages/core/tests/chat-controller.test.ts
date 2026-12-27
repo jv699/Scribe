@@ -738,6 +738,13 @@ describe("what was typed and not sent", () => {
     chat.dispose();
     expect(unsent.get()).toBe("half a thought");
   });
+
+  test("is forgotten for the conversations that are deleted, and no others", () => {
+    const unsent = new UnsentText();
+    for (const name of ["CoS#1", "CoS#12", "CoS-2#1"]) unsent.of(name).set(name);
+    unsent.forget((name) => name.startsWith("CoS#"));
+    expect(["CoS#1", "CoS#12", "CoS-2#1"].map((name) => unsent.of(name).get())).toEqual(["", "", "CoS-2#1"]);
+  });
 });
 
 describe("leaving mid-turn", () => {

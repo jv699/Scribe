@@ -57,8 +57,10 @@ export function useCloseDrawer(): () => void {
 export interface ShellProps {
   /** Whose account this is: the handle, or the DID when the handle isn't known. */
   account: string;
-  /** The page shown, or null while there is nowhere to go yet (the Space is opening, or failed to). */
+  /** The page shown, or null while there is nowhere to go (the Space failed to open). */
   place: Destination | "campaign" | null;
+  /** The app has just loaded, and nobody has gone anywhere yet: the stylesheet brings the page up out of the dark. */
+  arriving: boolean;
   /** Everything is being deleted: stay put until it is known how that went. */
   disabled: boolean;
   onGo: (to: Destination) => void;
@@ -66,7 +68,7 @@ export interface ShellProps {
   children: ReactNode;
 }
 
-export function Shell({ account, place, disabled, onGo, onSignOut, children }: ShellProps) {
+export function Shell({ account, place, arriving, disabled, onGo, onSignOut, children }: ShellProps) {
   const [open, setOpen] = useState(false);
   const [section, setSection] = useState<HTMLElement | null>(null);
   const [status, setStatus] = useState<HTMLElement | null>(null);
@@ -126,7 +128,7 @@ export function Shell({ account, place, disabled, onGo, onSignOut, children }: S
 
   return (
     <Slots value={slots}>
-      <div className={open ? "shell drawer-open" : "shell"}>
+      <div className={["shell", open && "drawer-open", arriving && "arriving"].filter(Boolean).join(" ")}>
         <div className="topbar" inert={open}>
           <button ref={openButton} type="button" className="icon" aria-label="Open menu" aria-expanded={open} aria-controls="sidebar" onClick={() => setOpen(true)}>
             <svg viewBox="0 0 24 24" aria-hidden="true">

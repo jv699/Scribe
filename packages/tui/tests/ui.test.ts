@@ -44,6 +44,8 @@ let keys: ReturnType<typeof createMockKeys>;
 let captureCharFrame: () => string;
 let cellAt: Awaited<ReturnType<typeof setupRenderer>>["cellAt"];
 let renderOnce: () => Promise<void>;
+let saved: Awaited<ReturnType<typeof setupRenderer>>["saved"];
+let shown: Awaited<ReturnType<typeof setupRenderer>>["shown"];
 let app: App;
 /** What the app was told to do once it had quit. */
 let exits: number;
@@ -79,7 +81,7 @@ beforeEach(async () => {
     model: "test-model",
   };
   fs = makeNodeFs(campaignsDir);
-  ({ renderer, keys, captureCharFrame, cellAt, renderOnce } = await setupRenderer({ width: 100, height: 30 }));
+  ({ renderer, keys, captureCharFrame, cellAt, renderOnce, saved, shown } = await setupRenderer({ width: 100, height: 30 }));
   app = await start();
 });
 
@@ -167,9 +169,7 @@ describe("campaign workspace flow", () => {
     editor.setText(draft);
     await keys.pressKeys(["TAB"], 20);
     keys.pressEnter();
-    await wait(40);
-    await renderOnce();
-    expect(captureCharFrame()).toContain("Use ###");
+    expect(await saved()).toContain("Use ###");
     expect(editor.plainText).toBe(draft);
     expect((await loadCampaign(fs, campaign.dir))?.storySoFar).toBe("");
     editor.focus();
@@ -177,7 +177,7 @@ describe("campaign workspace flow", () => {
     expect(editor.plainText).toBe(draft.replace("## Session", "### Session"));
     await keys.pressKeys(["TAB"], 20);
     keys.pressEnter();
-    await wait(40);
+    await saved();
     expect((await loadCampaign(fs, campaign.dir))?.storySoFar).toBe(draft.replace("## Session", "### Session"));
   });
 
@@ -223,13 +223,9 @@ describe("campaign workspace flow", () => {
     await keys.typeText("Gothic horror.", 5);
     await keys.pressKeys(["TAB"], 20);
     keys.pressEnter();
-    await wait();
-    await renderOnce();
-
-    frame = captureCharFrame();
+    frame = await shown("No sessions yet");
     expect(frame.includes("Curse of Strahd")).toBe(true);
     expect(frame.includes("D&D 5e")).toBe(true);
-    expect(frame.includes("No sessions yet")).toBe(true);
     expect(frame.includes("Settings")).toBe(true);
 
     const onDisk = await listCampaigns(fs);
@@ -242,11 +238,8 @@ describe("campaign workspace flow", () => {
     await wait(100);
     await keys.typeText("Death House", 5);
     keys.pressEnter();
-    await wait();
-    await renderOnce();
-    frame = captureCharFrame();
+    frame = await shown("Session 001 — Death House");
     expect(frame.includes("001 Death House")).toBe(true);
-    expect(frame.includes("Session 001 — Death House")).toBe(true);
     expect(frame.includes("Mark Ready")).toBe(false);
     expect(frame.includes("Report outcome")).toBe(false);
     expect(frame.includes("Move to Trash")).toBe(false);
@@ -423,9 +416,7 @@ describe("campaign workspace flow", () => {
     await keys.typeText("Carries the broken crown.", 2);
     await keys.pressKeys(["TAB"], 20);
     keys.pressEnter(); // Save
-    await wait(100);
-    await renderOnce();
-    expect(captureCharFrame()).toContain("Mara — Fighter");
+    expect(await saved()).toContain("Mara — Fighter");
     expect((await listCharacters(fs, campaign))[0]?.description).toBe("Carries the broken crown.");
 
     keys.pressKey("ESCAPE"); // back to destination list
@@ -439,9 +430,7 @@ describe("campaign workspace flow", () => {
     await keys.typeText("The company opened the ash gate.", 2);
     await keys.pressKeys(["TAB"], 20);
     keys.pressEnter(); // Save
-    await wait(80);
-    await renderOnce();
-    expect(captureCharFrame()).toContain("company opened the ash gate");
+    expect(await saved()).toContain("company opened the ash gate");
 
     keys.pressKey("ESCAPE");
     await wait(20);
@@ -457,15 +446,13 @@ describe("campaign workspace flow", () => {
     await keys.typeText("Favor hard choices.", 2);
     await keys.pressKeys(["TAB"], 20);
     keys.pressEnter();
-    await wait(100);
+    expect(await saved()).toContain("Ember Company Revised");
 
-    const saved = (await loadCampaign(fs, campaign.dir))!;
-    expect(saved.name).toBe("Ember Company Revised");
-    expect(saved.shortDescription).toBe("Heroes against the dying light.");
-    expect(saved.planningPreferences).toBe("Favor hard choices.");
-    expect(saved.storySoFar).toBe("The company opened the ash gate.");
-    await renderOnce();
-    expect(captureCharFrame()).toContain("Ember Company Revised");
+    const onDisk = (await loadCampaign(fs, campaign.dir))!;
+    expect(onDisk.name).toBe("Ember Company Revised");
+    expect(onDisk.shortDescription).toBe("Heroes against the dying light.");
+    expect(onDisk.planningPreferences).toBe("Favor hard choices.");
+    expect(onDisk.storySoFar).toBe("The company opened the ash gate.");
   }, 15000);
 
   test("keeps a session chat and its draft alive while campaign sections are open", async () => {
@@ -1273,7 +1260,7 @@ describe("the app", () => {
   async function restart(...args: Parameters<typeof start>): Promise<void> {
     app.screen?.dispose?.();
     renderer.destroy();
-    ({ renderer, keys, captureCharFrame, cellAt, renderOnce } = await setupRenderer({ width: 100, height: 40 }));
+    ({ renderer, keys, captureCharFrame, cellAt, renderOnce, saved, shown } = await setupRenderer({ width: 100, height: 40 }));
     app = await start(...args);
   }
 
@@ -1293,6 +1280,7 @@ describe("the app", () => {
     keys.pressKey("a", { ctrl: true });
     await keys.typeText(good, 1);
     await click("Save");
+    await saved();
     expect(await frame(80)).not.toContain("Couldn't");
     expect(await click("Campaigns")).toContain("Vale");
     expect(JSON.parse(await readFile(join(home, "config", "config.json"), "utf8")).campaignsDir).toBe(good);

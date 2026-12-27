@@ -166,15 +166,17 @@ tab's memory only, so a reload means connecting again.
 
 Private spaces are a beta feature of the AT Protocol, and your account's host
 can read what is stored in one. **Your data** in the app downloads everything
-as a zip, or deletes all of it. To carry on in the terminal app, put the zip's
-`Scribe` folder in your home folder; if you already have one, move what is
-inside it across instead of replacing it.
+as a zip, empties the trash, or deletes all of it. To carry on in the terminal
+app, put the zip's `Scribe` folder in your home folder; if you already have one,
+move what is inside it across instead of replacing it.
 
 A saved plan's page at the Drafting Table has a button that downloads it as a
 printable PDF, drawn map included, and one that deletes it. A deleted plan moves
 to `.scribe/trash` in your one-shots, which **Your data** includes. A session's
 chat has the same button: its notes and conversation move to the campaign's
-`.scribe/trash`.
+`.scribe/trash`. **Campaign settings** can delete the whole campaign, which moves
+to `.scribe/trash` beside your campaigns. **Your data** can empty all of these for
+good.
 
 Not in the web app: ScribeBench and real-world names from Behind the Name.
 

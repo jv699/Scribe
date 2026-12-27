@@ -119,6 +119,15 @@ describe("node ScribeFs", () => {
     expect(await fs.readText("001-a.md")).toBeNull();
   });
 
+  test("moveDir refuses a linked folder, and a linked trash", async () => {
+    await mkdir(join(root, "real"));
+    await symlink(join(root, "real"), join(root, "linked"));
+    await expect(fs.moveDir("linked", "moved")).rejects.toBeInstanceOf(UnsafePathError);
+    await expect(fs.moveDir("real", "linked/inside")).rejects.toBeInstanceOf(UnsafePathError);
+    await expect(fs.moveDir("real", "linked")).rejects.toBeInstanceOf(ConflictError);
+    expect((await fs.list("")).map((entry) => entry.name).sort()).toEqual(["linked", "real"]);
+  });
+
   describe("a symlink at a file's name", () => {
     beforeEach(async () => {
       await symlink(outside, join(root, "linked.md"));
