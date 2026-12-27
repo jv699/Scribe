@@ -7,7 +7,7 @@
  */
 import { rm } from "node:fs/promises";
 import { buildExtractWorker } from "./extract-worker-build.ts";
-import { headersFile } from "./headers.ts";
+import { KEPT_DIR, headersFile } from "./headers.ts";
 import { OAUTH_SCOPE } from "./src/platform/nsid.ts";
 
 /** The branch Cloudflare publishes from (README.md, "Deploying the web app"). */
@@ -25,6 +25,8 @@ const result = await Bun.build({
   splitting: true,
   // Absolute asset addresses: every path serves the page, and a relative one would break below the root.
   publicPath: "/",
+  // Browsers use what is in this folder without asking: headers.ts says why only these go there.
+  naming: { asset: `${KEPT_DIR}/[name]-[hash].[ext]` },
 });
 if (!result.success) {
   for (const log of result.logs) console.error(log);

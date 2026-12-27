@@ -62,6 +62,15 @@ footer a { color: var(--text-dim); }
 .gate > footer { padding: 1.5rem 1rem 1rem; }
 .gate > footer a { text-shadow: var(--outline); }
 .gate form button { width: calc(100% - 4px); }
+/* Starting up: the wordmark in the middle, which nothing else moves. */
+.gate.loading > p { margin: 0 1rem auto; }
+.gate.loading > footer { position: absolute; bottom: 0; }
+/*
+ * What is worth saying only when a wait turns out long: later than the pages give up waiting (font.ts, ui/Home.tsx), or it
+ * would flash just before them. Hidden, not only clear: until then nothing in it takes focus.
+ */
+.late { animation: late 0s 1.5s backwards; }
+@keyframes late { from { visibility: hidden; } }
 
 label, legend { display: block; color: var(--text); margin: 0 0 0.35rem; }
 input, textarea {

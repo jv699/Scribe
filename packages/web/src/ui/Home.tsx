@@ -8,19 +8,31 @@ import { listCampaigns, type Campaign } from "@scribe/core/store/campaigns.ts";
 import { byRecency } from "../campaign/recent.ts";
 import { campaignBlurb, lastChapter, latestLine } from "../campaign/summary.ts";
 import type { OpenedSpace } from "../storage.ts";
+import { within } from "../within.ts";
 import { CampfireScene } from "./Campfire.tsx";
 import { Prose } from "./Prose.tsx";
+
+/** The longest the page waits for the newest session's title, when long notes have to be downloaded for it. */
+const LATEST_WAIT_MS = 1000;
 
 export function Home({ space, onOpen, onCreate }: { space: OpenedSpace; onOpen: (campaign: Campaign) => void; onCreate: () => void }) {
   const { workspace } = space;
   /** The one to go on with first; null until they are listed. */
   const [campaigns, setCampaigns] = useState<Campaign[] | null>(null);
+  /** The first one's newest session. Null while long notes are still being downloaded, "" when they couldn't be. */
+  const [latest, setLatest] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setError(null);
     try {
-      setCampaigns(await byRecency(workspace, await listCampaigns(workspace.campaigns)));
+      const listed = await byRecency(workspace, await listCampaigns(workspace.campaigns));
+      // Before anything is shown: the fire is laid where the words leave room, and words that come later move it.
+      if (listed[0]) {
+        const reading = latestLine(workspace.campaigns, listed[0]).then(setLatest);
+        await within(LATEST_WAIT_MS, reading);
+      }
+      setCampaigns(listed);
     } catch (e) {
       setError(`Couldn't list your campaigns: ${errorMessage(e)}`);
     }
@@ -30,6 +42,13 @@ export function Home({ space, onOpen, onCreate }: { space: OpenedSpace; onOpen: 
   }, [load]);
 
   const current = campaigns?.[0];
+  if (!campaigns && !error) {
+    return (
+      <p className="muted late" role="status">
+        Loading…
+      </p>
+    );
+  }
   return (
     <section className="home" aria-label="Home">
       {campaigns && <h1>{current ? "The fire's still lit" : "Pull up a log"}</h1>}
@@ -43,7 +62,7 @@ export function Home({ space, onOpen, onCreate }: { space: OpenedSpace; onOpen: 
           </div>
         </div>
       )}
-      {current && <Continue key={current.dir} space={space} campaign={current} onOpen={() => onOpen(current)} />}
+      {current && <Continue key={current.dir} campaign={current} latest={latest} onOpen={() => onOpen(current)} />}
       {campaigns?.length === 0 && (
         <div className="panel">
           <h2>Every campaign starts here</h2>
@@ -61,16 +80,8 @@ export function Home({ space, onOpen, onCreate }: { space: OpenedSpace; onOpen: 
   );
 }
 
-function Continue({ space, campaign, onOpen }: { space: OpenedSpace; campaign: Campaign; onOpen: () => void }) {
-  /** Its newest session. Null while long notes are still being downloaded, "" when they couldn't be. */
-  const [latest, setLatest] = useState<string | null>(null);
+function Continue({ campaign, latest, onOpen }: { campaign: Campaign; latest: string | null; onOpen: () => void }) {
   const [reading, setReading] = useState(false);
-  useEffect(() => {
-    let gone = false;
-    void latestLine(space.workspace.campaigns, campaign).then((line) => !gone && setLatest(line));
-    return () => void (gone = true);
-  }, [space, campaign]);
-
   const blurb = campaignBlurb(campaign);
   const chapter = lastChapter(campaign.storySoFar);
   return (
