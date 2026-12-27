@@ -3,7 +3,9 @@ import { ConflictError, type Workspace } from "@scribe/core/platform/fs.ts";
 import { describeScribeFsContract } from "@scribe/core/testing/fs-contract.ts";
 import { describeStoreContract } from "@scribe/core/testing/store-contract.ts";
 import { createCampaign, listCampaigns, loadCampaign, trashCampaign } from "@scribe/core/store/campaigns.ts";
+import { createCharacter, trashCharacter } from "@scribe/core/store/characters.ts";
 import { openChatLog } from "@scribe/core/store/chat-log.ts";
+import { listOneshots, saveOneshot, trashOneshot } from "@scribe/core/store/oneshots.ts";
 import { createSession, listSessions, readSessionNotes, trashSession, writeSessionNotes } from "@scribe/core/store/sessions.ts";
 import { openSpaceWorkspace, recordKeyFor } from "../src/platform/atproto-fs.ts";
 import { memoryBlobCache } from "../src/platform/blob-cache.ts";
@@ -382,6 +384,82 @@ describe("atproto backend", () => {
     // What makes it a campaign goes first.
     expect(batches[0]!.paths).toContain("campaigns/.scribe/trash/CoS/campaign.md");
     expect(space.snapshot().every(({ path }) => path.startsWith("campaigns/.scribe/trash/CoS"))).toBe(true);
+  });
+
+  /** A Space with something deleted of every kind, and something like it kept. */
+  async function withTrash() {
+    const space = makeFakeSpace();
+    const blobCache = memoryBlobCache();
+    const opened = await openSpaceWorkspace(space, { blobCache });
+    const { campaigns, oneshots } = opened.workspace;
+    const kept = await createCampaign(campaigns, { name: "Trash", system: "", description: "" });
+    await openChatLog(campaigns, kept.dir, (await createSession(campaigns, kept, "Kept")).number, "plan").save([{ role: "user", content: "hi" }]);
+    await createCharacter(campaigns, kept, { name: "Ismark", className: "", description: "" });
+    await saveOneshot(oneshots, { title: "Kept", content: "Kept." });
+    const before = space.snapshot().map(({ path }) => path);
+
+    const session = await createSession(campaigns, kept, "Gone");
+    await openChatLog(campaigns, kept.dir, session.number, "plan").save([{ role: "user", content: "x".repeat(INLINE_TEXT_LIMIT) }]);
+    await trashSession(campaigns, kept, session);
+    await trashCharacter(campaigns, kept, await createCharacter(campaigns, kept, { name: "Mara", className: "", description: "" }));
+    await saveOneshot(oneshots, { title: "Gone", content: "Gone." });
+    await trashOneshot(oneshots, (await listOneshots(oneshots)).find(({ slug }) => slug === "gone")!);
+    await trashCampaign(campaigns, await createCampaign(campaigns, { name: "Gone", system: "", description: "" }));
+    return { space, blobCache, before, ...opened };
+  }
+
+  test("emptying the trash deletes everything that was deleted, and nothing else", async () => {
+    const { space, blobCache, before, workspace, trash, emptyTrash } = await withTrash();
+    const inTrash = space.snapshot().filter(({ path }) => !before.includes(path));
+    const long = inTrash.find(({ record }) => record.blob)!;
+    await workspace.campaigns.readText(long.path.slice("campaigns/".length));
+    expect(await blobCache.get(long.cid)).not.toBeNull();
+    // The session, its chat, the character, the plan and the campaign; folder markers aren't files.
+    expect(trash()).toEqual({ files: 5, bytes: inTrash.reduce((sum, { record }) => sum + record.size, 0) });
+
+    await emptyTrash();
+    expect(space.snapshot().map(({ path }) => path)).toEqual(before);
+    expect(await workspace.campaigns.list(".scribe/trash")).toEqual([]);
+    expect(await blobCache.get(long.cid)).toBeNull();
+    expect(trash()).toEqual({ files: 0, bytes: 0 });
+
+    space.resetCalls();
+    await emptyTrash();
+    expect(space.totalCalls()).toBe(0);
+  });
+
+  test("emptying the trash goes on when another device got to some of it, and leaves what that device adds", async () => {
+    const { space, before, emptyTrash } = await withTrash();
+    await space.otherDevice.remove("campaigns/.scribe/trash/Gone/campaign.md");
+    await space.otherDevice.writeText("campaigns/.scribe/trash/New/campaign.md", "not asked about");
+    await emptyTrash();
+    expect(space.snapshot().map(({ path }) => path)).toEqual([...before, "campaigns/.scribe/trash/New/campaign.md"].sort((a, b) => a.localeCompare(b)));
+  });
+
+  test("emptying the trash leaves what was still on its way there when it was asked for", async () => {
+    const { space, before, workspace, emptyTrash } = await withTrash();
+    const moving = workspace.oneshots.move("kept.md", ".scribe/trash/kept.md");
+    await Promise.all([moving, emptyTrash()]);
+    const expected = before.map((path) => (path === "oneshots/kept.md" ? "oneshots/.scribe/trash/kept.md" : path));
+    expect(space.snapshot().map(({ path }) => path).sort()).toEqual(expected.sort());
+  });
+
+  test("a big trash goes in batches the Space takes; one that fails says so, and what is left can be emptied", async () => {
+    const space = makeFakeSpace();
+    const { workspace, trash, emptyTrash } = await openSpaceWorkspace(space);
+    for (let i = 0; i < 450; i++) await workspace.campaigns.writeText(`CoS/.scribe/trash/${i}.md`, "old");
+    const sizes: number[] = [];
+    const { applyWrites } = space;
+    space.applyWrites = async (writes) => {
+      sizes.push(writes.length);
+      if (sizes.length === 2) throw new Error("offline");
+      return applyWrites(writes);
+    };
+    await expect(emptyTrash()).rejects.toThrow("offline");
+    expect(trash().files).toBe(250);
+    await emptyTrash();
+    expect(space.snapshot()).toEqual([]);
+    expect(sizes).toEqual([200, 200, 200, 50]);
   });
 
   test("a campaign whose deletion fails at the start is as it was; one that fails later is deleted", async () => {

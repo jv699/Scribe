@@ -1,7 +1,7 @@
 import { errorMessage } from "../format.ts";
 import { isScribePlanPdf } from "../pdf.ts";
 import { UnsafePathError, baseName, dirName, joinPath, type ScribeFs } from "../platform/fs.ts";
-import { freeName, readMarkdownFiles } from "./files.ts";
+import { freeName, readMarkdownFiles, TRASH_DIR } from "./files.ts";
 import { parseFrontmatter, replaceBody, serializeFrontmatter } from "./frontmatter.ts";
 import { createUniqueMarkdown, slugify, today } from "./naming.ts";
 
@@ -16,8 +16,6 @@ export const ONESHOT_MAP_SUFFIX = ".map.md";
 function isOneshotMap(fileName: string, data: Record<string, string>): boolean {
   return fileName.endsWith(ONESHOT_MAP_SUFFIX) && data["plan"] === fileName.slice(0, -ONESHOT_MAP_SUFFIX.length);
 }
-
-const TRASH_DIR = ".scribe/trash";
 
 export interface OneshotInput {
   title: string;

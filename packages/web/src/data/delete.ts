@@ -1,4 +1,10 @@
-/** "Delete everything": the wording and the typed confirmation, with no DOM. */
+/** The Your data page's deletions: their wording and the typed confirmation, with no DOM. */
+import { formatBytes, plural } from "@scribe/core/format.ts";
+
+/** What to ask before emptying the trash. */
+export function emptyTrashQuestion({ files, bytes }: { files: number; bytes: number }): string {
+  return `Permanently delete the ${plural(files, "file")} in the trash (${formatBytes(bytes)})? This can't be undone.`;
+}
 
 /** What the user types to confirm. */
 export const DELETE_WORD = "delete";

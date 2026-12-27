@@ -1,6 +1,6 @@
 import { baseName, ConflictError, dirName, joinPath, type ScribeFs } from "../platform/fs.ts";
 import { assertCampaignFolder, type Campaign } from "./campaigns.ts";
-import { moveToTrash, readMarkdownFiles } from "./files.ts";
+import { moveToTrash, readMarkdownFiles, TRASH_DIR } from "./files.ts";
 import { parseFrontmatter, serializeFrontmatter } from "./frontmatter.ts";
 import { createUniqueMarkdown, slugify } from "./naming.ts";
 
@@ -84,5 +84,5 @@ export async function updateCharacter(
 export async function trashCharacter(fs: ScribeFs, campaign: Campaign, character: Character): Promise<void> {
   await assertCharacterPath(fs, campaign, character.path);
   await readUnchanged(fs, character, "removing");
-  await moveToTrash(fs, character.path, joinPath(campaign.dir, ".scribe", "trash", CHARACTERS_DIR));
+  await moveToTrash(fs, character.path, joinPath(campaign.dir, TRASH_DIR, CHARACTERS_DIR));
 }

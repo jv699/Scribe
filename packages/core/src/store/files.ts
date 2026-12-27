@@ -1,10 +1,19 @@
 /**
  * What the stores that keep one markdown file per thing (sessions, characters,
  * one-shots) all do with a folder of them: read it, pick a free name in it,
- * and move a file out of it to the trash.
+ * and move a file out of it to the trash. Where the trash is, too.
  */
 import { baseName, joinPath, type ScribeFs } from "../platform/fs.ts";
 import { uniqueName } from "./naming.ts";
+
+/** Where a soft delete puts things: in the campaign they were in, or at the top of the store for a whole campaign or a plan. */
+export const TRASH_DIR = ".scribe/trash";
+
+/** Whether `path` is something in a trash: the store's own, or that of a folder at its top (a campaign's). */
+export function isTrashed(path: string): boolean {
+  const inside = `${TRASH_DIR}/`;
+  return path.startsWith(inside) || path.slice(path.indexOf("/") + 1).startsWith(inside);
+}
 
 export interface MarkdownFile {
   /** The file's name, `.md` included. */
