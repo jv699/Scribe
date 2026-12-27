@@ -1,18 +1,33 @@
 /**
- * The Your data page: download everything as a zip, or delete everything.
- * What goes in the zip is `data/export.ts`; deleting is `OpenedSpace.deleteAll`
- * and then a sign-out, both run by the app through `onDelete`. The app keeps
- * the user on this page meanwhile, so a failure is always shown here.
+ * The Your data page: download everything as a zip, empty the trash, or delete
+ * everything. What goes in the zip is `data/export.ts`; deleting everything is
+ * `OpenedSpace.deleteAll` and then a sign-out, both run by the app through
+ * `onDelete`. The app keeps the user on this page while either deletes
+ * (`onHold`), so a failure is always shown here.
  */
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { errorMessage, plural } from "@scribe/core/format.ts";
-import { DELETE_WORD, deleteConfirmed } from "../data/delete.ts";
+import type { OpenPage } from "../chat/leave.ts";
+import { DELETE_WORD, deleteConfirmed, emptyTrashQuestion } from "../data/delete.ts";
 import { exportFileName, exportWorkspace } from "../data/export.ts";
 import { zipParts } from "../data/zip.ts";
 import type { OpenedSpace } from "../storage.ts";
 import { saveFile } from "./save-file.ts";
 
-export function YourData({ space, account, onDelete }: { space: OpenedSpace; account: string; onDelete: () => Promise<void> }) {
+export function YourData({
+  space,
+  account,
+  page,
+  onHold,
+  onDelete,
+}: {
+  space: OpenedSpace;
+  account: string;
+  page: OpenPage;
+  /** Keep the user on this page while `work` runs. */
+  onHold: (work: () => Promise<void>) => Promise<void>;
+  onDelete: () => Promise<void>;
+}) {
   const mounted = useRef(true);
   /** Stops the export being collected. */
   const collecting = useRef<AbortController | null>(null);
@@ -28,6 +43,10 @@ export function YourData({ space, account, onDelete }: { space: OpenedSpace; acc
   const [exported, setExported] = useState<string | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
   const [failed, setFailed] = useState<string[]>([]);
+
+  const [emptying, setEmptying] = useState<"checking" | "deleting" | null>(null);
+  const [emptied, setEmptied] = useState<string | null>(null);
+  const [emptyError, setEmptyError] = useState<string | null>(null);
 
   const [asking, setAsking] = useState(false);
   const [typed, setTyped] = useState("");
@@ -59,6 +78,32 @@ export function YourData({ space, account, onDelete }: { space: OpenedSpace; acc
       if (mounted.current) setExportError(`Couldn't make the download: ${errorMessage(error)}`);
     } finally {
       if (mounted.current) setExporting(false);
+    }
+  };
+
+  const emptyTrash = async () => {
+    setEmptying("checking");
+    setEmptied(null);
+    setEmptyError(null);
+    try {
+      // Something deleted just before coming here may still be on its way to the trash.
+      await page.finish();
+      // The question says how much goes, and another device may have changed that since.
+      await space.refresh();
+      if (!mounted.current) return;
+      const trash = space.trash();
+      if (trash.files === 0) {
+        setEmptied("The trash is already empty.");
+        return;
+      }
+      if (!window.confirm(emptyTrashQuestion(trash))) return;
+      setEmptying("deleting");
+      await onHold(() => page.land(space.emptyTrash()));
+      if (mounted.current) setEmptied(`Deleted ${plural(trash.files, "file")} for good.`);
+    } catch (error) {
+      if (mounted.current) setEmptyError(`Couldn't empty the trash: ${errorMessage(error)}`);
+    } finally {
+      if (mounted.current) setEmptying(null);
     }
   };
 
@@ -105,8 +150,25 @@ export function YourData({ space, account, onDelete }: { space: OpenedSpace; acc
       )}
       {exported && <p className="ok">{exported}</p>}
       <div className="buttons">
-        <button type="button" disabled={exporting || deleting} onClick={() => void download()}>
+        <button type="button" disabled={exporting || deleting || emptying !== null} onClick={() => void download()}>
           {exporting ? "Collecting your files…" : "Download zip"}
+        </button>
+      </div>
+
+      <h2>Empty the trash</h2>
+      <p>
+        Campaigns, sessions, characters and one-shots you delete go to a trash folder, which the download includes.
+        Emptying it deletes them for good, on every device.
+      </p>
+      {emptyError && (
+        <p className="error" role="alert">
+          {emptyError}
+        </p>
+      )}
+      {emptied && <p className="ok">{emptied}</p>}
+      <div className="buttons">
+        <button type="button" className="ghost danger" disabled={exporting || deleting || emptying !== null} onClick={() => void emptyTrash()}>
+          {emptying === "checking" ? "Checking the trash…" : emptying ? "Emptying…" : "Empty trash…"}
         </button>
       </div>
 
@@ -117,7 +179,7 @@ export function YourData({ space, account, onDelete }: { space: OpenedSpace; acc
       </p>
       {!asking && (
         <div className="buttons">
-          <button type="button" className="ghost" disabled={exporting} onClick={() => setAsking(true)}>
+          <button type="button" className="ghost" disabled={exporting || emptying !== null} onClick={() => setAsking(true)}>
             Delete everything…
           </button>
         </div>
@@ -138,7 +200,7 @@ export function YourData({ space, account, onDelete }: { space: OpenedSpace; acc
           </div>
           {deleteError && <p className="error">{deleteError}</p>}
           <div className="buttons">
-            <button type="submit" disabled={!deleteConfirmed(typed) || deleting || exporting}>
+            <button type="submit" disabled={!deleteConfirmed(typed) || deleting || exporting || emptying !== null}>
               {deleting ? "Deleting…" : "Delete everything"}
             </button>
             <button

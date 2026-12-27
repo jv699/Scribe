@@ -4,7 +4,7 @@ import { saveOneshot, listOneshots } from "@scribe/core/store/oneshots.ts";
 import { createSession } from "@scribe/core/store/sessions.ts";
 import { listSources, saveUploadedSource } from "@scribe/core/store/sources.ts";
 import { makeMemoryWorkspace } from "@scribe/core/testing/memory-fs.ts";
-import { deleteConfirmed } from "../src/data/delete.ts";
+import { deleteConfirmed, emptyTrashQuestion } from "../src/data/delete.ts";
 import { exportFileName, exportWorkspace } from "../src/data/export.ts";
 import { crc32, zipParts, type ZipEntry } from "../src/data/zip.ts";
 import { openSpaceWorkspace } from "../src/platform/atproto-fs.ts";
@@ -232,4 +232,9 @@ describe("deleting everything", () => {
     expect(deleteConfirmed("")).toBe(false);
     expect(deleteConfirmed("delete it")).toBe(false);
   });
+});
+
+test("emptying the trash asks with how much goes, and that it can't be undone", () => {
+  expect(emptyTrashQuestion({ files: 1, bytes: 900 })).toBe("Permanently delete the 1 file in the trash (900 B)? This can't be undone.");
+  expect(emptyTrashQuestion({ files: 14, bytes: 120_000 })).toBe("Permanently delete the 14 files in the trash (120 KB)? This can't be undone.");
 });

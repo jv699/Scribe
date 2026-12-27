@@ -381,7 +381,15 @@ function Ready({
     );
   }
   if (view.kind === "data") {
-    return <YourData space={space} account={state.handle ? `@${state.handle}` : state.session.did} onDelete={onDelete} />;
+    return (
+      <YourData
+        space={space}
+        account={state.handle ? `@${state.handle}` : state.session.did}
+        page={page}
+        onHold={hold}
+        onDelete={onDelete}
+      />
+    );
   }
   if (view.kind === "sources") return <Sources space={space} page={page} />;
   if (view.kind === "oneshot") {

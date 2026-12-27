@@ -1,6 +1,6 @@
 import { baseName, ConflictError, dirName, joinPath, type ScribeFs } from "../platform/fs.ts";
 import { errorFields, log } from "../platform/logger.ts";
-import { freeName } from "./files.ts";
+import { freeName, TRASH_DIR } from "./files.ts";
 import { parseFrontmatter, serializeFrontmatter, updateFrontmatterFile } from "./frontmatter.ts";
 import { sanitizeFolderName, today, uniqueName } from "./naming.ts";
 
@@ -28,8 +28,6 @@ export interface NewCampaign {
 }
 
 const CAMPAIGN_FILE = "campaign.md";
-/** Beside the campaigns, where a listing doesn't look. */
-const TRASH_DIR = ".scribe/trash";
 const DESCRIPTION_HEADING = "## Description";
 const BACKGROUND_HEADING = "## Background";
 const STORY_HEADING = "## The Story So Far";

@@ -31,6 +31,7 @@ import {
 } from "@scribe/core/platform/fs.ts";
 import { log } from "@scribe/core/platform/logger.ts";
 import { makeSerial } from "@scribe/core/serial.ts";
+import { isTrashed } from "@scribe/core/store/files.ts";
 import { memoryBlobCache, type BlobCache } from "./blob-cache.ts";
 import { INLINE_TEXT_LIMIT } from "./nsid.ts";
 import { RecordExistsError, RecordMissingError, type FileRecord, type RecordWrite, type SpaceRecords, type StoredRecord } from "./records.ts";
@@ -53,6 +54,10 @@ export interface SpaceWorkspace {
   workspace: Workspace;
   /** List the Space again and replace the index, to see what other devices changed. */
   refresh(): Promise<void>;
+  /** What the trash folders of every store hold, as last listed. */
+  trash(): { files: number; bytes: number };
+  /** Delete what `trash` counts at the call, for good. What is put there after that stays. */
+  emptyTrash(): Promise<void>;
   /** Delete the Space with every file in it, and this device's cached copies. The workspace is useless afterward. */
   deleteAll(): Promise<void>;
 }
@@ -61,6 +66,8 @@ export interface SpaceWorkspace {
 const MAX_BATCH_WRITES = 200;
 /** The most text put in one batch, as JSON: a request over about 1 MB is refused. */
 const MAX_BATCH_BYTES = 700 * 1024;
+/** How often to go on emptying the trash when files in it keep going by themselves. */
+const EMPTY_TRIES = 3;
 /** Room for the rest of a record in a batch: its path, dates, and blob reference. */
 const RECORD_OVERHEAD = 1024;
 
@@ -464,6 +471,9 @@ export async function openSpaceWorkspace(records: SpaceRecords, options: SpaceWo
     };
   }
 
+  /** Everything in a trash, folder markers included, by full path. */
+  const trashed = (): Array<[string, Indexed]> => [...index].filter(([path]) => isTrashed(path.slice(path.indexOf("/") + 1)));
+
   const readOverride = options.readPromptOverride;
   const workspace: Workspace = {
     campaigns: makeStore("campaigns"),
@@ -480,6 +490,38 @@ export async function openSpaceWorkspace(records: SpaceRecords, options: SpaceWo
       serial(async () => {
         index = await loadIndex(records);
       }),
+    trash() {
+      const files = trashed().filter(([, { record }]) => !record.dir);
+      return { files: files.length, bytes: files.reduce((sum, [, { record }]) => sum + record.size, 0) };
+    },
+    emptyTrash() {
+      // Now, not in its turn: only what the user was told about, since it can't be brought back.
+      const paths = trashed().map(([path]) => path);
+      return serial(async () => {
+        for (let tries = 1; ; tries++) {
+          try {
+            const left = paths.flatMap((path) => {
+              const entry = index.get(path);
+              return entry ? [{ path, entry }] : [];
+            });
+            for (let at = 0; at < left.length; at += MAX_BATCH_WRITES) {
+              const batch = left.slice(at, at + MAX_BATCH_WRITES);
+              await records.applyWrites(batch.map(({ entry }) => ({ op: "delete", rkey: entry.rkey })));
+              for (const { path, entry } of batch) {
+                index.delete(path);
+                if (entry.record.blob) await cache.delete(entry.cid);
+              }
+            }
+            return;
+          } catch (error) {
+            // One gone already refuses its whole batch, and a batch may have landed with only its reply lost: look again.
+            index = await loadIndex(records).catch(() => index);
+            if (!(error instanceof RecordMissingError)) throw error;
+            if (tries === EMPTY_TRIES) throw new ConflictError("the trash is being changed on another device");
+          }
+        }
+      });
+    },
     deleteAll: () =>
       // After any write already on its way, so none lands behind the deletion.
       serial(async () => {
