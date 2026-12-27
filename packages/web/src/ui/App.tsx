@@ -53,7 +53,7 @@ const SESSION_LOST = "Your sign-in expired or was revoked. Sign in again to cont
 /** Where a signed-in user is. */
 type View = { kind: "home" } | { kind: "campaigns"; creating?: boolean } | { kind: "campaign"; campaign: Campaign } | { kind: "oneshot" } | { kind: "sources" } | { kind: "model" } | { kind: "data" };
 
-export function App() {
+export function App({ fonts }: { /** Settles when a page can be shown in its own lettering (`font.ts`). */ fonts: Promise<void> }) {
   const [state, setState] = useState<State>({ kind: "starting" });
   const [client, setClient] = useState<BrowserOAuthClient | null>(null);
   const started = useRef(false);
@@ -126,7 +126,7 @@ export function App() {
         return { error };
       },
     );
-    const [handle, result] = await Promise.all([accountHandle(session), opening]);
+    const [handle, result] = await Promise.all([accountHandle(session), opening, fonts]);
     // Signed out meanwhile. Nothing may be awaited after this: the user can sign out during any wait.
     if (current.current !== session) return;
     if ("opened" in result) setState({ kind: "ready", session, handle, unsent: new UnsentText(), ...result.opened });
@@ -136,7 +136,7 @@ export function App() {
     } else {
       setState({ kind: "failed", session, handle, message: `Couldn't open your Scribe space: ${errorMessage(result.error)}` });
     }
-  }, []);
+  }, [fonts]);
 
   useEffect(() => {
     if (started.current) return;
@@ -163,13 +163,16 @@ export function App() {
         const session = await resumeSession(oauth);
         log("auth.resumed", { signedIn: session !== null });
         if (session) await open(session);
-        else setState({ kind: "signed-out" });
+        else {
+          await fonts;
+          setState({ kind: "signed-out" });
+        }
       } catch (error) {
         log("auth.resume-failed", errorFields(error));
         setState({ kind: "signed-out", notice: `Sign-in didn't finish: ${errorMessage(error)}` });
       }
     })();
-  }, [open, sessionEnded]);
+  }, [fonts, open, sessionEnded]);
 
   const ended = state.kind === "ready" && state.ended === true;
 
@@ -235,10 +238,14 @@ export function App() {
       }
     });
 
-  const session = state.kind === "opening" || state.kind === "ready" || state.kind === "failed" ? state.session : undefined;
-  const handle = state.kind === "ready" || state.kind === "failed" ? state.handle : null;
+  // One screen for both, so that starting up is one picture and then the page.
+  if (state.kind === "starting" || state.kind === "opening") {
+    const session = state.kind === "opening" ? state.session : null;
+    return <Loading what={session ? "Opening your Scribe space…" : "Loading…"} onSignOut={session && (() => void leave(session))} />;
+  }
 
-  if (session) {
+  if (state.kind === "ready" || state.kind === "failed") {
+    const { session, handle } = state;
     return (
       <Shell
         account={handle ? `@${handle}` : session.did}
@@ -247,7 +254,6 @@ export function App() {
         onGo={(to) => goTo({ kind: to })}
         onSignOut={() => guard(() => void leave(session))}
       >
-        {state.kind === "opening" && <p className="muted">Opening your Scribe space…</p>}
         {state.kind === "failed" && (
           <div className="panel">
             <p className="error">{state.message}</p>
@@ -289,13 +295,11 @@ export function App() {
 
   return (
     <div className="gate">
-      {/* Not while starting: someone already signed in would see it flash past. */}
-      {state.kind !== "starting" && <SceneView scene={GATE} width={240} height={150} className="backdrop-scene" />}
+      <SceneView scene={GATE} width={240} height={150} className="backdrop-scene" />
       <header>
         <Sprite name="wordmark" scale={3} label="Scribe" className="large" />
       </header>
       <main>
-        {state.kind === "starting" && <p className="muted">Loading…</p>}
         {state.kind === "unavailable" && (
           <div>
             <p className="error">{state.message}</p>
@@ -313,6 +317,27 @@ export function App() {
           Privacy
         </a>
       </footer>
+    </div>
+  );
+}
+
+/** Starting up. It is usually over in a moment, so only the wordmark shows at once: words would flash past. */
+function Loading({ what, onSignOut }: { what: string; /** Null before there is an account to sign out of. */ onSignOut: (() => void) | null }) {
+  return (
+    <div className="gate loading">
+      <header>
+        <Sprite name="wordmark" scale={3} label="Scribe" className="large" />
+      </header>
+      <p className="muted late" role="status">
+        {what}
+      </p>
+      {onSignOut && (
+        <footer className="late">
+          <button type="button" className="ghost" onClick={onSignOut}>
+            Sign out
+          </button>
+        </footer>
+      )}
     </div>
   );
 }

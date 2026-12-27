@@ -57,7 +57,7 @@ export function useCloseDrawer(): () => void {
 export interface ShellProps {
   /** Whose account this is: the handle, or the DID when the handle isn't known. */
   account: string;
-  /** The page shown, or null while there is nowhere to go yet (the Space is opening, or failed to). */
+  /** The page shown, or null while there is nowhere to go (the Space failed to open). */
   place: Destination | "campaign" | null;
   /** Everything is being deleted: stay put until it is known how that went. */
   disabled: boolean;

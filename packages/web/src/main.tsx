@@ -10,8 +10,8 @@ import { Privacy } from "./ui/Privacy.tsx";
 installWebKeySource();
 installWebAdvice();
 applyTheme();
-loadFont();
+const fonts = loadFont();
 createRoot(document.getElementById("root")!).render(
   // The one page besides the app; it links open it in a new tab, since leaving the app forgets its keys.
-  /^\/privacy\/?$/.test(location.pathname) ? <Privacy /> : <App />,
+  /^\/privacy\/?$/.test(location.pathname) ? <Privacy /> : <App fonts={fonts} />,
 );

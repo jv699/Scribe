@@ -36,9 +36,22 @@ const EVERYWHERE: Record<string, string> = {
   "Cross-Origin-Opener-Policy": "same-origin",
 };
 
+/**
+ * Where `build.ts` puts the fonts and images, whose names carry a hash of what
+ * is in them. Not the scripts and styles, though theirs do too: a missing file
+ * is answered with the page (wrangler.jsonc), so one asked for in the middle of
+ * a deploy leaves that browser holding a page in its place. For a picture that
+ * is a blank until the copy runs out; for a script it is no app.
+ */
+export const KEPT_DIR = "assets";
+
 /** The `_headers` file: a path pattern, then its headers, indented. */
 export function headersFile(): string {
   const block = (path: string, headers: Record<string, string>) =>
     [path, ...Object.entries(headers).map(([name, value]) => `  ${name}: ${value}`)].join("\n");
-  return `${block("/*", EVERYWHERE)}\n\n${block("/client-metadata.json", { "Content-Type": "application/json" })}\n`;
+  // A browser uses its copy without asking, so these are there for a page's first picture; a day at most before it
+  // asks again, never `immutable`, so that a wrong copy (see KEPT_DIR) doesn't last. Everything else keeps Cloudflare's
+  // default, which asks each time. That default is taken off first: two values would be joined into one.
+  const kept = `/${KEPT_DIR}/*\n  ! Cache-Control\n  Cache-Control: public, max-age=86400, stale-while-revalidate=604800`;
+  return `${block("/*", EVERYWHERE)}\n\n${kept}\n\n${block("/client-metadata.json", { "Content-Type": "application/json" })}\n`;
 }
