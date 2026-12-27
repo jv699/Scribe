@@ -77,10 +77,13 @@ export function App({ fonts }: { /** Settles when a page can be shown in its own
   const [view, setViewState] = useState<View>({ kind: "home" });
   /** How the OpenRouter connect this page came back from went, until it has been shown. */
   const [connect, setConnect] = useState<OpenRouterConnectResult>({ kind: "none" });
+  /** Until the first move: only a page that comes with the app itself is brought up slowly. */
+  const [arriving, setArriving] = useState(true);
   /** Go somewhere; leaving the Model screen retires the connect result it showed. */
   const setView = useCallback((next: View) => {
     if (next.kind !== "model") setConnect({ kind: "none" });
     log("app.view", { view: next.kind });
+    setArriving(false);
     setViewState(next);
   }, []);
   // The sidebar is in reach however far down a page is scrolled: the next one still starts at its top.
@@ -250,6 +253,7 @@ export function App({ fonts }: { /** Settles when a page can be shown in its own
       <Shell
         account={handle ? `@${handle}` : session.did}
         place={state.kind === "ready" ? view.kind : null}
+        arriving={arriving}
         disabled={holding || ended}
         onGo={(to) => goTo({ kind: to })}
         onSignOut={() => guard(() => void leave(session))}
@@ -281,6 +285,7 @@ export function App({ fonts }: { /** Settles when a page can be shown in its own
           <Ready
             state={state}
             view={view}
+            arriving={arriving}
             setView={setView}
             connect={connect}
             page={page}
@@ -321,7 +326,7 @@ export function App({ fonts }: { /** Settles when a page can be shown in its own
   );
 }
 
-/** Starting up. It is usually over in a moment, so only the wordmark shows at once: words would flash past. */
+/** Starting up. It is usually over in a moment, so the stylesheet holds back the wordmark, and its words longer: they would flash past. */
 function Loading({ what, onSignOut }: { what: string; /** Null before there is an account to sign out of. */ onSignOut: (() => void) | null }) {
   return (
     <div className="gate loading">
@@ -345,6 +350,7 @@ function Loading({ what, onSignOut }: { what: string; /** Null before there is a
 function Ready({
   state,
   view,
+  arriving,
   setView,
   connect,
   page,
@@ -354,6 +360,7 @@ function Ready({
 }: {
   state: Extract<State, { kind: "ready" }>;
   view: View;
+  arriving: boolean;
   setView: (view: View) => void;
   connect: OpenRouterConnectResult;
   page: OpenPage;
@@ -373,7 +380,7 @@ function Ready({
   };
 
   if (view.kind === "home") {
-    return <Home space={space} onOpen={openCampaign} onCreate={() => setView({ kind: "campaigns", creating: true })} />;
+    return <Home space={space} arriving={arriving} onOpen={openCampaign} onCreate={() => setView({ kind: "campaigns", creating: true })} />;
   }
   if (view.kind === "model") {
     return (

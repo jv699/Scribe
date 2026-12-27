@@ -95,6 +95,10 @@ const STAR = { bright: WHITE_HOT, faint: rgb(theme.textDim) };
 const FLAME_WIDTH = 17;
 const FLAME_HEIGHT = 24;
 const FLAME_MIDDLE = (FLAME_WIDTH - 1) / 2;
+/** Catching from embers: how many times faster than usual the flames climb, over how many frames, and how much of its heat and light it starts with. */
+const CATCH_SPEED = 2;
+const CATCH_FRAMES = 10;
+const EMBERS = 0.3;
 
 /** How far a shooting star goes in a frame, and how long its tail is. */
 const STAR_SPEED = { x: 5, y: 2.5 };
@@ -128,27 +132,34 @@ export class Campfire {
   private ticks = 0;
   /** How bright the fire burns this frame, around 0.5. */
   private flicker = 0.5;
+  /** How far it has caught: 1 is a fire that burns as it always does. */
+  private caught = 1;
 
+  /** `embers`: it has yet to catch, which takes it about a second. */
   constructor(
     readonly layout: CampLayout,
     sky: Sky,
     private readonly random: () => number = Math.random,
+    embers = false,
   ) {
     this.landscape = colorShades(landscapeShades(layout), sky);
     this.pixels = new Uint8ClampedArray(this.landscape.length);
-    // It has been burning for a while.
+    if (embers) this.caught = 0;
+    // It has been burning for a while, if only low: embers give no smoke.
     for (let i = 0; i < 40; i++) {
       this.burn();
-      this.driftSmoke();
+      if (!embers) this.driftSmoke();
     }
   }
 
   /** One frame later. */
   step(): void {
-    this.burn();
-    this.driftSmoke();
+    const catching = this.caught < 1;
+    if (catching) this.caught = Math.min(1, this.caught + 1 / CATCH_FRAMES);
+    for (let i = 0; i < (catching ? CATCH_SPEED : 1); i++) this.burn();
+    if (!catching) this.driftSmoke();
     this.flySparks();
-    this.flyStar();
+    if (!catching) this.flyStar();
   }
 
   /** Throw on some wood: a burst of sparks. */
@@ -187,11 +198,12 @@ export class Campfire {
    */
   private burn(): void {
     this.ticks++;
+    const fuel = this.strength();
     this.flicker = 0.5 + Math.sin(this.ticks * 0.9) * 0.2 + this.random() * 0.3;
     const next = new Float32Array(this.heat.length);
     for (let x = 0; x < FLAME_WIDTH; x++) {
       const edge = Math.abs(x - FLAME_MIDDLE) / FLAME_MIDDLE;
-      next[(FLAME_HEIGHT - 1) * FLAME_WIDTH + x] = edge < 0.85 ? 1 - edge * 0.45 * this.random() : 0;
+      next[(FLAME_HEIGHT - 1) * FLAME_WIDTH + x] = edge < 0.85 ? (1 - edge * 0.45 * this.random()) * fuel : 0;
       for (let y = 0; y < FLAME_HEIGHT - 1; y++) {
         const from = Math.min(FLAME_WIDTH - 1, Math.max(0, x + Math.floor(this.random() * 3) - 1));
         const below = this.heat[(y + 1) * FLAME_WIDTH + from]!;
@@ -199,6 +211,11 @@ export class Campfire {
       }
     }
     this.heat = next;
+  }
+
+  /** Of its full heat and light, how much it has so far. */
+  private strength(): number {
+    return EMBERS + (1 - EMBERS) * this.caught;
   }
 
   private driftSmoke(): void {
@@ -266,7 +283,8 @@ export class Campfire {
   /** Dithered like the sky: the nearer the fire, the more of the pixels catch its light. */
   private drawFirelight(): void {
     const { fire } = this.layout;
-    const [across, deep] = [62 + this.flicker * 8, 13 + this.flicker * 2];
+    const glow = this.strength();
+    const [across, deep] = [(62 + this.flicker * 8) * glow, (13 + this.flicker * 2) * glow];
     // Only the ground: the light starts just behind the fire.
     for (let y = fire.y - 2; y < fire.y + 3 + deep; y++)
       for (let x = Math.ceil(fire.x - across); x < fire.x + across; x++) {

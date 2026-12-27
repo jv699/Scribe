@@ -15,7 +15,18 @@ import { Prose } from "./Prose.tsx";
 /** The longest the page waits for the newest session's title, when long notes have to be downloaded for it. */
 const LATEST_WAIT_MS = 1000;
 
-export function Home({ space, onOpen, onCreate }: { space: OpenedSpace; onOpen: (campaign: Campaign) => void; onCreate: () => void }) {
+export function Home({
+  space,
+  arriving,
+  onOpen,
+  onCreate,
+}: {
+  space: OpenedSpace;
+  /** The app has just loaded, rather than come back here (`Shell.tsx`). */
+  arriving: boolean;
+  onOpen: (campaign: Campaign) => void;
+  onCreate: () => void;
+}) {
   const { workspace } = space;
   /** The one to go on with first; null until they are listed. */
   const [campaigns, setCampaigns] = useState<Campaign[] | null>(null);
@@ -75,7 +86,7 @@ export function Home({ space, onOpen, onCreate }: { space: OpenedSpace; onOpen: 
         </div>
       )}
       {/* Behind the words, and after them for the keyboard: Continue comes first. */}
-      <CampfireScene campaigns={campaigns ?? []} onOpen={onOpen} />
+      <CampfireScene campaigns={campaigns ?? []} lighting={arriving} onOpen={onOpen} />
     </section>
   );
 }
