@@ -1,0 +1,5 @@
+/*
+ * The page's color before the app's script runs and sets the palette (src/theme.ts, whose `background` this repeats):
+ * without it a load starts with a flash of the browser's own gray.
+ */
+:root { --background: #15100D; }

@@ -27,7 +27,17 @@ const placeOf = ({ x, y }: { x: number; y: number }, { width, height }: { width:
   height: height * PIXEL,
 });
 
-export function CampfireScene({ campaigns, onOpen }: { /** Nearest the fire first; only as many as fit have a tent. */ campaigns: Campaign[]; onOpen: (campaign: Campaign) => void }) {
+export function CampfireScene({
+  campaigns,
+  lighting,
+  onOpen,
+}: {
+  /** Nearest the fire first; only as many as fit have a tent. */
+  campaigns: Campaign[];
+  /** The app has just loaded: the fire catches from embers. */
+  lighting: boolean;
+  onOpen: (campaign: Campaign) => void;
+}) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const clearing = useRef<HTMLDivElement>(null);
   const fire = useRef<Campfire | null>(null);
@@ -42,6 +52,8 @@ export function CampfireScene({ campaigns, onOpen }: { /** Nearest the fire firs
     if (!picture || !area || !context) return;
     const sky = skyAt(new Date().getHours());
     let shown = "";
+    /** Only the first one catches: a camp that moves has a fire already. */
+    let embers = lighting && !still;
     const paint = () => {
       if (!fire.current) return;
       const { width, height } = fire.current.layout;
@@ -55,7 +67,8 @@ export function CampfireScene({ campaigns, onOpen }: { /** Nearest the fire firs
       shown = JSON.stringify(layout);
       picture.width = layout.width;
       picture.height = layout.height;
-      fire.current = new Campfire(layout, sky);
+      fire.current = new Campfire(layout, sky, Math.random, embers);
+      embers = false;
       setCamp(layout);
       paint();
     };
@@ -73,7 +86,7 @@ export function CampfireScene({ campaigns, onOpen }: { /** Nearest the fire firs
       clearInterval(timer);
       sizes.disconnect();
     };
-  }, [count, still]);
+  }, [count, lighting, still]);
 
   return (
     <>
