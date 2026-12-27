@@ -15,6 +15,22 @@ import { Prose } from "./Prose.tsx";
 /** The longest the page waits for the newest session's title, when long notes have to be downloaded for it. */
 const LATEST_WAIT_MS = 1000;
 
+/** The heading over the campaign to go on with. True at any hour and in any system, and no longer than these: the longest just fits on one line on a phone (`.home > h1`). */
+const WELCOMES = [
+  "The fire's still lit",
+  "Your seat's still warm",
+  "The embers held",
+  "Now, where were we?",
+  "The tale's not done",
+  "The ink's still wet",
+  "The road's still open",
+  "The dice are restless",
+  "The party's waiting",
+  "They suspect nothing",
+];
+/** Picked once per page load, so it stays the same when the page renders again or is come back to. */
+const welcome = WELCOMES[Math.floor(Math.random() * WELCOMES.length)]!;
+
 export function Home({
   space,
   arriving,
@@ -62,7 +78,7 @@ export function Home({
   }
   return (
     <section className="home" aria-label="Home">
-      {campaigns && <h1>{current ? "The fire's still lit" : "Pull up a log"}</h1>}
+      {campaigns && <h1>{current ? welcome : "Pull up a log"}</h1>}
       {error && (
         <div className="panel">
           <p className="error">{error}</p>
