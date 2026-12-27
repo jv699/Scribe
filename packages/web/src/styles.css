@@ -153,7 +153,8 @@ button.quiet:focus-visible { outline-offset: -2px; }
   display: grid; grid-template: "title" auto "clearing" minmax(15rem, 1fr) "words" auto / minmax(0, 1fr);
 }
 .home > .backdrop-scene { position: absolute; inset: 0; z-index: -1; width: 100%; height: 100%; object-fit: fill; }
-.home > h1 { grid-area: title; margin: 0; font-size: 3rem; text-shadow: var(--outline); }
+/* Smaller on a narrow phone, so that the longest of Home.tsx's WELCOMES keeps to one line. */
+.home > h1 { grid-area: title; margin: 0; font-size: min(3rem, 11.5vw); text-shadow: var(--outline); }
 .home > .clearing { grid-area: clearing; }
 .home > .panel { grid-area: words; align-self: end; }
 @container home (width >= 60rem) {
