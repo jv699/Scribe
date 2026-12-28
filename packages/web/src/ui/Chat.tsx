@@ -17,7 +17,7 @@ import { Prose } from "./Prose.tsx";
 
 export interface ChatProps {
   chat: ChatController;
-  title: string;
+  title: ReactNode;
   /** Shown while the conversation is empty. */
   emptyHint?: string;
   /** Shown in the prompt's place when no turn can run (no model, no key): the conversation stays readable. */
@@ -27,10 +27,10 @@ export interface ChatProps {
 }
 
 /** The line above a conversation. Also shown without one, when it couldn't be loaded. */
-export function ChatHeader({ title, model, actions }: { title: string; model?: string; actions?: ReactNode }) {
+export function ChatHeader({ title, model, actions }: { title: ReactNode; model?: string; actions?: ReactNode }) {
   return (
     <div className="chat-header">
-      <span className="chat-title">{title}</span>
+      <div className="chat-title">{title}</div>
       <span className="chat-side">
         {model && <span className="chat-model">{model}</span>}
         {actions}

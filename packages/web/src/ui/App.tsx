@@ -5,16 +5,16 @@ import { errorMessage } from "@scribe/core/format.ts";
 import { errorFields, log, logContent, since } from "@scribe/core/platform/logger.ts";
 import type { Campaign } from "@scribe/core/store/campaigns.ts";
 import { accountHandle, isSessionError, makeOAuthClient, makeSignOuts, resumeSession, type SignOuts } from "../auth.ts";
-import { rememberCampaign } from "../campaign/recent.ts";
 import { LEAVE_ENDED, OpenPage } from "../chat/leave.ts";
 import { forgetAllKeys, hasKey, OPENROUTER_KEY_REF, useKeys } from "../model/keys.ts";
+import { addressId, addressOf, AppHistory, samePage, type Move, type View } from "../navigation.ts";
 import { completeOpenRouterConnect, type OpenRouterConnectResult } from "../model/openrouter.ts";
 import { AccountSettings, providerProblem } from "../model/settings.ts";
 import { DELETED, DELETE_UNKNOWN } from "../data/delete.ts";
 import type { Scene } from "../scene.ts";
 import { forgetAccount, openWorkspace, type OpenedSpace } from "../storage.ts";
 import { agreesTo } from "./chat-shell.tsx";
-import { CampaignView } from "./CampaignView.tsx";
+import { OpenedCampaign } from "./CampaignView.tsx";
 import { DraftingTable } from "./DraftingTable.tsx";
 import { Campaigns } from "./Campaigns.tsx";
 import { Home } from "./Home.tsx";
@@ -40,6 +40,8 @@ type State =
       settings: AccountSettings;
       /** Goes with the sign-in: whoever signs in next, maybe on a shared computer, must not find it. */
       unsent: UnsentText;
+      /** The campaigns opened so far, by their id in an address: going back to one needn't read it again first. */
+      campaigns: Map<string, Campaign>;
       /** The sign-in is over, and the page stays up only for its unsaved text to be copied. */
       ended?: boolean;
     }
@@ -50,8 +52,8 @@ const GATE: Scene = { seed: "gate-6", place: "camp", sky: "ember" };
 
 const SESSION_LOST = "Your sign-in expired or was revoked. Sign in again to continue.";
 
-/** Where a signed-in user is. */
-type View = { kind: "home" } | { kind: "campaigns"; creating?: boolean } | { kind: "campaign"; campaign: Campaign } | { kind: "oneshot" } | { kind: "sources" } | { kind: "model" } | { kind: "data" };
+/** Go somewhere, asking first about what that would lose. `how` is a push unless it says otherwise. */
+export type Go = (view: View, how?: Move) => void;
 
 export function App({ fonts }: { /** Settles when a page can be shown in its own lettering (`font.ts`). */ fonts: Promise<void> }) {
   const [state, setState] = useState<State>({ kind: "starting" });
@@ -74,18 +76,27 @@ export function App({ fonts }: { /** Settles when a page can be shown in its own
       setHolding(false);
     }
   };
-  const [view, setViewState] = useState<View>({ kind: "home" });
+  const [history] = useState(() => new AppHistory(window));
+  /** What is shown. The address bar follows it, and leads it on Back and Forward. */
+  const [view, setView] = useState<View>(() => history.view());
   /** How the OpenRouter connect this page came back from went, until it has been shown. */
   const [connect, setConnect] = useState<OpenRouterConnectResult>({ kind: "none" });
   /** Until the first move: only a page that comes with the app itself is brought up slowly. */
   const [arriving, setArriving] = useState(true);
-  /** Go somewhere; leaving the Model screen retires the connect result it showed. */
-  const setView = useCallback((next: View) => {
+  /** Put a view up; leaving the Model screen retires the connect result it showed. */
+  const show = useCallback((next: View) => {
     if (next.kind !== "model") setConnect({ kind: "none" });
     log("app.view", { view: next.kind });
     setArriving(false);
-    setViewState(next);
+    setView(next);
   }, []);
+  /** Go somewhere without asking: what there was to lose is gone, or was asked about. */
+  const put = useCallback(
+    (next: View, how: Move) => {
+      if (history.move(next, how)) show(next);
+    },
+    [history, show],
+  );
   // The sidebar is in reach however far down a page is scrolled: the next one still starts at its top.
   useLayoutEffect(() => {
     // Braces: newer browsers return a promise here, which React would take for the effect's cleanup.
@@ -132,7 +143,7 @@ export function App({ fonts }: { /** Settles when a page can be shown in its own
     const [handle, result] = await Promise.all([accountHandle(session), opening, fonts]);
     // Signed out meanwhile. Nothing may be awaited after this: the user can sign out during any wait.
     if (current.current !== session) return;
-    if ("opened" in result) setState({ kind: "ready", session, handle, unsent: new UnsentText(), ...result.opened });
+    if ("opened" in result) setState({ kind: "ready", session, handle, unsent: new UnsentText(), campaigns: new Map(), ...result.opened });
     else if (isSessionError(result.error)) {
       current.current = null;
       setState({ kind: "signed-out", notice: SESSION_LOST });
@@ -150,7 +161,7 @@ export function App({ fonts }: { /** Settles when a page can be shown in its own
       if (connected.kind !== "none") {
         log("openrouter.connect", { outcome: connected.kind, ...(logContent() && connected.kind === "failed" && { error: connected.message }) });
         setConnect(connected);
-        setView({ kind: "model" });
+        put({ kind: "model" }, "replace");
       }
       let oauth: BrowserOAuthClient;
       try {
@@ -175,7 +186,7 @@ export function App({ fonts }: { /** Settles when a page can be shown in its own
         setState({ kind: "signed-out", notice: `Sign-in didn't finish: ${errorMessage(error)}` });
       }
     })();
-  }, [fonts, open, sessionEnded]);
+  }, [fonts, open, put, sessionEnded]);
 
   const ended = state.kind === "ready" && state.ended === true;
 
@@ -184,11 +195,22 @@ export function App({ fonts }: { /** Settles when a page can be shown in its own
     if (agreesTo(page.questions())) go();
   };
 
-  /** A sidebar destination: nothing to do (or ask) for the page already shown. */
-  const goTo = (next: View) => {
-    if (next.kind === view.kind) return;
-    guard(() => setView(next));
+  /** Whether the user may go to `next`, and agrees to what that loses. */
+  const mayGo = (next: View): boolean => {
+    // How a deletion went must be seen, and a page kept up for its text to be copied is left by signing in again.
+    if (holding || deleting.current || (ended && !samePage(view, next))) return false;
+    return agreesTo(page.questions(next));
   };
+  /** Any move in the app; nothing to do (or ask) for the view already shown. */
+  const go: Go = (next, how = "push") => {
+    if (addressOf(next) === addressOf(view)) return;
+    // Closing may be a step back, which `history` asks about itself, once.
+    if (how === "close" ? history.closes() || mayGo(next) : mayGo(next)) put(next, how);
+  };
+  // Back and Forward: the browser has already moved, so a "no" moves it back.
+  const mayGoNow = useRef(mayGo);
+  mayGoNow.current = mayGo;
+  useEffect(() => history.listen((next) => mayGoNow.current(next), show), [history, show]);
 
   // Closing or reloading the tab loses the same things, and saves on their way: the browser asks, in its own words.
   useEffect(() => {
@@ -224,7 +246,7 @@ export function App({ fonts }: { /** Settles when a page can be shown in its own
       await forgetAccount(session.did);
       current.current = null;
       leaving.current = false;
-      setView({ kind: "home" });
+      put({ kind: "home" }, "replace");
       setState({ kind: "signed-out", ...(done !== undefined && { done }) });
     }
   };
@@ -255,7 +277,7 @@ export function App({ fonts }: { /** Settles when a page can be shown in its own
         place={state.kind === "ready" ? view.kind : null}
         arriving={arriving}
         disabled={holding || ended}
-        onGo={(to) => goTo({ kind: to })}
+        onGo={(to) => go({ kind: to })}
         onSignOut={() => guard(() => void leave(session))}
       >
         {state.kind === "failed" && (
@@ -286,10 +308,10 @@ export function App({ fonts }: { /** Settles when a page can be shown in its own
             state={state}
             view={view}
             arriving={arriving}
-            setView={setView}
+            go={go}
+            put={put}
             connect={connect}
             page={page}
-            guard={guard}
             hold={hold}
             onDelete={() => deleteEverything(state.session, state.space)}
           />
@@ -351,36 +373,38 @@ function Ready({
   state,
   view,
   arriving,
-  setView,
+  go,
+  put,
   connect,
   page,
-  guard,
   hold,
   onDelete,
 }: {
   state: Extract<State, { kind: "ready" }>;
   view: View;
   arriving: boolean;
-  setView: (view: View) => void;
+  go: Go;
+  /** Go without asking. */
+  put: (view: View, how: Move) => void;
   connect: OpenRouterConnectResult;
   page: OpenPage;
-  /** Run a way out of the page, asking first when something would be lost. */
-  guard: (go: () => void) => void;
   /** Keep the user on the page while `work` runs. */
   hold: (work: () => Promise<void>) => Promise<void>;
   /** Delete the Space and sign out. */
   onDelete: () => Promise<void>;
 }) {
-  const { space, settings, unsent } = state;
+  const { space, settings, unsent, campaigns } = state;
   const modelProblem = providerProblem(useSyncExternalStore(settings.subscribe, settings.get));
 
   const openCampaign = (campaign: Campaign) => {
-    void rememberCampaign(space.workspace, campaign.dir);
-    setView({ kind: "campaign", campaign });
+    const id = addressId(campaign.dir);
+    campaigns.set(id, campaign);
+    go({ kind: "campaign", id });
   };
+  const openModel = () => go({ kind: "model" });
 
   if (view.kind === "home") {
-    return <Home space={space} arriving={arriving} onOpen={openCampaign} onCreate={() => setView({ kind: "campaigns", creating: true })} />;
+    return <Home space={space} arriving={arriving} onOpen={openCampaign} onCreate={() => go({ kind: "campaigns", creating: true })} />;
   }
   if (view.kind === "model") {
     return (
@@ -398,17 +422,20 @@ function Ready({
   }
   if (view.kind === "campaign") {
     return (
-      <CampaignView
+      <OpenedCampaign
+        key={view.id}
         space={space}
-        campaign={view.campaign}
+        at={view}
+        campaigns={campaigns}
+        go={go}
+        put={put}
         onHold={hold}
         settings={settings}
         modelProblem={modelProblem}
         page={page}
         unsent={unsent}
         ended={state.ended === true}
-        onOpenModel={() => guard(() => setView({ kind: "model" }))}
-        onBack={() => setView({ kind: "campaigns" })}
+        onOpenModel={openModel}
       />
     );
   }
@@ -428,15 +455,17 @@ function Ready({
     return (
       <DraftingTable
         space={space}
+        at={view}
+        go={go}
         settings={settings}
         modelProblem={modelProblem}
         page={page}
         unsent={unsent}
         ended={state.ended === true}
-        onOpenModel={() => guard(() => setView({ kind: "model" }))}
-        onBack={() => setView({ kind: "campaigns" })}
+        onOpenModel={openModel}
+        onBack={() => go({ kind: "campaigns" })}
       />
     );
   }
-  return <Campaigns space={space} page={page} startCreating={view.creating ?? false} onOpen={openCampaign} />;
+  return <Campaigns space={space} page={page} creating={view.creating ?? false} go={go} onOpen={openCampaign} />;
 }

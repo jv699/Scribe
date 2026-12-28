@@ -1,11 +1,12 @@
 /**
- * One campaign, as the terminal app's two-pane workspace: its section of the
- * app's sidebar holds the sessions and, pinned below them, Characters, Story So
- * Far, and Campaign settings; the page shows the open session's chat or the
- * chosen view.
- * The chat stays mounted (hidden) while a view is shown, so a turn in flight,
- * a pending question, and the prompt's draft survive the visit; only opening
- * another session replaces it.
+ * One campaign: a page of its own, with its cover, and tabs for its sessions,
+ * Characters, Story So Far and settings; and over it, a session's chat, whose
+ * title switches sessions and which can have Characters or the story beside it.
+ * Which of these shows is the address (`at`), so every move is the app's `go`.
+ *
+ * The chat opened last stays mounted (hidden) while the campaign's page is
+ * shown, so a turn in flight, a pending question, and the prompt's draft
+ * survive the visit; only opening another session replaces it.
  */
 import {
   useCallback,
@@ -16,47 +17,102 @@ import {
   useState,
   type Dispatch,
   type FormEvent,
+  type ReactNode,
   type SetStateAction,
 } from "react";
 import { sessionChatLog, sessionSetup } from "@scribe/core/chat-setup.ts";
 import { campaignCompletions } from "@scribe/core/completions.ts";
 import { errorMessage } from "@scribe/core/format.ts";
-import { rereadCampaign, trashCampaign, type Campaign } from "@scribe/core/store/campaigns.ts";
+import { listCampaigns, rereadCampaign, trashCampaign, type Campaign } from "@scribe/core/store/campaigns.ts";
 import { createSession, listSessions, trashSession, type Session } from "@scribe/core/store/sessions.ts";
-import {
-  CAMPAIGN_GONE,
-  deleteSessionQuestion,
-  leaveQuestions,
-  PANE_LABELS,
-  refreshProblem,
-  relistOnReload,
-  type PaneName,
-} from "../campaign/panes.ts";
+import { CAMPAIGN_GONE, deleteSessionQuestion, leaveQuestions, moveLoses, PANE_LABELS, refreshProblem, relistOnReload } from "../campaign/panes.ts";
+import { rememberCampaign } from "../campaign/recent.ts";
+import { sessionDate } from "../campaign/summary.ts";
 import type { ChatController } from "@scribe/core/chat/controller.ts";
+import { addressId, type BesidePane, type Move, type View } from "../navigation.ts";
 import type { OpenedSpace } from "../storage.ts";
+import type { Go } from "./App.tsx";
 import { CampaignSettingsPane, CharactersPane, StoryPane, type CampaignPaneProps } from "./CampaignPanes.tsx";
-import { agreesTo, ChatActivity, useLeaveCheck } from "./chat-shell.tsx";
+import { ChatActivity, useLeaveCheck, useMounted } from "./chat-shell.tsx";
 import { DeleteButton } from "./DeleteButton.tsx";
+import { useMenu } from "./menu.ts";
 import { CoverView } from "./SceneView.tsx";
 import { Sprite } from "./Sprite.tsx";
 import { ScribeChat, type ChatPageProps } from "./ScribeChat.tsx";
-import { SidebarSection, TopBarStatus, useCloseDrawer } from "./Shell.tsx";
+import { Tabs } from "./Tabs.tsx";
 
-/** What the page shows: the open session's chat, or one of the campaign views. */
-type Pane = "chat" | PaneName;
+type CampaignPlace = Extract<View, { kind: "campaign" }>;
 
-const PANES: PaneName[] = ["characters", "story", "settings"];
+const BESIDE: BesidePane[] = ["characters", "story"];
 
-export interface CampaignViewProps extends ChatPageProps {
+interface CampaignViewProps extends Omit<ChatPageProps, "onBack"> {
   space: OpenedSpace;
   campaign: Campaign;
+  at: CampaignPlace;
+  go: Go;
+  /** Go without asking: from what was just deleted. */
+  put: (view: View, how: Move) => void;
+  /** It has been deleted: Back mustn't open it again. */
+  onDeleted: () => void;
   /** Keep the user on this page while `work` runs, so how it went is always seen. */
   onHold: (work: () => Promise<void>) => Promise<void>;
 }
 
-export function CampaignView({
+/** The campaign at an address: one opened before, or looked up, as after a reload. Give it the address's id as its `key`. */
+export function OpenedCampaign({ campaigns, ...props }: Omit<CampaignViewProps, "campaign" | "onDeleted"> & { campaigns: Map<string, Campaign> }) {
+  const { space, at, put } = props;
+  const [campaign, setCampaign] = useState(() => campaigns.get(at.id) ?? null);
+  const [error, setError] = useState<string | null>(null);
+
+  const find = useCallback(async () => {
+    setError(null);
+    try {
+      const found = (await listCampaigns(space.workspace.campaigns)).find(({ dir }) => addressId(dir) === at.id);
+      if (found) campaigns.set(at.id, found);
+      setCampaign(found ?? null);
+      return found !== undefined;
+    } catch (e) {
+      setError(`Couldn't open the campaign: ${errorMessage(e)}`);
+      return true;
+    }
+  }, [space, campaigns, at.id]);
+
+  const mounted = useMounted();
+  useEffect(() => {
+    // Deleted since, or another account's: the list says what there is.
+    if (!campaign) void find().then((there) => !there && mounted.current && put({ kind: "campaigns" }, "replace"));
+  }, [campaign, find, mounted, put]);
+  useEffect(() => {
+    if (campaign) void rememberCampaign(space.workspace, campaign.dir);
+  }, [space, campaign]);
+
+  if (campaign) return <CampaignView {...props} campaign={campaign} onDeleted={() => campaigns.delete(at.id)} />;
+  if (error === null) {
+    return (
+      <p className="muted late" role="status">
+        Loading…
+      </p>
+    );
+  }
+  return (
+    <div className="panel">
+      <p className="error">{error}</p>
+      <div className="buttons">
+        <button type="button" onClick={() => void find()}>
+          Try again
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function CampaignView({
   space,
   campaign,
+  at,
+  go,
+  put,
+  onDeleted,
   onHold,
   settings,
   modelProblem,
@@ -64,13 +120,12 @@ export function CampaignView({
   unsent,
   ended,
   onOpenModel,
-  onBack,
 }: CampaignViewProps) {
   const fs = space.workspace.campaigns;
-  const closeDrawer = useCloseDrawer();
   const [sessions, setSessions] = useState<Session[] | null>(null);
+  /** What other devices did is in: until then no conversation opens, since it could be from an old copy. */
+  const [checked, setChecked] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [open, setOpen] = useState<Session | null>(null);
   /** The session being deleted, by number: its chat is closed until that settles. */
   const [deleting, setDeleting] = useState<number | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
@@ -78,61 +133,57 @@ export function CampaignView({
   const [deletingCampaign, setDeletingCampaign] = useState(false);
   /** The same, for what began before it and goes on during it. */
   const deletingCampaignRef = useRef(false);
-  const mounted = useRef(true);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
-  const [pane, setPane] = useState<Pane>("chat");
-  /** The open session's chat once it has loaded, for the sidebar's activity mark. */
+  const mounted = useMounted();
+  /** The open session's chat once it has loaded, for its activity mark. */
   const [chat, setChat] = useState<ChatController | null>(null);
   // The store renames the campaign object in place; this re-renders what shows it.
   const [, setCampaignVersion] = useState(0);
   const campaignChanged = useCallback(() => setCampaignVersion((version) => version + 1), []);
+  const atNow = useRef(at);
+  atNow.current = at;
+
+  /** Whether a session's chat is shown, rather than the campaign's page. */
+  const inSession = at.session !== undefined;
+  const asked = checked ? sessions?.find((session) => session.number === at.session) : undefined;
+  /** The session whose chat is mounted: the one shown, or on the campaign's page the last one. */
+  const [kept, setKept] = useState<Session | null>(null);
+  if (asked && asked !== kept) setKept(asked);
+  const open = inSession ? (asked ?? null) : kept;
 
   /** Set by the shown view while it holds unsaved edits. */
   const dirtyRef = useRef(false);
-  const paneRef = useRef(pane);
-  paneRef.current = pane;
-  const unsaved = useCallback(
-    (): string | null => (paneRef.current !== "chat" && dirtyRef.current ? PANE_LABELS[paneRef.current] : null),
-    [],
-  );
-
-  /** What a move would lose: the shown view's unsaved edits and, when it `stopsChat`, a turn in flight. */
-  const questionsFor = (stopsChat: boolean) =>
-    leaveQuestions({
-      unsaved: unsaved(),
-      stopsChat,
-      chatBusy: page.chat?.isBusy ?? false,
-      chatLost: ended && (page.chat?.unsaved ?? false),
-    });
-  // The chat counts while it is hidden behind a view, too.
+  const unsaved = (): string | null => (at.pane && dirtyRef.current ? PANE_LABELS[at.pane] : null);
+  // The chat counts while it is hidden behind the campaign's page, too.
   useLeaveCheck(page, {
-    questions: () => questionsFor(true),
+    questions: (next) => {
+      const loses = moveLoses(at, next, kept?.number ?? null);
+      return leaveQuestions({
+        unsaved: loses.pane ? unsaved() : null,
+        stopsChat: loses.chat,
+        chatBusy: page.chat?.isBusy ?? false,
+        chatLost: ended && (page.chat?.unsaved ?? false),
+      });
+    },
     unsaved: () => unsaved() !== null || (page.chat?.unsaved ?? false),
   });
 
   const load = useCallback(async () => {
     try {
-      const found = await listSessions(fs, campaign);
-      setSessions(found);
+      setSessions(await listSessions(fs, campaign));
       setError(null);
-      return found;
     } catch (e) {
       setError(`Couldn't list the sessions: ${errorMessage(e)}`);
-      return null;
     }
   }, [fs, campaign]);
 
   useEffect(() => {
     void (async () => {
-      // What other devices did since the account was last listed, before a conversation opens from an old copy.
+      // At once, from what was last listed; then with what other devices did since.
+      await load();
       let problem = await refreshProblem(space);
       try {
         if (!(await rereadCampaign(fs, campaign))) {
+          setSessions(null);
           setError(CAMPAIGN_GONE);
           return;
         }
@@ -141,63 +192,65 @@ export function CampaignView({
         problem ??= `Couldn't read the campaign: ${errorMessage(e)}`;
       }
       campaignChanged();
-      const found = await load();
-      if (found && problem) setError(problem);
-      // Open the newest, as the terminal app does, unless one was made meanwhile.
-      if (found && found.length > 0) setOpen((current) => current ?? found[found.length - 1]!);
+      await load();
+      if (problem) setError(problem);
+      setChecked(true);
     })();
-  }, [load, space, campaign, campaignChanged]);
+  }, [load, space, fs, campaign, campaignChanged]);
 
-  // The newest session opens and is last in the list: scroll the list, and only the list, to the open row.
-  // Showing a view can make that row taller, with what its hidden chat is doing.
-  const listRef = useRef<HTMLUListElement>(null);
+  // An address of a session that has been deleted: the campaign's page says which there are.
+  const gone = inSession && checked && sessions !== null && !asked;
   useEffect(() => {
-    const list = listRef.current;
-    const row = list?.querySelector(".inside, [aria-current]");
-    if (!list || !row) return;
-    const [box, at] = [list.getBoundingClientRect(), row.getBoundingClientRect()];
-    if (at.bottom > box.bottom) list.scrollTop += at.bottom - box.bottom;
-    else if (at.top < box.top) list.scrollTop -= box.top - at.top;
-  }, [open, sessions, pane]);
+    if (gone) put({ kind: "campaign", id: at.id }, "replace");
+  }, [gone, put, at.id]);
 
-  // The views share one scrolling box: each starts at its top.
-  const workspaceRef = useRef<HTMLDivElement>(null);
+  // The campaign's page is one scrolling box for all its views: each starts at its top.
+  const pageRef = useRef<HTMLDivElement>(null);
+  const nameRef = useRef<HTMLHeadingElement>(null);
+  const chatRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
-    workspaceRef.current?.scrollTo(0, 0);
-  }, [pane]);
+    pageRef.current?.scrollTo(0, 0);
+  }, [at.pane, inSession]);
+  // What was clicked went with the place it was in: the focus goes on to the new one, not back to the top of the app.
+  const wasInSession = useRef(inSession);
+  useEffect(() => {
+    if (wasInSession.current === inSession) return;
+    wasInSession.current = inSession;
+    const focused = document.activeElement;
+    // What has just been hidden still has it for a moment.
+    if (focused && focused !== document.body && !focused.closest("[hidden]")) return;
+    if (inSession) chatRef.current?.querySelector<HTMLElement>(".prompt textarea")?.focus();
+    else nameRef.current?.focus();
+  }, [inSession]);
 
-  /**
-   * Run `go` once the user agrees to what it would lose: the shown view's
-   * unsaved edits, and, when `stopsChat` (another session, or out of the
-   * campaign), a turn in flight.
-   */
-  const guard = (stopsChat: boolean, go: () => void) => {
-    if (agreesTo(questionsFor(stopsChat))) go();
+  const place = (rest: Partial<Pick<CampaignPlace, "session" | "pane">> = {}): CampaignPlace => ({ kind: "campaign", id: at.id, ...rest });
+  /** Another session keeps what is open beside the chat. */
+  const showSession = (number: number) => {
+    setDeleteError(null);
+    go(place({ session: number, ...(inSession && at.pane && { pane: at.pane }) }));
   };
-
-  const showSession = (session: Session) => {
-    closeDrawer();
-    const same = open?.number === session.number;
-    if (same && pane === "chat") return;
-    guard(!same, () => {
-      setDeleteError(null);
-      setOpen(session);
-      setPane("chat");
-    });
+  const beside = inSession && at.pane !== "settings" ? at.pane : undefined;
+  const showBeside = (pane: BesidePane) => {
+    if (beside === pane) closeBeside();
+    else go(place({ session: at.session!, pane }), beside ? "swap" : "over");
   };
+  const closeBeside = () => go(place({ session: at.session! }), "close");
 
   const create = async (title: string) => {
+    const from = atNow.current;
     const created = await page.land(createSession(fs, campaign, title));
     // The delete waited for this, and takes the session along: its page stays up.
     if (deletingCampaignRef.current) return;
     await load();
-    showSession(created);
+    // Unless the user went elsewhere meanwhile.
+    if (mounted.current && atNow.current === from) showSession(created.number);
   };
 
   /**
-   * Delete the open session, then open the newest left. Its chat stops first
-   * and finishes saving, or its last save would put the conversation back.
-   * If the delete fails, the chat opens again from what it saved.
+   * Delete the open session, and go back to the campaign's page. Its chat
+   * stops first and finishes saving, or its last save would put the
+   * conversation back. If the delete fails, the chat opens again from what it
+   * saved.
    */
   const remove = async (session: Session) => {
     if (deleting !== null || !window.confirm(deleteSessionQuestion(session, page.chat?.isBusy ?? false))) return;
@@ -207,9 +260,11 @@ export function CampaignView({
     try {
       await stopped;
       await page.land(trashSession(fs, campaign, session));
-      const left = await load();
-      // Unless another session was opened meanwhile.
-      setOpen((current) => (current?.number === session.number ? (left?.at(-1) ?? null) : current));
+      // Together, and before listing, which can fail: its chat must not open again, or a save would bring it back.
+      // Still shown, the page finds it gone from the list, and goes to the campaign's.
+      setSessions((now) => now?.filter(({ number }) => number !== session.number) ?? null);
+      setKept((now) => (now?.number === session.number ? null : now));
+      await load();
     } catch (e) {
       setDeleteError(`Couldn't delete session ${session.number}: ${errorMessage(e)}`);
     }
@@ -239,117 +294,188 @@ export function CampaignView({
       }
       // The next campaign of this name gets the same folder, and mustn't find what was typed in this one.
       unsent.forget((conversation) => conversation.slice(0, conversation.lastIndexOf("#")) === campaign.dir);
+      onDeleted();
       // Unless the sign-in ended meanwhile, and took the page.
-      if (mounted.current) onBack();
+      if (mounted.current) put({ kind: "campaigns" }, "replace");
     });
 
-  const showPane = (next: PaneName) => {
-    closeDrawer();
-    if (pane === next) return;
-    guard(false, () => setPane(next));
-  };
-
-  const back = () => guard(true, onBack);
-
   const paneProps: CampaignPaneProps = { space, campaign, dirtyRef, page, onCampaignChange: campaignChanged };
+  /** How the chat that is out of sight stands, beside its session's name. */
+  const mark = (session: Session) => chat && kept?.number === session.number && <ChatActivity chat={chat} />;
+  const problems = (
+    <>
+      {error && <p className="error">{error}</p>}
+      {deleteError && <p className="error">{deleteError}</p>}
+    </>
+  );
 
   return (
     <>
-      <SidebarSection label={campaign.name}>
-        <div className="cover-head">
+      <div className="campaign-page" hidden={inSession} ref={pageRef}>
+        <div className="cover-head hero">
           <CoverView campaign={campaign} className="backdrop-scene" />
-          <h1>{campaign.name}</h1>
+          <h1 ref={nameRef} tabIndex={-1}>
+            {campaign.name}
+          </h1>
+          {campaign.system && <p className="system">{campaign.system}</p>}
         </div>
-        {campaign.system && <p className="muted">{campaign.system}</p>}
-        {sessions === null && !error && <p className="muted">Loading…</p>}
-        {sessions?.length === 0 && <p className="muted">No sessions yet.</p>}
-        {sessions && sessions.length > 0 && (
-          <ul className="rows session-list" ref={listRef}>
-            {sessions.map((session) => {
-              const isOpen = open?.number === session.number;
-              const shown = isOpen && pane === "chat";
-              return (
-                <li key={session.number}>
-                  <button
-                    type="button"
-                    className={isOpen && !shown ? "row inside" : "row"}
-                    aria-current={shown ? "true" : undefined}
-                    disabled={deletingCampaign}
-                    onClick={() => showSession(session)}
-                  >
-                    <span className="row-number">{session.number}.</span>
-                    <span>{session.title}</span>
-                    {isOpen && !shown && chat && <ChatActivity chat={chat} />}
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        )}
-        <NewSession onCreate={create} buttonClass="ghost" disabled={deletingCampaign} />
-        <nav className="campaign-nav" aria-label="Campaign">
-          <ul className="rows">
-            {PANES.map((name) => (
-              <li key={name}>
-                <button
-                  type="button"
-                  className="row"
-                  aria-current={pane === name ? "true" : undefined}
-                  disabled={deletingCampaign}
-                  onClick={() => showPane(name)}
-                >
-                  <Sprite name={name} className="row-icon" />
-                  {PANE_LABELS[name]}
-                </button>
-              </li>
-            ))}
-          </ul>
-        </nav>
-      </SidebarSection>
-      {pane !== "chat" && chat && (
-        <TopBarStatus>
-          <ChatActivity chat={chat} />
-        </TopBarStatus>
-      )}
-      <div className="workspace" ref={workspaceRef}>
-        {/* Here rather than beside the list: on a narrow screen the sidebar is closed. */}
-        {error && <p className="error">{error}</p>}
-        {deleteError && <p className="error">{deleteError}</p>}
-        {/* Hidden, not unmounted, while a view is shown: the chat keeps its turn, question, and draft. */}
-        <div className="chat-pane" hidden={pane !== "chat"}>
-          {!open && sessions === null && !error && <p className="muted">Loading…</p>}
-          {!open && sessions?.length === 0 && (
+        <Tabs
+          label={campaign.name}
+          disabled={deletingCampaign}
+          tabs={[
+            { name: "Sessions", icon: "oneshot", current: !at.pane, onOpen: () => go(place()), mark: at.pane && chat && <ChatActivity chat={chat} /> },
+            ...([...BESIDE, "settings"] as const).map((pane) => ({
+              name: pane === "settings" ? "Settings" : PANE_LABELS[pane],
+              icon: pane,
+              current: at.pane === pane,
+              onOpen: () => go(place({ pane })),
+            })),
+          ]}
+        />
+        <div className="page-body">
+          {problems}
+          {!inSession && !at.pane && (
             <>
-              <p className="muted">Create a session to start planning it with Scribe.</p>
-              <NewSession onCreate={create} />
+              {sessions === null && !error && <p className="muted">Loading…</p>}
+              {sessions && (
+                <Sessions sessions={sessions} busy={deleting} disabled={deletingCampaign} mark={mark} onOpen={showSession} onCreate={create} />
+              )}
             </>
           )}
-          {open && deleting === open.number && <p className="muted">Deleting…</p>}
-          {open && deleting !== open.number && !deletingCampaign && (
-            <SessionChat
-              key={conversationOf(campaign, open.number)}
-              space={space}
-              campaign={campaign}
-              session={open}
-              settings={settings}
-              page={page}
-              unsent={unsent}
-              ended={ended}
-              onChat={setChat}
-              modelProblem={modelProblem}
-              onOpenModel={onOpenModel}
-              onBack={back}
-              onDelete={() => void remove(open)}
-              // Once the sign-in has ended a delete can only fail, having closed the chat.
-              deleteDisabled={deleting !== null || ended}
-            />
-          )}
+          {!inSession && at.pane === "characters" && <CharactersPane {...paneProps} />}
+          {!inSession && at.pane === "story" && <StoryPane {...paneProps} />}
+          {!inSession && at.pane === "settings" && <CampaignSettingsPane {...paneProps} onDelete={removeCampaign} ended={ended} />}
         </div>
-        {pane === "characters" && <CharactersPane {...paneProps} />}
-        {pane === "story" && <StoryPane {...paneProps} />}
-        {pane === "settings" && <CampaignSettingsPane {...paneProps} onDelete={removeCampaign} ended={ended} />}
+      </div>
+      {/* Hidden, not unmounted, while the campaign's page is shown: the chat keeps its turn, question, and draft. */}
+      <div className="session-page" hidden={!inSession} ref={chatRef}>
+        <div className="workspace">
+          <div className="session-bar">
+            <button type="button" className="link" onClick={() => go(place())}>
+              <span aria-hidden="true">←</span> <span className="name">{campaign.name}</span>
+            </button>
+            {BESIDE.map((pane) => (
+              <button key={pane} type="button" className="link" aria-pressed={beside === pane} title={PANE_LABELS[pane]} onClick={() => showBeside(pane)}>
+                <Sprite name={pane} />
+                <span className="label">{PANE_LABELS[pane]}</span>
+              </button>
+            ))}
+          </div>
+          {problems}
+          <div className="chat-pane">
+            {inSession && !open && !error && <p className="muted">Loading…</p>}
+            {open && deleting === open.number && <p className="muted">Deleting…</p>}
+            {open && deleting !== open.number && !deletingCampaign && (
+              <SessionChat
+                key={conversationOf(campaign, open.number)}
+                space={space}
+                campaign={campaign}
+                session={open}
+                sessions={sessions ?? [open]}
+                onOpen={showSession}
+                onCreate={create}
+                settings={settings}
+                page={page}
+                unsent={unsent}
+                ended={ended}
+                onChat={setChat}
+                modelProblem={modelProblem}
+                onOpenModel={onOpenModel}
+                onBack={() => go(place())}
+                onDelete={() => void remove(open)}
+                // Once the sign-in has ended a delete can only fail, having closed the chat.
+                deleteDisabled={deleting !== null || ended}
+              />
+            )}
+          </div>
+        </div>
+        {beside && (
+          <Beside label={PANE_LABELS[beside]} onClose={closeBeside}>
+            {beside === "characters" ? <CharactersPane {...paneProps} /> : <StoryPane {...paneProps} />}
+          </Beside>
+        )}
       </div>
     </>
+  );
+}
+
+/** The campaign's sessions, newest first: the one to go on with, then the ones before it. */
+function Sessions({
+  sessions,
+  busy,
+  disabled,
+  mark,
+  onOpen,
+  onCreate,
+}: {
+  sessions: Session[];
+  /** The number of one being deleted. */
+  busy: number | null;
+  disabled: boolean;
+  mark: (session: Session) => ReactNode;
+  onOpen: (number: number) => void;
+  onCreate: (title: string) => Promise<void>;
+}) {
+  const [latest, ...earlier] = sessions.toReversed();
+  if (!latest) {
+    return (
+      <>
+        <p className="muted">No sessions yet. Create one to start planning it with Scribe.</p>
+        <NewSession onCreate={onCreate} disabled={disabled} />
+      </>
+    );
+  }
+  return (
+    <>
+      <div className="panel latest-session">
+        <div>
+          <p className="system">Session {latest.number}</p>
+          <h2>{latest.title}</h2>
+          {mark(latest)}
+        </div>
+        <button type="button" disabled={disabled || busy === latest.number} onClick={() => onOpen(latest.number)}>
+          Continue planning
+        </button>
+      </div>
+      <div className="entries-head">
+        {earlier.length > 0 && <h2>Earlier sessions</h2>}
+        <NewSession onCreate={onCreate} buttonClass="ghost" disabled={disabled} />
+      </div>
+      <ul className="entries">
+        {earlier.map((session) => (
+          <li key={session.number}>
+            <button type="button" className="row" disabled={disabled || busy === session.number} onClick={() => onOpen(session.number)}>
+              <span className="row-number">{session.number}.</span>
+              <span className="name">{session.title}</span>
+              <span className="details">{sessionDate(session.created)}</span>
+              {mark(session)}
+            </button>
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+}
+
+/** Characters or the story next to the chat, or, where there is no room for both, over it. */
+function Beside({ label, onClose, children }: { label: string; onClose: () => void; children: ReactNode }) {
+  const box = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const opener = document.activeElement;
+    // Over the chat, what opened it is out of sight, and can't keep the focus.
+    if (box.current && getComputedStyle(box.current).position === "absolute") box.current.querySelector("button")?.focus();
+    return () => {
+      const focused = document.activeElement;
+      if ((!focused || focused === document.body) && opener instanceof HTMLElement) opener.focus();
+    };
+  }, []);
+  return (
+    <aside className="beside" aria-label={label} ref={box}>
+      <button type="button" className="ghost beside-close" onClick={onClose}>
+        Close
+      </button>
+      {children}
+    </aside>
   );
 }
 
@@ -360,6 +486,9 @@ function SessionChat({
   space,
   campaign,
   session,
+  sessions,
+  onOpen,
+  onCreate,
   unsent,
   onDelete,
   deleteDisabled,
@@ -368,6 +497,9 @@ function SessionChat({
   space: OpenedSpace;
   campaign: Campaign;
   session: Session;
+  sessions: Session[];
+  onOpen: (number: number) => void;
+  onCreate: (title: string) => Promise<void>;
   onChat: Dispatch<SetStateAction<ChatController | null>>;
   onDelete: () => void;
   deleteDisabled: boolean;
@@ -385,7 +517,7 @@ function SessionChat({
         completions: campaignCompletions(workspace, campaign),
         unsent: unsent.of(savedAs),
       })}
-      title={`Session ${session.number}: ${session.title}`}
+      title={<SessionMenu session={session} sessions={sessions} onOpen={onOpen} onCreate={onCreate} />}
       emptyHint="Plan this session with Scribe. Type / for commands, or @ to mention a session or the campaign summary."
       actions={<DeleteButton label="Delete session" disabled={deleteDisabled} onClick={onDelete} />}
       loading="Loading the conversation…"
@@ -394,7 +526,54 @@ function SessionChat({
   );
 }
 
-/** The New session button, which becomes its form. In the sidebar, and in the page of a campaign with no sessions. */
+/** The chat's title, which opens the campaign's other sessions, newest first. */
+function SessionMenu({
+  session,
+  sessions,
+  onOpen,
+  onCreate,
+}: {
+  session: Session;
+  sessions: Session[];
+  onOpen: (number: number) => void;
+  onCreate: (title: string) => Promise<void>;
+}) {
+  const { open, setOpen, box, button, boxProps } = useMenu();
+  const id = useId();
+  return (
+    <div className="session-menu" ref={box} {...boxProps}>
+      <button ref={button} type="button" className="link" aria-expanded={open} aria-controls={open ? id : undefined} title="Switch session" onClick={() => setOpen(!open)}>
+        Session {session.number}: {session.title}
+      </button>
+      {open && (
+        <div id={id} className="menu">
+          <NewSession onCreate={onCreate} buttonClass="ghost" />
+          <ul className="rows">
+            {sessions.toReversed().map(({ number, title }) => (
+              <li key={number}>
+                <button
+                  type="button"
+                  className="row"
+                  aria-current={number === session.number ? "page" : undefined}
+                  onClick={() => {
+                    setOpen(false);
+                    if (number === session.number) button.current?.focus();
+                    else onOpen(number);
+                  }}
+                >
+                  <span className="row-number">{number}.</span>
+                  <span>{title}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** The New session button, which becomes its form. */
 function NewSession({
   onCreate,
   buttonClass,

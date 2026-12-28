@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { createCampaign } from "@scribe/core/store/campaigns.ts";
 import { createSession } from "@scribe/core/store/sessions.ts";
 import { makeMemoryFs } from "@scribe/core/testing/memory-fs.ts";
-import { campaignBlurb, lastChapter, latestLine } from "../src/campaign/summary.ts";
+import { campaignBlurb, lastChapter, latestLine, sessionDate } from "../src/campaign/summary.ts";
 
 describe("campaign cards", () => {
   test("say the newest session, reading only its file", async () => {
@@ -65,4 +65,11 @@ describe("where the story left off", () => {
     expect(lastChapter("One.")).toBe("One.");
     expect(lastChapter("  \n")).toBe("");
   });
+});
+
+test("a session's date is the day it was made, wherever it is read, with the year once that isn't this one", () => {
+  const now = new Date(2026, 11, 28);
+  expect(sessionDate("2026-12-01", now, "en-GB")).toBe("1 Dec");
+  expect(sessionDate("2025-12-01", now, "en-GB")).toBe("1 Dec 2025");
+  expect([sessionDate("", now), sessionDate("last Tuesday", now)]).toEqual(["", ""]);
 });

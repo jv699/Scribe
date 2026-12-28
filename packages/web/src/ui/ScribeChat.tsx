@@ -52,7 +52,7 @@ export interface ScribeChatProps extends Omit<ChatPageProps, "unsent"> {
   savedAs?: string;
   /** Told which controller is the conversation once it has loaded, and when it goes. */
   onChat: Dispatch<SetStateAction<ChatController | null>>;
-  title: string;
+  title: ReactNode;
   emptyHint: string;
   /** Buttons at the end of the header. */
   actions?: ReactNode;
@@ -141,7 +141,14 @@ export function ScribeChat(props: ScribeChatProps) {
       </section>
     );
   }
-  if (!chat) return <p className="muted">{loading}</p>;
+  if (!chat) {
+    return (
+      <section className="chat">
+        <ChatHeader title={title} actions={actions} />
+        <p className="muted chat-loading">{loading}</p>
+      </section>
+    );
+  }
   return (
     <Chat
       chat={chat}

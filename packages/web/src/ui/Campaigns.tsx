@@ -5,7 +5,8 @@ import { campaignBlurb, latestLine } from "../campaign/summary.ts";
 import { LEAVE_NEW_CAMPAIGN, type OpenPage } from "../chat/leave.ts";
 import type { Scene } from "../scene.ts";
 import type { OpenedSpace } from "../storage.ts";
-import { agreesTo, useLeaveCheck } from "./chat-shell.tsx";
+import { useLeaveCheck, useMounted } from "./chat-shell.tsx";
+import type { Go } from "./App.tsx";
 import { CoverView, SceneView } from "./SceneView.tsx";
 
 /** The landscape over the list: the app's own, the same for everyone. */
@@ -14,13 +15,15 @@ const HERO: Scene = { seed: "hearth", place: "camp", sky: "ember" };
 export function Campaigns({
   space,
   page,
-  startCreating,
+  creating,
+  go,
   onOpen,
 }: {
   space: OpenedSpace;
   page: OpenPage;
-  /** Open on the New campaign form: the home page's way in, for someone with no campaigns. */
-  startCreating: boolean;
+  /** The New campaign form, which has an address of its own. */
+  creating: boolean;
+  go: Go;
   onOpen: (campaign: Campaign) => void;
 }) {
   const fs = space.workspace.campaigns;
@@ -29,7 +32,6 @@ export function Campaigns({
   const [latest, setLatest] = useState<Record<string, string>>({});
   const loads = useRef(0);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [creating, setCreating] = useState(startCreating);
 
   const load = useCallback(async () => {
     const load = ++loads.current;
@@ -65,10 +67,8 @@ export function Campaigns({
       <NewCampaignForm
         space={space}
         page={page}
-        onDone={async (created) => {
-          setCreating(false);
-          if (created) await load();
-        }}
+        onCreated={load}
+        onClose={() => go({ kind: "campaigns" }, "close")}
       />
     );
   }
@@ -98,7 +98,7 @@ export function Campaigns({
         </ul>
       )}
       <div className="buttons">
-        <button type="button" onClick={() => setCreating(true)}>
+        <button type="button" onClick={() => go({ kind: "campaigns", creating: true }, "over")}>
           New campaign
         </button>
         <button type="button" className="ghost" onClick={() => void refresh()}>
@@ -112,12 +112,17 @@ export function Campaigns({
 function NewCampaignForm({
   space,
   page,
-  onDone,
+  onCreated,
+  onClose,
 }: {
   space: OpenedSpace;
   page: OpenPage;
-  onDone: (created: boolean) => void | Promise<void>;
+  onCreated: () => Promise<void>;
+  /** Back to the list, asking first about what is typed. */
+  onClose: () => void;
 }) {
+  /** Left while it was being created: the list isn't to be brought back then. */
+  const mounted = useMounted();
   const [name, setName] = useState("");
   const [system, setSystem] = useState("");
   const [description, setDescription] = useState("");
@@ -145,7 +150,8 @@ function NewCampaignForm({
           description: description.trim(),
         }),
       );
-      await onDone(true);
+      await onCreated();
+      if (mounted.current) onClose();
     } catch (e) {
       setError(`Couldn't create the campaign: ${errorMessage(e)}`);
       setBusy(false);
@@ -179,7 +185,7 @@ function NewCampaignForm({
         <button type="submit" disabled={busy}>
           {busy ? "Creating…" : "Create"}
         </button>
-        <button type="button" className="ghost" disabled={busy} onClick={() => agreesTo(questions()) && void onDone(false)}>
+        <button type="button" className="ghost" disabled={busy} onClick={onClose}>
           Cancel
         </button>
       </div>
