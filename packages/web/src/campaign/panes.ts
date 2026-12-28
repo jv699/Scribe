@@ -29,7 +29,7 @@ type CampaignPlace = Extract<View, { kind: "campaign" }>;
  * view shown there (`pane`, with its edits), and the chat, of session
  * `chatOf`, which stays, hidden, until another session or page is opened.
  */
-export function moveLoses(from: CampaignPlace, next: View | undefined, chatOf: number | null): { pane: boolean; chat: boolean } {
+export function moveLoses(from: CampaignPlace, next: View | undefined, chatOf: string | null): { pane: boolean; chat: boolean } {
   if (next?.kind !== "campaign" || next.id !== from.id) return { pane: true, chat: chatOf !== null };
   // A view on the campaign's page and the same one beside a chat are two of them.
   const samePlace = (next.session === undefined) === (from.session === undefined);

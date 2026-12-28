@@ -144,10 +144,11 @@ export function DraftingTable({ space, at, go, settings, modelProblem, page, uns
         </div>
         {!talking && plans === null && !listError && <p className="muted">Loading…</p>}
         {at.plans && plans && <Plans plans={plans} active={active} onRead={(slug) => go({ kind: "oneshot", plan: addressId(slug) })} />}
-        {reading && (
+        {/* Not from an old copy: only once the account has been listed again. */}
+        {reading && checked && (
           <PlanReader key={reading.slug} space={space} slug={reading.slug} page={page} relist={relist} onClose={toPlans} onDeleted={onDeleted} />
         )}
-        {at.plan !== undefined && plans && !reading && (
+        {at.plan !== undefined && plans && !(reading && checked) && (
           <section className="plan-reader">
             <div className="buttons">
               <button type="button" className="ghost" onClick={toPlans}>

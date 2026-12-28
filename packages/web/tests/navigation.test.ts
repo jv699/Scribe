@@ -60,7 +60,7 @@ function fakeWindow(start = "/") {
   };
 }
 
-const session = (number: number, pane?: "characters" | "story"): View => ({ kind: "campaign", id: "abc", session: number, ...(pane && { pane }) });
+const session = (id: string, pane?: "characters" | "story"): View => ({ kind: "campaign", id: "abc", session: id, ...(pane && { pane }) });
 const campaign: View = { kind: "campaign", id: "abc" };
 
 describe("addresses", () => {
@@ -70,8 +70,8 @@ describe("addresses", () => {
     { kind: "campaigns", creating: true },
     campaign,
     { kind: "campaign", id: "abc", pane: "settings" },
-    session(14),
-    session(14, "story"),
+    session("s14"),
+    session("s14", "story"),
     { kind: "oneshot" },
     { kind: "oneshot", plans: true },
     { kind: "oneshot", plan: "x1" },
@@ -87,8 +87,9 @@ describe("addresses", () => {
 
   test("one that names nothing goes to the nearest page there is", () => {
     for (const address of ["", "#", "#/", "#/nowhere", "#state=x&code=y"]) expect(viewAt(address)).toEqual({ kind: "home" });
-    expect(viewAt("#/campaigns/abc/sessions/two")).toEqual(campaign);
-    expect(viewAt("#/campaigns/abc/sessions/2/settings")).toEqual(session(2));
+    expect(viewAt("#/campaigns/abc/sessions")).toEqual(campaign);
+    expect(viewAt("#/campaigns/abc/sessions/")).toEqual(campaign);
+    expect(viewAt("#/campaigns/abc/sessions/s2/settings")).toEqual(session("s2"));
     expect(viewAt("#/drafting-table/nothing")).toEqual({ kind: "oneshot" });
   });
 
@@ -100,7 +101,7 @@ describe("addresses", () => {
   });
 
   test("a campaign's views share its page, and another campaign doesn't", () => {
-    expect(samePage(session(1), { kind: "campaign", id: "abc", pane: "story" })).toBe(true);
+    expect(samePage(session("s1"), { kind: "campaign", id: "abc", pane: "story" })).toBe(true);
     expect(samePage(campaign, { kind: "campaign", id: "xyz" })).toBe(false);
     expect(samePage({ kind: "oneshot" }, { kind: "oneshot", plans: true })).toBe(true);
     expect(samePage({ kind: "sources" }, { kind: "model" })).toBe(false);
@@ -125,7 +126,7 @@ describe("the browser's history", () => {
   test("Back and Forward show what was there, asking once", async () => {
     const { tab, history, asked, shown } = listening();
     history.move(campaign, "push");
-    history.move(session(14), "push");
+    history.move(session("s14"), "push");
     await tab.press(-1);
     await tab.press(-1);
     await tab.press(1);
@@ -136,10 +137,10 @@ describe("the browser's history", () => {
   test("a Back the user thinks better of puts the address back, and nothing else hears of it", async () => {
     const { tab, history, asked, shown, answer } = listening();
     history.move(campaign, "push");
-    history.move(session(14), "push");
+    history.move(session("s14"), "push");
     answer.yes = false;
     await tab.press(-2);
-    expect(tab.here()).toBe("/#/campaigns/abc/sessions/14");
+    expect(tab.here()).toBe("/#/campaigns/abc/sessions/s14");
     expect([asked.length, shown.length]).toEqual([1, 0]);
     // And the next one works as if it hadn't happened.
     answer.yes = true;
@@ -167,34 +168,53 @@ describe("the browser's history", () => {
     expect(reloaded.view()).toEqual(campaign);
     const asked: View[] = [];
     reloaded.listen((view) => (asked.push(view), false), () => {});
-    reloaded.move(session(3), "push");
+    reloaded.move(session("s3"), "push");
     await tab.press(-2);
     expect(asked).toEqual([{ kind: "home" }]);
-    expect(tab.here()).toBe("/#/campaigns/abc/sessions/3");
+    expect(tab.here()).toBe("/#/campaigns/abc/sessions/s3");
+  });
+
+  test("a Back to the entry the app was loaded at is undone the right way, after an address was typed over it", async () => {
+    for (const wiped of [false, true]) {
+      const { tab, history, shown, answer } = listening();
+      // Back from the sign-in page, whose library puts a state of its own there.
+      if (wiped) {
+        tab.forgetState();
+        history.mark();
+      }
+      await tab.type("/#/campaigns/abc/characters");
+      answer.yes = false;
+      await tab.press(-1);
+      expect(tab.here()).toBe("/#/campaigns/abc/characters");
+      // And the next one is heard.
+      answer.yes = true;
+      await tab.press(-1);
+      expect([tab.here(), shown.at(-1)]).toEqual(["/", { kind: "home" }]);
+    }
   });
 
   test("replacing leaves nothing to go back to", async () => {
     const { tab, history } = listening();
-    history.move(session(14), "push");
+    history.move(session("s14"), "push");
     history.move(campaign, "replace");
     expect(tab.urls()).toEqual(["/", "/#/campaigns/abc"]);
   });
 
   test("closing what is open over a page is a step back to it, also after swapping it", async () => {
     const { tab, history, shown } = listening();
-    history.move(session(14), "push");
-    history.move(session(14, "characters"), "over");
-    history.move(session(14, "story"), "swap");
+    history.move(session("s14"), "push");
+    history.move(session("s14", "characters"), "over");
+    history.move(session("s14", "story"), "swap");
     expect(history.closes()).toBe(true);
-    expect(history.move(session(14), "close")).toBe(false);
+    expect(history.move(session("s14"), "close")).toBe(false);
     await Bun.sleep(1);
-    expect([tab.here(), shown]).toEqual(["/#/campaigns/abc/sessions/14", [session(14)]]);
+    expect([tab.here(), shown]).toEqual(["/#/campaigns/abc/sessions/s14", [session("s14")]]);
   });
 
   test("closing something come to directly puts the page in its place", () => {
-    const { tab, history } = listening("/#/campaigns/abc/sessions/14/story");
+    const { tab, history } = listening("/#/campaigns/abc/sessions/s14/story");
     expect(history.closes()).toBe(false);
-    expect(history.move(session(14), "close")).toBe(true);
-    expect(tab.urls()).toEqual(["/#/campaigns/abc/sessions/14"]);
+    expect(history.move(session("s14"), "close")).toBe(true);
+    expect(tab.urls()).toEqual(["/#/campaigns/abc/sessions/s14"]);
   });
 });

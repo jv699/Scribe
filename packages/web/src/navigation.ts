@@ -2,7 +2,7 @@
  * Where a signed-in user is, and the browser's history of it, with no React:
  * every screen has an address, so Back, Forward and a reload stay in the app.
  *
- * An address is a fragment (`#/campaigns/<id>/sessions/14`), which the browser
+ * An address is a fragment (`#/campaigns/<id>/sessions/<id>`), which the browser
  * never sends to the site's host, and an id is a hash of a folder's name: the
  * browser's history outlives a sign-out, and mustn't tell the next person at a
  * shared computer what someone's campaigns are called.
@@ -17,19 +17,23 @@ export type View =
   | { kind: "home" }
   | { kind: "campaigns"; creating?: boolean }
   /** A campaign's page, on its sessions or on `pane`; with `session`, that session's chat, and `pane` beside it. */
-  | { kind: "campaign"; id: string; session?: number; pane?: PaneName }
+  | { kind: "campaign"; id: string; session?: string; pane?: PaneName }
   /** The Drafting Table: its conversation, the saved plans, or one of them. */
   | { kind: "oneshot"; plans?: boolean; plan?: string }
   | { kind: "sources" }
   | { kind: "model" }
   | { kind: "data" };
 
-/** What a campaign goes by in an address (its folder's name), and a saved plan (its slug). */
+/**
+ * What a campaign goes by in an address (its folder's name), a session (its
+ * file's path: two devices can give out one number at the same moment), and a
+ * saved plan (its slug).
+ */
 export const addressId = (name: string): string => hash(name).toString(36);
 
 /** The address of a view; "" for home, the bare page. */
 export function addressOf(view: View): string {
-  const path = (...parts: (string | number | undefined)[]) => `#/${parts.filter((part) => part !== undefined).join("/")}`;
+  const path = (...parts: (string | undefined)[]) => `#/${parts.filter((part) => part !== undefined).join("/")}`;
   switch (view.kind) {
     case "home":
       return "";
@@ -59,9 +63,9 @@ export function viewAt(address: string): View {
   if (where !== "campaigns") return home;
   if (!first) return { kind: "campaigns" };
   if (first === "new") return { kind: "campaigns", creating: true };
-  if (rest[0] === "sessions" && /^\d{1,9}$/.test(rest[1] ?? "")) {
+  if (rest[0] === "sessions" && rest[1]) {
     const pane = rest[2];
-    return { kind: "campaign", id: first, session: Number(rest[1]), ...((pane === "characters" || pane === "story") && { pane }) };
+    return { kind: "campaign", id: first, session: rest[1], ...((pane === "characters" || pane === "story") && { pane }) };
   }
   const pane = rest[0];
   return { kind: "campaign", id: first, ...((pane === "characters" || pane === "story" || pane === "settings") && { pane }) };
@@ -124,8 +128,7 @@ export class AppHistory {
     }
     const url = `${location.pathname}${location.search}${addressOf(view)}`;
     if (how === "push" || how === "over") {
-      // The sign-in library replaces the first entry's state with its own: say again which one it is.
-      if (!this.entry()) this.stamp();
+      this.mark();
       this.at++;
       history.pushState(this.made(how === "over"), "", url);
     } else {
@@ -135,10 +138,20 @@ export class AppHistory {
   }
 
   /**
+   * Say which entry this is, where it doesn't say so itself: a fresh load's
+   * doesn't, nor one whose state the sign-in library has replaced. Left at
+   * that, a Back to it would count as something new, and be undone the wrong way.
+   */
+  mark(): void {
+    if (!this.entry()) this.stamp();
+  }
+
+  /**
    * Hear of every Back, Forward and typed address. The browser has already
    * moved by then: when `allowed` says no, it is sent back where it was.
    */
   listen(allowed: (view: View) => boolean, show: (view: View) => void): () => void {
+    this.mark();
     const onMove = () => {
       if (this.undoing) {
         this.undoing = false;

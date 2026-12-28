@@ -121,15 +121,16 @@ export function ScribeChat(props: ScribeChatProps) {
     if (ended) chat?.end(CHAT_ENDED);
   }, [ended, chat]);
 
-  if (error !== null) {
-    const retry = () => {
-      setError(null);
-      setAttempt(attempt + 1);
-    };
-    // The header stays: without the conversation, its buttons (deleting the session) still work.
-    return (
-      <section className="chat">
-        <ChatHeader title={title} actions={actions} />
+  const retry = () => {
+    setError(null);
+    setAttempt(attempt + 1);
+  };
+  // One header for all three, in one place: its title can be a menu the user is in as the conversation comes up, and
+  // without a conversation its buttons (deleting the session) still work.
+  return (
+    <section className="chat">
+      <ChatHeader title={title} chat={error === null ? chat : null} actions={actions} />
+      {error !== null ? (
         <div className="chat-failed" role="alert">
           <p className="error">
             {failed}: {error}
@@ -138,24 +139,11 @@ export function ScribeChat(props: ScribeChatProps) {
             Try again
           </button>
         </div>
-      </section>
-    );
-  }
-  if (!chat) {
-    return (
-      <section className="chat">
-        <ChatHeader title={title} actions={actions} />
+      ) : chat ? (
+        <Chat chat={chat} emptyHint={emptyHint} blocked={modelBlocked(modelProblem, onOpenModel)} />
+      ) : (
         <p className="muted chat-loading">{loading}</p>
-      </section>
-    );
-  }
-  return (
-    <Chat
-      chat={chat}
-      title={title}
-      emptyHint={emptyHint}
-      blocked={modelBlocked(modelProblem, onOpenModel)}
-      actions={actions}
-    />
+      )}
+    </section>
   );
 }

@@ -175,6 +175,8 @@ export function App({ fonts }: { /** Settles when a page can be shown in its own
       setClient(oauth);
       try {
         const session = await resumeSession(oauth);
+        // Coming back from the sign-in page, the library has just put its own state in this entry.
+        history.mark();
         log("auth.resumed", { signedIn: session !== null });
         if (session) await open(session);
         else {
@@ -186,7 +188,7 @@ export function App({ fonts }: { /** Settles when a page can be shown in its own
         setState({ kind: "signed-out", notice: `Sign-in didn't finish: ${errorMessage(error)}` });
       }
     })();
-  }, [fonts, open, put, sessionEnded]);
+  }, [fonts, history, open, put, sessionEnded]);
 
   const ended = state.kind === "ready" && state.ended === true;
 

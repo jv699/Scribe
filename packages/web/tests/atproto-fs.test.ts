@@ -2,11 +2,11 @@ import { describe, expect, test } from "bun:test";
 import { ConflictError, type Workspace } from "@scribe/core/platform/fs.ts";
 import { describeScribeFsContract } from "@scribe/core/testing/fs-contract.ts";
 import { describeStoreContract } from "@scribe/core/testing/store-contract.ts";
-import { createCampaign, listCampaigns, loadCampaign, trashCampaign } from "@scribe/core/store/campaigns.ts";
+import { createCampaign, listCampaigns, loadCampaign, readCampaign, trashCampaign } from "@scribe/core/store/campaigns.ts";
 import { createCharacter, trashCharacter } from "@scribe/core/store/characters.ts";
 import { openChatLog } from "@scribe/core/store/chat-log.ts";
 import { listOneshots, saveOneshot, trashOneshot } from "@scribe/core/store/oneshots.ts";
-import { createSession, listSessions, readSessionNotes, trashSession, writeSessionNotes } from "@scribe/core/store/sessions.ts";
+import { countUnread, createSession, listSessions, readSessionNotes, trashSession, writeSessionNotes } from "@scribe/core/store/sessions.ts";
 import { openSpaceWorkspace, recordKeyFor } from "../src/platform/atproto-fs.ts";
 import { memoryBlobCache } from "../src/platform/blob-cache.ts";
 import { INLINE_TEXT_LIMIT } from "../src/platform/nsid.ts";
@@ -251,6 +251,27 @@ describe("atproto backend", () => {
     await reloaded.campaigns.readBytes("CoS/map.pdf");
     expect(space.calls.getBlob).toBe(1);
     expect(space.totalCalls()).toBe(1);
+  });
+
+  test("notes and a campaign whose download fails aren't taken for gone", async () => {
+    const space = makeFakeSpace();
+    const first = (await openSpaceWorkspace(space)).workspace.campaigns;
+    const campaign = await createCampaign(first, { name: "CoS", system: "", description: "x".repeat(INLINE_TEXT_LIMIT + 1) });
+    await createSession(first, campaign, "Short");
+    const long = await createSession(first, campaign, "Long");
+    await writeSessionNotes(first, long, "x".repeat(INLINE_TEXT_LIMIT + 1), await readSessionNotes(first, long));
+
+    const fs = (await openSpaceWorkspace(space)).workspace.campaigns;
+    space.failNext("getBlob", new Error("offline"));
+    await expect(readCampaign(fs, "CoS")).rejects.toThrow("offline");
+    expect((await readCampaign(fs, "CoS"))?.name).toBe("CoS");
+    expect(await readCampaign(fs, "Nowhere")).toBeNull();
+
+    space.failNext("getBlob", new Error("offline"));
+    const listed = await listSessions(fs, campaign);
+    expect([listed.map(({ title }) => title), await countUnread(fs, campaign, listed)]).toEqual([["Short"], 1]);
+    const again = await listSessions(fs, campaign);
+    expect([again.length, await countUnread(fs, campaign, again)]).toEqual([2, 0]);
   });
 
   test("a cached blob isn't fetched twice, and a blob written here isn't fetched at all", async () => {

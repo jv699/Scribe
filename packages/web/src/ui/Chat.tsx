@@ -12,41 +12,39 @@ import { REASONING_EFFORTS, type ReasoningEffort } from "@scribe/core/provider/t
 import type { ChatController } from "@scribe/core/chat/controller.ts";
 import type { TranscriptItem } from "@scribe/core/chat/recorder.ts";
 import { activeCompletion, applyCompletion, type ActiveCompletion } from "@scribe/core/chat/completion.ts";
+import { offerFocus } from "./chat-shell.tsx";
 import { CopyButton } from "./CopyButton.tsx";
 import { Prose } from "./Prose.tsx";
 
 export interface ChatProps {
   chat: ChatController;
-  title: ReactNode;
   /** Shown while the conversation is empty. */
   emptyHint?: string;
   /** Shown in the prompt's place when no turn can run (no model, no key): the conversation stays readable. */
   blocked?: ReactNode;
-  /** Buttons at the end of the header. */
-  actions?: ReactNode;
 }
 
-/** The line above a conversation. Also shown without one, when it couldn't be loaded. */
-export function ChatHeader({ title, model, actions }: { title: ReactNode; model?: string; actions?: ReactNode }) {
+/** The line above a conversation. Also shown without one, while it loads or when it couldn't be. */
+export function ChatHeader({ title, chat, actions }: { title: ReactNode; chat: ChatController | null; /** Buttons at its end. */ actions?: ReactNode }) {
   return (
     <div className="chat-header">
       <div className="chat-title">{title}</div>
       <span className="chat-side">
-        {model && <span className="chat-model">{model}</span>}
+        {chat && <ModelLine chat={chat} />}
         {actions}
       </span>
     </div>
   );
 }
 
-export function Chat({ chat, title, emptyHint, blocked, actions }: ChatProps) {
+/** What goes under the header, in the same `.chat` box. */
+export function Chat({ chat, emptyHint, blocked }: ChatProps) {
   useSyncExternalStore(chat.subscribe, chat.getVersion);
   const rows = chat.rows();
   const askIds = toolCallIds(chat.messages, ASK_USER_TOOL_NAME);
 
   return (
-    <section className="chat">
-      <ChatHeader title={title} model={modelLine(chat)} actions={actions} />
+    <>
       <Transcript chat={chat} rows={rows} askIds={askIds} emptyHint={emptyHint} />
       {chat.queued.length > 0 && (
         <p className="queued muted">
@@ -91,7 +89,7 @@ export function Chat({ chat, title, emptyHint, blocked, actions }: ChatProps) {
       ) : (
         <Prompt chat={chat} />
       )}
-    </section>
+    </>
   );
 }
 
@@ -134,6 +132,12 @@ function EffortDialog({ chat, current }: { chat: ChatController; current: Reason
           </div>
         </div>
   );
+}
+
+function ModelLine({ chat }: { chat: ChatController }) {
+  useSyncExternalStore(chat.subscribe, chat.getVersion);
+  const line = modelLine(chat);
+  return line ? <span className="chat-model">{line}</span> : null;
 }
 
 /** The model answering this chat, its effort, and what it has used; no name while none is chosen. */
@@ -359,7 +363,7 @@ function Prompt({ chat }: { chat: ChatController }) {
   useEffect(() => {
     const el = input.current;
     if (!el) return;
-    el.focus();
+    offerFocus(el);
     el.setSelectionRange(el.value.length, el.value.length);
     setCursor(el.value.length);
   }, []);
@@ -487,6 +491,8 @@ function AskPanel({ chat, question }: { chat: ChatController; question: AskQuest
   const [own, setOwn] = useState("");
   const multiple = question.multiple ?? false;
   const custom = question.custom ?? true;
+  const first = useRef<HTMLInputElement>(null);
+  useEffect(() => offerFocus(first.current), []);
 
   const toggle = (label: string) =>
     setChosen((current) =>
@@ -513,7 +519,7 @@ function AskPanel({ chat, question }: { chat: ChatController; question: AskQuest
               type={multiple ? "checkbox" : "radio"}
               name="ask"
               checked={chosen.includes(option.label)}
-              autoFocus={index === 0}
+              ref={index === 0 ? first : undefined}
               onChange={() => toggle(option.label)}
             />
             <span>

@@ -17,6 +17,7 @@ export function useMenu() {
   }, [open]);
 
   const boxProps = {
+    "data-keeps-focus": open || undefined,
     onKeyDown: (event: KeyboardEvent) => {
       if (event.key !== "Escape" || !open) return;
       // Only the menu: a second Escape closes the drawer around it.

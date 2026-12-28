@@ -48,6 +48,17 @@ export function useMounted(): { readonly current: boolean } {
   return mounted;
 }
 
+/**
+ * Put the focus in a chat that has just come up, or asked something, unless
+ * the user is busy elsewhere: in a field, or in what is marked
+ * `data-keeps-focus` (a view beside the chat, an open menu). What they type
+ * there mustn't go on into the chat, where Enter sends it.
+ */
+export function offerFocus(element: HTMLElement | null | undefined): void {
+  if (document.activeElement?.closest("input, textarea, select, [data-keeps-focus]")) return;
+  element?.focus();
+}
+
 /** Ask the questions in order; true once the user has agreed to every one. */
 export function agreesTo(questions: string[]): boolean {
   return questions.every((question) => window.confirm(question));

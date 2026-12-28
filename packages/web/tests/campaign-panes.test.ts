@@ -97,27 +97,27 @@ describe("leaving a view or the chat", () => {
 });
 
 describe("what a move takes off a campaign's page", () => {
-  const at = (rest: { session?: number; pane?: "characters" | "story" | "settings" } = {}) => ({ kind: "campaign" as const, id: "abc", ...rest });
+  const at = (rest: { session?: string; pane?: "characters" | "story" | "settings" } = {}) => ({ kind: "campaign" as const, id: "abc", ...rest });
 
   test("the chat stays for the campaign's page and its views, and goes for another session", () => {
-    for (const next of [at(), at({ pane: "settings" }), at({ session: 3 }), at({ session: 3, pane: "story" })])
-      expect(moveLoses(at({ session: 3 }), next, 3).chat).toBe(false);
-    expect(moveLoses(at({ session: 3 }), at({ session: 4 }), 3).chat).toBe(true);
+    for (const next of [at(), at({ pane: "settings" }), at({ session: "s3" }), at({ session: "s3", pane: "story" })])
+      expect(moveLoses(at({ session: "s3" }), next, "s3").chat).toBe(false);
+    expect(moveLoses(at({ session: "s3" }), at({ session: "s4" }), "s3").chat).toBe(true);
     // From the campaign's page, where it is out of sight.
-    expect(moveLoses(at(), at({ session: 4 }), 3).chat).toBe(true);
-    expect(moveLoses(at(), at({ session: 4 }), null).chat).toBe(false);
+    expect(moveLoses(at(), at({ session: "s4" }), "s3").chat).toBe(true);
+    expect(moveLoses(at(), at({ session: "s4" }), null).chat).toBe(false);
   });
 
   test("a view stays beside the chat from one session to another, and its edits go with it otherwise", () => {
-    const beside = at({ session: 3, pane: "characters" });
-    expect(moveLoses(beside, at({ session: 4, pane: "characters" }), 3).pane).toBe(false);
-    for (const next of [at({ session: 3 }), at({ session: 3, pane: "story" }), at({ pane: "characters" }), at()])
-      expect(moveLoses(beside, next, 3).pane).toBe(true);
+    const beside = at({ session: "s3", pane: "characters" });
+    expect(moveLoses(beside, at({ session: "s4", pane: "characters" }), "s3").pane).toBe(false);
+    for (const next of [at({ session: "s3" }), at({ session: "s3", pane: "story" }), at({ pane: "characters" }), at()])
+      expect(moveLoses(beside, next, "s3").pane).toBe(true);
   });
 
   test("leaving the campaign, or the app, takes both", () => {
-    for (const next of [undefined, { kind: "home" } as const, { ...at({ session: 3 }), id: "xyz" }])
-      expect(moveLoses(at({ session: 3 }), next, 3)).toEqual({ pane: true, chat: true });
+    for (const next of [undefined, { kind: "home" } as const, { ...at({ session: "s3" }), id: "xyz" }])
+      expect(moveLoses(at({ session: "s3" }), next, "s3")).toEqual({ pane: true, chat: true });
   });
 });
 
