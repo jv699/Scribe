@@ -67,6 +67,17 @@ export async function listSessions(fs: ScribeFs, campaign: Campaign): Promise<Se
 }
 
 /**
+ * How many of the campaign's session files aren't among `listed`, which leaves
+ * out one it can't read (on the web, long notes are a download, which can
+ * fail): those aren't gone.
+ */
+export async function countUnread(fs: ScribeFs, campaign: Campaign, listed: Session[]): Promise<number> {
+  const sessionsDir = joinPath(campaign.dir, SESSIONS_DIR);
+  const read = new Set(listed.map(({ path }) => path));
+  return (await markdownNames(fs, sessionsDir)).filter((name) => !read.has(joinPath(sessionsDir, name))).length;
+}
+
+/**
  * The newest session, or null when there is none. It reads that one file, where
  * `listSessions` reads them all, so it goes by the number the file name starts
  * with; a file that can't be read is an error, not a missing session.

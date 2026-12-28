@@ -12,16 +12,29 @@ import { isConflict } from "@scribe/core/platform/fs.ts";
 import { rereadCampaign, type Campaign } from "@scribe/core/store/campaigns.ts";
 import type { Session } from "@scribe/core/store/sessions.ts";
 import { LEAVE_ENDED_CHAT, LEAVE_MID_TURN } from "../chat/leave.ts";
+import type { PaneName, View } from "../navigation.ts";
 import type { OpenedSpace } from "../storage.ts";
 
-export type PaneName = "characters" | "story" | "settings";
-
-/** What each view is called in the sidebar and in every question about it. */
+/** What each view is called on its tab's page and in every question about it. */
 export const PANE_LABELS: Record<PaneName, string> = {
   characters: "Characters",
   story: "Story So Far",
   settings: "Campaign settings",
 };
+
+type CampaignPlace = Extract<View, { kind: "campaign" }>;
+
+/**
+ * What going from a place in a campaign to `next` takes off the page: the
+ * view shown there (`pane`, with its edits), and the chat, of session
+ * `chatOf`, which stays, hidden, until another session or page is opened.
+ */
+export function moveLoses(from: CampaignPlace, next: View | undefined, chatOf: string | null): { pane: boolean; chat: boolean } {
+  if (next?.kind !== "campaign" || next.id !== from.id) return { pane: true, chat: chatOf !== null };
+  // A view on the campaign's page and the same one beside a chat are two of them.
+  const samePlace = (next.session === undefined) === (from.session === undefined);
+  return { pane: !samePlace || next.pane !== from.pane, chat: chatOf !== null && next.session !== undefined && next.session !== chatOf };
+}
 
 export function discardQuestion(label: string): string {
   return `Discard your unsaved changes to ${label}?`;

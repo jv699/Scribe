@@ -65,3 +65,12 @@ export function lastChapter(story: string): string {
   const last = parts.findLast(({ level }) => level === top);
   return last ? text.slice(last.start) : text.split(/\n\s*\n/).slice(-3).join("\n\n");
 }
+
+/** The day a session was made (`2026-12-17`), as its row says it: the year only when it isn't this one. "" for none, or one that isn't a date. */
+export function sessionDate(created: string, now: Date = new Date(), locale?: string): string {
+  const [, year, month, day] = /^(\d{4})-(\d{2})-(\d{2})$/.exec(created) ?? [];
+  if (!year) return "";
+  // From its parts: a bare date parses as midnight in London, the day before in Chicago.
+  const date = new Date(Number(year), Number(month) - 1, Number(day));
+  return date.toLocaleDateString(locale, { day: "numeric", month: "short", ...(date.getFullYear() !== now.getFullYear() && { year: "numeric" }) });
+}

@@ -1,6 +1,6 @@
 /**
- * The campaign workspace's right-pane views: Characters, Story So Far, and
- * campaign settings. A port of the terminal app's `screens/campaign-views.ts`:
+ * The campaign's views: Characters, Story So Far, and campaign settings, on
+ * the campaign's page or (the first two) beside a session's chat. A port of the terminal app's `screens/campaign-views.ts`:
  * explicit saves, a save refused because the file changed elsewhere says so
  * and offers to reload (never saves over it), and unsaved edits are reported
  * through `dirtyRef` so `CampaignView` can ask before anything leaves them.
@@ -42,11 +42,11 @@ import {
   reloadFailure,
   runEdit,
   saveFailure,
-  type PaneName,
   type PaneStatus,
   type SaveFailure,
 } from "../campaign/panes.ts";
 import type { OpenPage } from "../chat/leave.ts";
+import type { PaneName } from "../navigation.ts";
 import { campaignCover, coverText, PLACES, SKY_NAMES } from "../scene.ts";
 import type { OpenedSpace } from "../storage.ts";
 import { Prose } from "./Prose.tsx";
@@ -295,7 +295,7 @@ export function CharactersPane(props: CampaignPaneProps) {
 
   return (
     <section className="campaign-pane">
-      <h2>Characters</h2>
+      <h2 className="view-title">Characters</h2>
       {loadError && <p className="error">{loadError}</p>}
       {notice && <p className="ok">{notice}</p>}
       {failure && <FailureNote failure={failure} busy={busy} onReload={() => void reload()} />}
@@ -421,7 +421,7 @@ function StoryView(props: CampaignPaneProps) {
   const story = campaign.storySoFar.trim();
   return (
     <section className="campaign-pane">
-      <h2>The Story So Far</h2>
+      <h2 className="view-title">The Story So Far</h2>
       {notice && <p className="ok">{notice}</p>}
       {story ? (
         <div className="story msg assistant">
@@ -526,7 +526,7 @@ function SettingsView(props: CampaignSettingsProps) {
 
   return (
     <section className="campaign-pane">
-      <h2>Campaign settings</h2>
+      <h2 className="view-title">Campaign settings</h2>
       <form onSubmit={(e) => void save(e)}>
         <div className="field">
           <label htmlFor="campaign-name">Name</label>
