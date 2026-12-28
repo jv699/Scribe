@@ -1,6 +1,6 @@
 /**
  * The Drafting Table: the campaign-free one-shot planner, with `/save` and
- * `/map`, with the saved plans in the app's sidebar. On disk a plan and its map
+ * `/map`, and the saved plans on a tab beside the conversation's. On disk a plan and its map
  * are files the user opens; here the plan reader is how they see them, and its
  * PDF button downloads one to print. `/pdf` and `export_pdf` put a PDF beside
  * the plan's file, which nobody could open here, so the setup gets no
@@ -9,7 +9,7 @@
  * Like the terminal app's, the conversation lives only as long as the page:
  * what lasts is the saved plan. So leaving one that has begun asks first.
  */
-import { useCallback, useEffect, useState, type Dispatch, type SetStateAction } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { setActivePlan } from "@scribe/core/agent/tools/shared.ts";
 import type { ActiveOneshot } from "@scribe/core/agent/tools/types.ts";
 import { oneshotSetup } from "@scribe/core/chat-setup.ts";
@@ -20,28 +20,31 @@ import { findOneshot, listOneshots, readOneshotMap, trashOneshot, type SavedOnes
 import type { ChatController } from "@scribe/core/chat/controller.ts";
 import { refreshProblem } from "../campaign/panes.ts";
 import { oneshotLeaveQuestions, type OpenPage } from "../chat/leave.ts";
+import { addressId, type View } from "../navigation.ts";
 import type { OpenedSpace } from "../storage.ts";
-import { agreesTo, ChatActivity, useLeaveCheck } from "./chat-shell.tsx";
+import type { Go } from "./App.tsx";
+import { ChatActivity, useLeaveCheck, useMounted } from "./chat-shell.tsx";
 import { CopyButton } from "./CopyButton.tsx";
 import { DeleteButton } from "./DeleteButton.tsx";
 import { PdfButton } from "./PdfButton.tsx";
 import { Prose } from "./Prose.tsx";
 import { ScribeChat, type ChatPageProps } from "./ScribeChat.tsx";
-import { SidebarSection, TopBarStatus, useCloseDrawer } from "./Shell.tsx";
+import { Tabs } from "./Tabs.tsx";
 
 const TITLE = "Drafting Table";
 
 export interface DraftingTableProps extends ChatPageProps {
   space: OpenedSpace;
+  at: Extract<View, { kind: "oneshot" }>;
+  go: Go;
 }
 
-export function DraftingTable({ space, settings, modelProblem, page, unsent, ended, onOpenModel, onBack }: DraftingTableProps) {
+export function DraftingTable({ space, at, go, settings, modelProblem, page, unsent, ended, onOpenModel, onBack }: DraftingTableProps) {
   const fs = space.workspace.oneshots;
-  const closeDrawer = useCloseDrawer();
   const [plans, setPlans] = useState<SavedOneshot[] | null>(null);
   const [listError, setListError] = useState<string | null>(null);
-  /** The plan being read, by slug, or null for the conversation. */
-  const [reading, setReading] = useState<string | null>(null);
+  /** The account was listed again: a plan that isn't there now is gone. */
+  const [checked, setChecked] = useState(false);
   /** The plan the conversation is working on (read or saved by the agent), by display name. */
   const [active, setActive] = useState<SavedOneshot | null>(null);
   /** The conversation once it has loaded. */
@@ -49,7 +52,9 @@ export function DraftingTable({ space, settings, modelProblem, page, unsent, end
 
   // The conversation has no log: leaving one that has begun loses it, so every way out asks first.
   useLeaveCheck(page, {
-    questions: () => oneshotLeaveQuestions({ hasMessages: (page.chat?.messages.length ?? 0) > 0, busy: page.chat?.isBusy ?? false }),
+    // Its plans are on this page: the conversation stays, out of sight.
+    questions: (next) =>
+      next?.kind === "oneshot" ? [] : oneshotLeaveQuestions({ hasMessages: (page.chat?.messages.length ?? 0) > 0, busy: page.chat?.isBusy ?? false }),
     unsaved: () => page.chat?.unsaved ?? false,
   });
 
@@ -70,19 +75,20 @@ export function DraftingTable({ space, settings, modelProblem, page, unsent, end
   }, [load, space]);
 
   useEffect(() => {
-    void load().then(relist);
+    void load()
+      .then(relist)
+      .then(() => setChecked(true));
   }, [load, relist]);
 
-  /** Pick from the sidebar: a plan by slug, or null for the conversation. */
-  const read = (slug: string | null) => {
-    closeDrawer();
-    setReading(slug);
-  };
+  const talking = !at.plans && at.plan === undefined;
+  const toPlans = () => go({ kind: "oneshot", plans: true });
+  const reading = at.plan === undefined ? undefined : plans?.find(({ slug }) => addressId(slug) === at.plan);
 
-  /** Back to the campaign list (/back), asking first. */
-  const back = () => {
-    if (agreesTo(page.questions())) onBack();
-  };
+  // The views share one scrolling box: each starts at its top.
+  const box = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    box.current?.scrollTo(0, 0);
+  }, [at]);
 
   const onActive = useCallback(
     (plan: SavedOneshot | null) => {
@@ -97,54 +103,31 @@ export function DraftingTable({ space, settings, modelProblem, page, unsent, end
    * The conversation stays, and no longer names the plan as open. Its tools
    * and /save re-read the plan, so they find it gone and save afresh.
    */
+  const mounted = useMounted();
+  const shown = useRef(at.plan);
+  shown.current = at.plan;
   const onDeleted = (slug: string) => {
-    setReading((current) => (current === slug ? null : current));
     setActive((current) => (current?.slug === slug ? null : current));
+    // Before listing, which can fail: it is gone either way.
+    setPlans((now) => now?.filter((plan) => plan.slug !== slug) ?? null);
     void load();
+    // Unless the user went elsewhere meanwhile.
+    if (mounted.current && addressId(slug) === shown.current) go({ kind: "oneshot", plans: true }, "replace");
   };
 
   return (
-    <>
-      <SidebarSection label={TITLE}>
-        <ul className="rows">
-          <li>
-            <button type="button" className="row" aria-current={reading === null ? "true" : undefined} onClick={() => read(null)}>
-              Conversation
-              {reading !== null && chat && <ChatActivity chat={chat} />}
-            </button>
-          </li>
-        </ul>
-        <h2 className="plans-heading">Saved plans</h2>
-        {plans === null && !listError && <p className="muted">Loading…</p>}
-        {plans?.length === 0 && <p className="muted">None yet. Ask Scribe to save a plan, or type /save.</p>}
-        {plans && plans.length > 0 && (
-          <ul className="rows session-list">
-            {plans.map((plan) => (
-              <li key={plan.slug}>
-                <button
-                  type="button"
-                  className="row"
-                  aria-current={reading === plan.slug ? "true" : undefined}
-                  onClick={() => read(plan.slug)}
-                >
-                  {plan.displayName}
-                  {active?.slug === plan.slug && <span className="muted"> · open in chat</span>}
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-      </SidebarSection>
-      {reading !== null && chat && (
-        <TopBarStatus>
-          <ChatActivity chat={chat} />
-        </TopBarStatus>
-      )}
-      <div className="workspace">
-        {/* Here rather than beside the list: on a narrow screen the sidebar is closed. */}
+    <div className="drafting-table">
+      <Tabs
+        label={TITLE}
+        tabs={[
+          { name: "Conversation", icon: "oneshot", current: talking, onOpen: () => go({ kind: "oneshot" }), mark: !talking && chat && <ChatActivity chat={chat} /> },
+          { name: "Saved plans", icon: "story", current: !talking, onOpen: toPlans },
+        ]}
+      />
+      <div className="workspace" ref={box}>
         {listError && <p className="error">{listError}</p>}
         {/* The conversation stays mounted while a plan is read, so a turn, a question, and the draft survive. */}
-        <div className="chat-pane" hidden={reading !== null}>
+        <div className="chat-pane" hidden={!talking}>
           <OneshotChat
             space={space}
             settings={settings}
@@ -156,14 +139,43 @@ export function DraftingTable({ space, settings, modelProblem, page, unsent, end
             title={active ? `${TITLE} • ${active.displayName}` : TITLE}
             onActive={onActive}
             onOpenModel={onOpenModel}
-            onBack={back}
+            onBack={onBack}
           />
         </div>
-        {reading !== null && (
-          <PlanReader key={reading} space={space} slug={reading} page={page} relist={relist} onClose={() => setReading(null)} onDeleted={onDeleted} />
+        {!talking && plans === null && !listError && <p className="muted">Loading…</p>}
+        {at.plans && plans && <Plans plans={plans} active={active} onRead={(slug) => go({ kind: "oneshot", plan: addressId(slug) })} />}
+        {/* Not from an old copy: only once the account has been listed again. */}
+        {reading && checked && (
+          <PlanReader key={reading.slug} space={space} slug={reading.slug} page={page} relist={relist} onClose={toPlans} onDeleted={onDeleted} />
+        )}
+        {at.plan !== undefined && plans && !(reading && checked) && (
+          <section className="plan-reader">
+            <div className="buttons">
+              <button type="button" className="ghost" onClick={toPlans}>
+                ← Saved plans
+              </button>
+            </div>
+            {checked ? <p className="error">This plan isn't in your account any more.</p> : <p className="muted">Loading…</p>}
+          </section>
         )}
       </div>
-    </>
+    </div>
+  );
+}
+
+function Plans({ plans, active, onRead }: { plans: SavedOneshot[]; /** The one the conversation is working on. */ active: SavedOneshot | null; onRead: (slug: string) => void }) {
+  if (plans.length === 0) return <p className="muted plans">None yet. In the conversation, ask Scribe to save a plan, or type /save.</p>;
+  return (
+    <ul className="entries plans">
+      {plans.map((plan) => (
+        <li key={plan.slug}>
+          <button type="button" className="row" onClick={() => onRead(plan.slug)}>
+            <span className="name">{plan.displayName}</span>
+            <span className="details">{active?.slug === plan.slug ? "open in the conversation" : plan.data["system"]}</span>
+          </button>
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -261,7 +273,7 @@ function PlanReader({
     <section className="plan-reader">
       <div className="buttons">
         <button type="button" className="ghost" onClick={onClose}>
-          ← Back to the conversation
+          ← Saved plans
         </button>
         <button type="button" className="ghost" onClick={() => void relist().then(load)}>
           Reload

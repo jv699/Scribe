@@ -39,7 +39,8 @@ export function campaignCover(campaign: { dir: string; cover: string }): Scene &
 const isPlace = (value: string | undefined): value is Place => PLACES.some((place) => place === value);
 const isSky = (value: string | undefined): value is Sky => SKY_NAMES.some((sky) => sky === value);
 
-function hash(text: string): number {
+/** Also what a campaign goes by in an address (`navigation.ts`). */
+export function hash(text: string): number {
   let h = 2166136261;
   for (const letter of text) h = Math.imul(h ^ letter.codePointAt(0)!, 16777619);
   h = Math.imul(h ^ (h >>> 15), 2246822507);

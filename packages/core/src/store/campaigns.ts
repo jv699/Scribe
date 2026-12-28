@@ -152,9 +152,10 @@ export async function assertCampaignFolder(fs: ScribeFs, campaign: Pick<Campaign
 /**
  * Reads `campaign.md` through a link at its name, as the store always has (a
  * campaign file kept in a synced or dotfiles folder). Updates don't follow it:
- * they refuse a linked `campaign.md`.
+ * they refuse a linked `campaign.md`. Null when there is none there, and an
+ * error when there is one that can't be read.
  */
-async function readCampaign(fs: ScribeFs, dir: string): Promise<Campaign | null> {
+export async function readCampaign(fs: ScribeFs, dir: string): Promise<Campaign | null> {
   const read = await fs.readText(joinPath(dir, CAMPAIGN_FILE), { followLink: true });
   return read && campaignFromMarkdown(dir, read.text);
 }

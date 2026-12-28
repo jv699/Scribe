@@ -35,6 +35,10 @@ export function Privacy() {
             Your model provider's key, in this tab's memory only. It is never saved, so reloading or closing the tab
             forgets it.
           </li>
+          <li>
+            Which pages you visited, in the browser's own history. Campaigns and plans appear there as a code, not by
+            name.
+          </li>
           <li>PDFs you add are read here and never leave your device. Only their text is stored in your account.</li>
         </ul>
 

@@ -2,14 +2,20 @@
  * Leaving a page, with no DOM: what to ask first, and what still has to be
  * saved. The app holds one `OpenPage`; the page that is open tells it what
  * leaving would lose, since only the page knows, and which chat is its own.
- * The sidebar's destinations, signing out, and closing the tab all go by it.
+ * Every move in the app, Back and Forward too, signing out, and closing the tab
+ * all go by it.
  */
 import type { ChatController } from "@scribe/core/chat/controller.ts";
+import type { View } from "../navigation.ts";
 
 /** What the open page would lose. */
 export interface LeaveCheck {
-  /** The questions to ask, in order, before leaving it; empty when nothing would be lost. */
-  questions(): string[];
+  /**
+   * The questions to ask, in order, before going to `next`, or before leaving
+   * the app when there is none; empty when nothing would be lost. A move within
+   * the page (a campaign's session to its characters) may lose less, or nothing.
+   */
+  questions(next?: View): string[];
   /**
    * Whether it shows text that is saved nowhere: unsaved edits, a prompt not
    * sent, a conversation its log doesn't hold. More than `questions` asks
@@ -36,8 +42,8 @@ export class OpenPage implements LeaveCheck {
     };
   }
 
-  questions(): string[] {
-    return this.check?.questions() ?? [];
+  questions(next?: View): string[] {
+    return this.check?.questions(next) ?? [];
   }
 
   unsaved(): boolean {

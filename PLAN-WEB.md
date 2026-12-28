@@ -529,6 +529,23 @@ Not yet checked live: a one-shot planned, saved and mapped on the web (needs
 an OpenRouter connection), and a save refused because another device changed
 the file (covered by tests on the fake Space).
 
+### Navigation, 2026-12-28
+
+The owner found picking sessions and campaign views in the sidebar a poor
+experience (on a laptop, two to five of fourteen sessions were in sight), and
+chose among prototypes. It replaces the session sidebar of Phase 5:
+
+- The sidebar holds the app's destinations and nothing of the open page.
+- A campaign has a page of its own: its cover, and tabs for Sessions,
+  Characters, Story So Far and Settings. Every way into a campaign lands
+  there, not in its newest session.
+- A session's chat goes over that page. Its title switches sessions, and
+  Characters or the story open beside it.
+- The Drafting Table's saved plans are a tab, too.
+- Back, Forward and reload work inside the app, asking before they lose
+  anything. Addresses are fragments that name campaigns by a code
+  (`packages/web/src/navigation.ts`).
+
 ### Phase 6 status, 2026-12-16
 
 Built on `feature/web-sources`. Checked live in the browser pane with a small
