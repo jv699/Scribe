@@ -2,9 +2,11 @@
  * Builds the art the app loads from the sprites in `art/sprites/`
  * (`bun run sprites`). Its output, in `src/assets/`, is committed, so neither
  * the dev server nor the site's build has to run it; `tests/sprites.test.ts`
- * fails when it is out of date.
+ * fails when it is out of date. The README's logo is made here too, into
+ * `docs/`, since the app has no use for it.
  */
 import { theme } from "../src/theme.ts";
+import { buildLogo } from "./logo.ts";
 import { blank, draw, encodePng, packSheet, parseSprite, type Bitmap } from "./sprites.ts";
 
 const read = async (name: string) => parseSprite(name, await Bun.file(`${import.meta.dir}/sprites/${name}.txt`).text());
@@ -12,8 +14,8 @@ const read = async (name: string) => parseSprite(name, await Bun.file(`${import.
 /** The sidebar's 16px icons, by the destination or campaign view each marks: `icon-<name>.txt`. */
 const ICONS = ["campaigns", "oneshot", "sources", "model", "characters", "story", "settings"];
 
-/** Every generated file by name: a bitmap for a PNG, or text. */
-export async function buildArt(): Promise<{ images: Record<string, Bitmap>; code: Record<string, string> }> {
+/** Every generated file by name: a bitmap for a PNG, or text. And the README's logo, a GIF. */
+export async function buildArt(): Promise<{ images: Record<string, Bitmap>; code: Record<string, string>; logo: Uint8Array }> {
   const wordmark = await read("wordmark");
   const candle = await read("candle-32");
   const candleSmall = await read("candle-16");
@@ -38,13 +40,15 @@ ${lines.join("\n")}
 };
 `,
     },
+    logo: buildLogo(wordmark),
   };
 }
 
 if (import.meta.main) {
-  const { images, code } = await buildArt();
+  const { images, code, logo } = await buildArt();
   const out = `${import.meta.dir}/../src/assets`;
   for (const [name, image] of Object.entries(images)) await Bun.write(`${out}/${name}`, encodePng(image));
   for (const [name, text] of Object.entries(code)) await Bun.write(`${out}/${name}`, text);
-  console.log(`Wrote ${[...Object.keys(images), ...Object.keys(code)].join(", ")} to packages/web/src/assets.`);
+  await Bun.write(`${import.meta.dir}/../../../docs/logo.gif`, logo);
+  console.log(`Wrote ${[...Object.keys(images), ...Object.keys(code)].join(", ")} to packages/web/src/assets, and docs/logo.gif.`);
 }

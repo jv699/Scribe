@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { buildArt } from "../art/build.ts";
+import { logoFrames } from "../art/logo.ts";
 import { blank, decodePng, encodePng, packSheet, parseSprite } from "../art/sprites.ts";
 
 const src = `${import.meta.dir}/../src`;
@@ -13,6 +14,22 @@ describe("the pixel art", () => {
       expect(Buffer.from(committed.pixels).equals(Buffer.from(image.pixels))).toBe(true);
     }
     for (const [name, text] of Object.entries(code)) expect(await Bun.file(`${src}/assets/${name}`).text()).toBe(text);
+  });
+
+  test("so is the README's logo", async () => {
+    const committed = await Bun.file(`${import.meta.dir}/../../../docs/logo.gif`).bytes();
+    expect(Buffer.from(committed).equals(Buffer.from((await buildArt()).logo))).toBe(true);
+  });
+
+  test("the logo loops without a jump: its last frame leads into its first as any frame does into the next", async () => {
+    const frames = logoFrames(parseSprite("wordmark", await Bun.file(`${import.meta.dir}/../art/sprites/wordmark.txt`).text()));
+    const changed = frames.map((frame, i) => {
+      const next = new Uint32Array(frames[(i + 1) % frames.length]!.pixels.buffer);
+      return new Uint32Array(frame.pixels.buffer).filter((pixel, at) => pixel !== next[at]).length;
+    });
+    const seam = changed.pop()!;
+    expect(seam).toBeGreaterThan(0);
+    expect(seam).toBeLessThan(Math.max(...changed));
   });
 
   test("a sprite that isn't a rectangle or leaves the palette says where", () => {

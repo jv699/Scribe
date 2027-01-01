@@ -1,5 +1,5 @@
 // The web app on Cloudflare: static files only, no Worker script. Cloudflare's
-// Git integration builds and deploys it; see "Deploying the web app" in README.md.
+// Git integration builds and deploys it; see docs/DEPLOYING-WEB.md.
 {
   // Must match the Worker's name in the Cloudflare dashboard. The address is a
   // custom domain added there, which a deploy leaves alone as long as this file
