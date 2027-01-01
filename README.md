@@ -267,4 +267,7 @@ produces a standalone binary in `dist/`.
 
 ## License
 
-[GPL-3.0](LICENSE).
+[AGPL-3.0](LICENSE). If you host a modified version for other people, offer them
+its source code: in the web app, point the "Source code" link
+([SourceLink.tsx](packages/web/src/ui/SourceLink.tsx)) at yours. Versions up to
+0.2.0 were released under the GPL-3.0.

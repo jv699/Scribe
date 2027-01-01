@@ -2,7 +2,7 @@
   "name": "scribe",
   "version": "0.2.0",
   "description": "A bring-your-own-model TTRPG campaign builder and organizer for the terminal.",
-  "license": "GPL-3.0-only",
+  "license": "AGPL-3.0-only",
   "repository": {
     "type": "git",
     "url": "https://github.com/jv699/Scribe.git"

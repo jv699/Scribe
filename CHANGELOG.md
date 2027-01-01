@@ -4,6 +4,17 @@ All notable changes to Scribe are recorded here. Versions follow
 [Semantic Versioning](https://semver.org/); while Scribe is 0.x, the on-disk
 layout and config format may still change between minor versions.
 
+## Unreleased
+
+### License
+
+- Scribe is now licensed under the GNU Affero General Public License v3.0
+  (AGPL-3.0) instead of the GPL-3.0. What's new: anyone who modifies Scribe and
+  lets others use it over a network must offer them the modified source. Versions
+  up to 0.2.0 stay available under the GPL-3.0.
+- The web app links to its source code, under the sign-in page and in the
+  account menu.
+
 ## 0.2.0 — 12/21/2026
 
 ### Security
