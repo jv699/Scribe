@@ -76,7 +76,8 @@ bun run typecheck    # = tsc -p packages/core, -p packages/core/tsconfig.test.js
 bun run web
 bun run build:web
 
-# Rebuild the web app's pixel art (packages/web/src/assets) after editing packages/web/art/sprites
+# Rebuild the web app's pixel art (packages/web/src/assets) and the README's logo
+# (docs/logo.gif) after editing packages/web/art or the campfire
 bun run sprites
 
 # Run tests (store unit tests + headless UI flow test)

@@ -583,7 +583,7 @@ Built, except the parts that need the owner's Cloudflare account:
 - **Workers static assets, not Pages.** Cloudflare recommends Workers for new
   static sites; the Git integration, previews and `_headers` work the same.
   The address is `https://<name>.<subdomain>.workers.dev`. `wrangler.jsonc`
-  holds the site's settings and README.md the dashboard steps.
+  holds the site's settings and `docs/DEPLOYING-WEB.md` the dashboard steps.
 - **The Bun version comes from `packageManager` in `package.json`.** Cloudflare
   doesn't read `.bun-version`; a test keeps the two the same.
 - The build pulls in nothing from the terminal app or OpenTUI, and CI now runs

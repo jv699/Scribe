@@ -10,7 +10,7 @@ import { buildExtractWorker } from "./extract-worker-build.ts";
 import { KEPT_DIR, headersFile } from "./headers.ts";
 import { OAUTH_SCOPE } from "./src/platform/nsid.ts";
 
-/** The branch Cloudflare publishes from (README.md, "Deploying the web app"). */
+/** The branch Cloudflare publishes from (docs/DEPLOYING-WEB.md). */
 const PRODUCTION_BRANCH = "web-release";
 
 const outdir = `${import.meta.dir}/dist`;
