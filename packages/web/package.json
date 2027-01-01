@@ -1,7 +1,7 @@
 {
   "name": "@scribe/web",
   "description": "Scribe in the browser: campaigns kept in the user's AT Protocol account.",
-  "license": "GPL-3.0-only",
+  "license": "AGPL-3.0-only",
   "type": "module",
   "private": true,
   "scripts": {

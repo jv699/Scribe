@@ -1,7 +1,7 @@
 {
   "name": "@scribe/core",
   "description": "Scribe's agent, provider client, names, and markdown store, without any UI.",
-  "license": "GPL-3.0-only",
+  "license": "AGPL-3.0-only",
   "type": "module",
   "private": true,
   "exports": {

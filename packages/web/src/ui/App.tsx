@@ -22,6 +22,7 @@ import { ModelSettings } from "./ModelSettings.tsx";
 import { SceneView } from "./SceneView.tsx";
 import { Shell } from "./Shell.tsx";
 import { SignIn } from "./SignIn.tsx";
+import { SourceLink } from "./SourceLink.tsx";
 import { Sources } from "./Sources.tsx";
 import { Sprite } from "./Sprite.tsx";
 import { YourData } from "./YourData.tsx";
@@ -345,6 +346,7 @@ export function App({ fonts }: { /** Settles when a page can be shown in its own
         <a href="/privacy" target="_blank" rel="noreferrer">
           Privacy
         </a>
+        <SourceLink />
       </footer>
     </div>
   );

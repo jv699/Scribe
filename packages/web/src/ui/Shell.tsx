@@ -11,6 +11,7 @@
  */
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useMenu } from "./menu.ts";
+import { SourceLink } from "./SourceLink.tsx";
 import { Sprite } from "./Sprite.tsx";
 
 /** Where the sidebar can go. */
@@ -126,6 +127,9 @@ export function Shell({ account, place, arriving, disabled, onGo, onSignOut, chi
               <a className="row" href="/privacy" target="_blank" rel="noreferrer">
                 Privacy
               </a>
+            </li>
+            <li>
+              <SourceLink className="row" />
             </li>
             <li>
               <button

@@ -1,7 +1,7 @@
 {
   "name": "@scribe/tui",
   "description": "Scribe's terminal UI and command line.",
-  "license": "GPL-3.0-only",
+  "license": "AGPL-3.0-only",
   "module": "src/index.ts",
   "type": "module",
   "private": true,

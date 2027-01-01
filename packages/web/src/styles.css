@@ -61,7 +61,7 @@ footer a { color: var(--text-dim); }
   box-sizing: border-box; width: calc(100% - 2rem); max-width: 28rem; padding: 1.5rem; margin: 0 1rem auto;
   background: var(--background); box-shadow: var(--frame);
 }
-.gate > footer { padding: 1.5rem 1rem 1rem; }
+.gate > footer { display: flex; gap: 1.5rem; padding: 1.5rem 1rem 1rem; }
 .gate > footer a { text-shadow: var(--outline); }
 .gate form button { width: calc(100% - 4px); }
 /* Starting up: the wordmark in the middle, which nothing else moves. */
